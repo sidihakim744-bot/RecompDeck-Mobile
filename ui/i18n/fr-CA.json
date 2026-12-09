@@ -1627,5 +1627,7 @@
  "No Reports for This Game": "Aucun rapport pour ce jeu",
  "Its developer doesn't take reports for games run from a launcher.": "Son développeur n'accepte pas les rapports pour les jeux lancés depuis un lanceur.",
  "Android": "Android",
- "Android Only": "Android uniquement"
+ "Android Only": "Android uniquement",
+ "Not Enough Free Space": "Pas assez d'espace libre",
+ "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "Pas assez d'espace libre pour ce jeu : il fait {size}, et il ne reste que {free} libre dans {path}."
 }

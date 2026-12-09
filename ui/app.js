@@ -1112,6 +1112,10 @@ async function useProton(id) {
 // Whether a recomp has an Android version: the list says so in its systems or its Android
 // asset, or a build check found one on this phone. The one answer the badge and every filter use.
 const hasAndroid = (a) => (a.systems || []).includes('android') || !!(a.assets && a.assets.android) || (S.os === 'android' && !!S.builds[a.id]);
+// The download's size as the fiche shows it: the build this device gets. On Android that's the
+// APK's (android_size, the one phone.js's lists use), never the PC build's size; when the list
+// doesn't give it, nothing shows rather than the wrong build's size.
+const buildSize = (a) => (S.os === 'android' ? a.android_size || '' : a.size || '');
 // The systems a recomp has a build for, in a fixed order. Android is one of them, through
 // hasAndroid, so the marks under a cover never disagree with the Runs On filter.
 const runsOn = (a) => ['windows', 'linux', 'macos', 'android'].filter((k) => k === 'android' ? hasAndroid(a) : (a.systems || []).includes(k) || !!(a.assets && a.assets[k]) || (k === S.os && !!S.builds[a.id]));
@@ -3340,7 +3344,7 @@ function topSpot(a) {
 }
 function gameRail(a) {
   const facts = [
-    [t('Latest version'), verText(storeVersion(a, S.library[a.id]))], [t('Size'), a.size], [t('Latest release'), date(a.released)], [t('First release'), date(a.first)],
+    [t('Latest version'), verText(storeVersion(a, S.library[a.id]))], [t('Size'), buildSize(a)], [t('Latest release'), date(a.released)], [t('First release'), date(a.first)],
     [t('Releases'), a.releases ? fmtNum(a.releases) : ''], [t('Downloads'), a.downloads ? fmtN(a.downloads) : ''], [t('Played on RecompDeck'), playersText(a)], [starsLabel(a.repo), starsText(a)], [t('License'), a.license],
   ].filter(([, v]) => v);
   const sys = (a.systems || []).filter((k) => OS_NAME[k]);
@@ -7967,6 +7971,17 @@ function pcLacks(a, dir) {
   if (gb > 0 && lib && lib.free != null && lib.free < gb * 1073741824) out.push(tf('{size} free on the drive ({free} free there now)', { size: fmtB(gb * 1073741824), free: fmtB(lib.free) }));
   return out;
 }
+// Android before an install: the APK's size (android_size, as the phone's lists show it) against
+// the free space libraries() found in the folder it would go into. '' when there's room, when
+// the list gives no size, or when the free space couldn't be read: never a warning on a guess.
+function androidSpaceLack(a, dir) {
+  if (!a || S.os !== 'android') return '';
+  const need = parseSize(a.android_size);
+  if (!need) return '';
+  const lib = (S.libs || []).find((l) => (dir ? l.path === dir : l.default));
+  if (!lib || lib.free == null || lib.free >= need) return '';
+  return tf('Not enough free space for this game: it is {size}, and only {free} is free in {path}.', { size: fmtB(need), free: fmtB(lib.free), path: lib.path });
+}
 // "Locate Installed" on a game's page: the player's own copy of the recomp, from a folder they
 // pick, checked and added like Bring Your Recomps does (where it is, or moved into the Recomp
 // Library). Its version isn't known, so the next update offers itself.
@@ -8218,6 +8233,18 @@ async function startInstall(id, dir, tag, anyway) {
     if (lacks.length) {
       const v = await ask(t('This PC May Not Run It'), `<p>${esc(t('It needs something this PC doesn\'t seem to have:'))}</p><ul class="lacks">${lacks.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`,
         [{ label: t('Cancel'), icon: 'chevL', v: null }, { label: t('Install Anyway'), sub: lacks.join(' · '), icon: 'down', v: 'go', main: true }]);
+      if (v !== 'go') return;
+    }
+  }
+  // Android: an APK bigger than the library's free space is asked about first, before anything
+  // downloads; Cancel launches nothing. Once answered (or waived by anyway, when Android's
+  // permission gate resumes the install) it isn't asked again.
+  if (S.os === 'android' && !anyway) {
+    if (!S.libs) await loadLibs();
+    const lack = androidSpaceLack(byId(id), dir);
+    if (lack) {
+      const v = await ask(t('Not Enough Free Space'), `<p>${esc(lack)}</p>`,
+        [{ label: t('Cancel'), icon: 'chevL', v: null }, { label: t('Install Anyway'), icon: 'down', v: 'go', main: true }]);
       if (v !== 'go') return;
     }
   }

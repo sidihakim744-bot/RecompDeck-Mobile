@@ -3918,5 +3918,7 @@
  "Top Games": "Najczęściej Grane",
  "Unlocked an achievement in {game}": "Odblokowano osiągnięcie w {game}",
  "Android": "Android",
- "Android Only": "Tylko Android"
+ "Android Only": "Tylko Android",
+ "Not Enough Free Space": "Za mało wolnego miejsca",
+ "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "Za mało wolnego miejsca na tę grę: ma {size}, a w {path} wolne jest tylko {free}."
 }

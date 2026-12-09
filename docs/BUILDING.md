@@ -377,10 +377,13 @@ Settings, Easy Setup, Your Game Copies lists every copy and the games it's for. 
 when a page wants one; after that, Look Again.
 
 Its game list is the website's Android list (`/api/pc.php?a=android`: the same shape as
-`pc-catalog.json`, with each game's Android download), not `pc-catalog.json`. While Android is
-hidden on the website only testers get it, so the request carries the player's sign-in; signed
-out, or with an account that isn't a tester, Home says so and offers Sign In. Each game's release
-and version are its Android app's (`android_tag`, `android_version`), so updates work as on PC.
+`pc-catalog.json`, with each game's Android download), not `pc-catalog.json`. The request carries
+the player's sign-in when there is one, so a signed-in tester gets the Android list. Signed out,
+or with an account that isn't a tester, the Android list won't answer, and the launcher falls back
+to the public PC list instead (`catalog_list_from` in `catalog.rs`): the window keeps only the
+games with an Android version (`hasAndroid` in `app.js`), so the catalog loads with no account.
+Each game's release and version are its Android app's (`android_tag`, `android_version`), so
+updates work as on PC.
 
 Install downloads the game's APK from that release (the file `assets.android` names), checks it is
 the app the store checked (`android_package`, and the SHA-256 of its signing certificate against

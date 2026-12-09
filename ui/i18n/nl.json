@@ -3918,5 +3918,7 @@
  "Top Games": "Topgames",
  "Unlocked an achievement in {game}": "Heeft een prestatie ontgrendeld in {game}",
  "Android": "Android",
- "Android Only": "Alleen Android"
+ "Android Only": "Alleen Android",
+ "Not Enough Free Space": "Niet genoeg vrije ruimte",
+ "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "Niet genoeg vrije ruimte voor dit spel: het is {size} groot, en er is slechts {free} vrij in {path}."
 }

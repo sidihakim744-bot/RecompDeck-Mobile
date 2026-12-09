@@ -4038,5 +4038,7 @@
  "Top Games": "Trò Chơi Hàng Đầu",
  "Unlocked an achievement in {game}": "Đã mở khóa một thành tựu trong {game}",
  "Android": "Android",
- "Android Only": "Chỉ Android"
+ "Android Only": "Chỉ Android",
+ "Not Enough Free Space": "Không đủ dung lượng trống",
+ "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "Không đủ dung lượng trống cho trò chơi này: trò chơi có dung lượng {size}, và chỉ còn {free} trống trong {path}."
 }
