@@ -2534,6 +2534,8 @@ body.pad-nav .menu .pad-focus{background:var(--fill3)}
 /* Great on Deck (Steam blue), Notify Me, and the team's notes on top of Discover. */
 .badge.deck{top:auto;bottom:9px;right:9px;color:#fff;background:#1a9fff;gap:4px;padding:0 8px}.badge.deck.up{bottom:39px}
 .tag.deck{color:#1a9fff;background:rgba(26,159,255,.1);border-color:rgba(26,159,255,.42)}
+/* Android version available (hasAndroid in app.js): small, beside the OS marks on a tile. */
+.tag.adb{flex:none;height:20px;padding:0 7px;border-radius:6px;font-size:11px;color:var(--cyan);background:rgba(52,242,232,.08);border-color:rgba(52,242,232,.3)}
 .toggle.deck-t svg{color:#1a9fff}
 .badge.soon svg{margin-right:-1px}
 /* A saved Coming Soon game's Save: outlined, filled heart, a soft glow (filled cyan until it's saved). */

@@ -196,13 +196,19 @@
   // the one you play, else the recommended one; its page lists the others. Worked out again only
   // when the catalog, the library or what's hidden changes.
   let poolMemo = null;
+  // The games the phone lists: with Android Only on (the start, app.js androidOnly) only the
+  // ones with an Android version; off, the full list, so the player can browse every recomp.
+  const poolFits = (a) => {
+    if (typeof fitsAndroidCatalog !== 'function' || typeof androidOnly !== 'function') return forOS(a);
+    return androidOnly() ? fitsAndroidCatalog(a) : true;
+  };
   const pool = () => {
-    const u = ui(), k = { idx: index(), hid: hiddenSet(), ai: !!S.settings.hide_ai, lib: Object.keys(S.library).join('|'), look: [u.game_names, u.game_media, u.names, S.arts].map((x) => (typeof x === 'object' ? x : String(!!x))) };
+    const u = ui(), k = { idx: index(), hid: hiddenSet(), ai: !!S.settings.hide_ai, runs: typeof runsPick === 'function' ? runsPick() : '', lib: Object.keys(S.library).join('|'), look: [u.game_names, u.game_media, u.names, S.arts].map((x) => (typeof x === 'object' ? x : String(!!x))) };
     const m = poolMemo;
-    if (m && m.idx === k.idx && m.hid === k.hid && m.ai === k.ai && m.lib === k.lib && m.look.every((x, i) => x === k.look[i])) return m.list;
+    if (m && m.idx === k.idx && m.hid === k.hid && m.ai === k.ai && m.runs === k.runs && m.lib === k.lib && m.look.every((x, i) => x === k.look[i])) return m.list;
     // Each through byId, so the names and pictures the player picked (Show Game Names and Media,
     // Rename, Change Cover) are the ones shown.
-    poolMemo = Object.assign(k, { list: oneEach(visible().filter((a) => forOS(a) && !a.soon)).map((a) => byId(a.id) || a) });
+    poolMemo = Object.assign(k, { list: oneEach(visible().filter((a) => poolFits(a) && !a.soon)).map((a) => byId(a.id) || a) });
     return poolMemo.list;
   };
   // ---------- PC Discovery ----------
@@ -324,7 +330,7 @@
     return `<svg class="ph-ring" width="${sz}" height="${sz}" viewBox="0 0 ${sz} ${sz}"><circle class="tr" cx="${sz / 2}" cy="${sz / 2}" r="${r}"/><circle class="pr" data-pr="${esc(id)}" data-c="${c}" cx="${sz / 2}" cy="${sz / 2}" r="${r}" stroke-dasharray="${c}" stroke-dashoffset="${off}"/></svg>`;
   };
 
-  const card = (a, sub) => `<button type="button" class="ph-gcard ph-press" data-open="${esc(a.id)}" data-key="g:${esc(a.id)}">${coverBox(a)}<span class="ph-gname">${esc(a.name)}</span><span class="ph-gsub">${sub == null ? listLine(a) : sub}</span></button>`;
+  const card = (a, sub) => `<button type="button" class="ph-gcard ph-press" data-open="${esc(a.id)}" data-key="g:${esc(a.id)}"><span style="position:relative;display:block">${coverBox(a)}${typeof hasAndroid === 'function' && hasAndroid(a) ? `<span class="ph-tag dark adb">${esc(t('Android'))}</span>` : ''}</span><span class="ph-gname">${esc(a.name)}</span><span class="ph-gsub">${sub == null ? listLine(a) : sub}</span></button>`;
   // The small button beside a game in a list, as an app store has it: Get installs right there,
   // Open starts the game, and a download shows its ring (a tap cancels it).
   function getBtn(a) {
@@ -348,13 +354,6 @@
   const secHead = (title, more) => `<div class="ph-sech"><h2>${esc(title)}</h2>${more || ''}</div>`;
   const sw = (key, on, off) => `<button type="button" class="ph-sw" role="switch" aria-checked="${on ? 'true' : 'false'}" data-sw="${esc(key)}"${off ? ' disabled' : ''}><i></i></button>`;
   const seg = (key, opts, i, big) => `<div class="ph-sg${big ? ' big' : ''}" data-sg="${key}" style="--n:${opts.length};--i:${i}"><span class="th"></span>${opts.map((o, n) => `<button type="button" class="${n === i ? 'on' : ''}" data-sgi="${n}">${o}</button>`).join('')}</div>`;
-
-  // Android while it's for testers only: why the list is empty, and Sign In when that's the fix.
-  function gate() {
-    if (!S.listGate) return '';
-    const signed = S.account && S.account.signedIn;
-    return `<div class="ph-panel ph-box"><b>${esc(t('Android Games'))}</b><p>${esc(t(S.listGate))}</p>${signed ? '' : `<button type="button" class="ph-btn pri sm" data-act="signin">${esc(t('Sign In'))}</button>`}</div>`;
-  }
 
   // ---------- Home ----------
   // The banner's games: the ones picked on the website, else the best known with a wide picture.
@@ -437,7 +436,7 @@
   function viewHome() {
     const all = pool();
     if (!all.length) {
-      const why = S.listGate ? gate() : empty('home', esc(S.offline ? t("Can't reach recomplauncher.com right now.") : t('Loading…')));
+      const why = empty('home', esc(S.offline ? t("Can't reach recomplauncher.com right now.") : t('Loading…')));
       return `<header class="ph-vhd" data-key="hd"><h1 class="ph-disp ph-vt">RecompDeck</h1></header>${why}${continueRow()}`;
     }
     const feats = featured(), top = ranked(), genres = homeGenres();
@@ -467,7 +466,7 @@
     // With PC Discovery on: the phone's games or the PC's.
     const sys = pcOn() ? `<div class="ph-padx ph-catsys" data-key="sys"><div class="ph-pick">${seg('catsys', [`${ic('phone', 's')}${esc(t('Phone'))}`, `${ic('tv', 's')}PC`], pc ? 1 : 0, true)}</div></div>` : '';
     if (!all.length) {
-      const why = pc ? empty('tv', esc(PCX.failed ? t("Can't reach recomplauncher.com right now.") : t('Loading…'))) : gate() || empty('catalog', esc(S.offline ? t("Can't reach recomplauncher.com right now.") : t('No games yet')));
+      const why = pc ? empty('tv', esc(PCX.failed ? t("Can't reach recomplauncher.com right now.") : t('Loading…'))) : empty('catalog', esc(S.offline ? t("Can't reach recomplauncher.com right now.") : t('No games yet')));
       return head + sys + why;
     }
     const az = sortList(all);
@@ -475,9 +474,13 @@
     const shown = az.slice(0, P.allN);
     const sortBtn = `<button type="button" class="ph-sortb ph-press" data-act="sort" data-key="sortb" aria-label="${esc(t('Sort'))}">${ic('sort', 's')}${esc(sortName())}</button>`;
     const tail = shown.length < az.length ? `<div class="ph-gridmore" data-key="allmore"><span class="ph-spin"></span></div>` : '';
+    // Android Only (on at the start): the recomps with an Android version. Off shows the full list.
+    const aOnly = typeof androidOnly === 'function' ? androidOnly() : true;
+    const androidChip = pc ? '' : `<div class="ph-padx" data-key="androidonly" style="margin-top:8px"><button type="button" class="ph-chip ph-press${aOnly ? ' on' : ''}" role="switch" aria-checked="${aOnly ? 'true' : 'false'}" data-act="android-only">${esc(t('Android Only'))}</button></div>`;
     return `${head}${sys}
       ${pc ? `<div class="ph-padx" data-key="pcnote"><p class="ph-pcnote">${esc(t('These play on a computer. Save one and it\'s in your Library in RecompDeck on your PC, signed in with the same account.'))}</p></div>` : ''}
       <div class="ph-padx" data-key="find" style="margin-top:6px"><button type="button" class="ph-sfield ph-press" data-act="search">${ic('search')}<span>${esc(t('Search games, consoles, developers'))}</span></button></div>
+      ${androidChip}
       <section class="ph-sec" data-key="cons">${secHead(t('Consoles'), `<button type="button" data-sub="cons">${esc(t('See All'))}</button>`)}<div class="ph-cons">${cons.slice(0, 4).map((c) => conTile(c)).join('')}</div></section>
       <section class="ph-sec" data-key="all">${secHead(t('All Games'), sortBtn)}<div class="ph-grid long">${shown.map((a) => card(a)).join('')}</div>${tail}</section>`;
   }
@@ -527,7 +530,7 @@
   function paneGames() {
     const mine = mineList();
     const savedList = savedHere();
-    if (!mine.length && !savedList.length) return gate() + empty('library', esc(t('Your games show up here once you install one.')));
+    if (!mine.length && !savedList.length) return empty('library', esc(t('Your games show up here once you install one.')));
     const last = mine.find((a) => S.library[a.id] && S.library[a.id].last_played && a.hero && !isBusy(a));
     const jump = last ? `<button type="button" class="ph-jump ph-press" data-open="${esc(last.id)}" data-soft="1" data-key="jump">${img(heroUrl(last), 'bg')}<span class="ph-shade"></span><span class="foot"><span class="ph-col ph-grow"><span class="eye">${esc(t('Jump Back In'))}</span><span class="ph-disp">${esc(last.name)}</span><small>${esc(playedFor(S.library[last.id]))}</small></span><span class="ph-btn pri sm">${ic('play', 's')}${esc(t('Play'))}</span></span></button>` : '';
     const grid = pref.libview() === 'grid';
@@ -2224,7 +2227,7 @@
     const check = () => {
       const now = fresh();
       if (now.length >= 6) { if (!lite()) wall(now); try { localStorage.setItem('ph-wall', JSON.stringify(now)); } catch (e) { /* kept next time */ } }
-      const age = performance.now() - t0, ready = !!S.cat && (pool().length > 0 || !!S.listGate || S.offline);
+      const age = performance.now() - t0, ready = !!S.cat && (pool().length > 0 || S.offline);
       if ((ready && age > 1900) || age > 7000) return endBoot();
       setTimeout(check, 150);
     };
@@ -2297,6 +2300,7 @@
       case 'project': { const a = appOf(id); return a && a.repo ? invoke('open_url', { url: repoHome(a.repo) }).catch(fail) : null; }
       case 'sort': return sortSheet();
       case 'sort-pick': await save('phone_sort', b.dataset.k); P.allN = ALL_STEP; return drawView('catalog');
+      case 'android-only': buzz(); if (typeof setRuns === 'function') await setRuns(typeof androidOnly === 'function' && androidOnly() ? '' : 'android'); P.allN = ALL_STEP; return drawView('catalog');
       case 'libview': await save('phone_libview', pref.libview() === 'grid' ? 'list' : 'grid'); return drawView('library');
       case 'signin': return window.signIn && window.signIn(false);
       case 'signup': return window.signIn && window.signIn(true);
@@ -2892,7 +2896,7 @@
   }
   function bpHome() {
     const sh = bpShelf();
-    if (!sh.length) return `<div class="ph-bpnone" data-key="none">${S.listGate ? gate() : `<span class="ph-spin"></span><span>${esc(S.offline ? t("Can't reach recomplauncher.com right now.") : t('Loading…'))}</span>`}</div>`;
+    if (!sh.length) return `<div class="ph-bpnone" data-key="none"><span class="ph-spin"></span><span>${esc(S.offline ? t("Can't reach recomplauncher.com right now.") : t('Loading…'))}</span></div>`;
     if (!sh.some((a) => a.id === bp.focus)) bp.focus = sh[0].id;
     const shelf = sh.map((a) => `<button type="button" class="ph-press${a.id === bp.focus ? ' f' : ''}" data-bp="focus" data-id="${esc(a.id)}" data-key="s:${esc(a.id)}" aria-label="${esc(a.name)}">${coverBox(a, '', '', 180)}</button>`).join('');
     return `<div class="ph-bpscroll home" data-key="home"><section class="ph-bphero" data-key="hero">${bpInfo(appOf(bp.focus))}<div class="ph-bpshelf" data-key="shelf">${shelf}</div></section><div class="ph-bprows" data-key="rows">${bpRows()}</div></div>`;

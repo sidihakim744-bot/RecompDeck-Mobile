@@ -12,7 +12,8 @@ test('Runs On offers Android on every system', () => {
 
 test('Android keeps the ones with an Android version', () => {
   assert.match(app, /if \(k === 'android'\) return hasAndroid\(a\);/);
-  assert.match(app, /const hasAndroid = \(a\) => \(a\.systems \|\| \[\]\)\.includes\('android'\) \|\| !!\(a\.assets && a\.assets\.android\);/);
+  assert.match(app, /const hasAndroid = \(a\) => \(a\.systems \|\| \[\]\)\.includes\('android'\) \|\| !!\(a\.assets && a\.assets\.android\) \|\| \(S\.os === 'android' && !!S\.builds\[a\.id\]\);/);
+  assert.match(app, /const runsOn = \(a\) => \['windows', 'linux', 'macos', 'android'\]\.filter\(\(k\) => k === 'android' \? hasAndroid\(a\)/);
 });
 
 test('the Android choice has its own icon', () => {

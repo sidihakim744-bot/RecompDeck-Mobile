@@ -1109,15 +1109,24 @@ async function useProton(id) {
     if (S.view === 'game') refreshGame(); else render(true);
   } catch (e) { fail(e); }
 }
-// The systems a recomp has a build for, in a fixed order.
-const runsOn = (a) => ['windows', 'linux', 'macos'].filter((k) => (a.systems || []).includes(k) || !!(a.assets && a.assets[k]) || (k === S.os && !!S.builds[a.id]));
+// Whether a recomp has an Android version: the list says so in its systems or its Android
+// asset, or a build check found one on this phone. The one answer the badge and every filter use.
+const hasAndroid = (a) => (a.systems || []).includes('android') || !!(a.assets && a.assets.android) || (S.os === 'android' && !!S.builds[a.id]);
+// The systems a recomp has a build for, in a fixed order. Android is one of them, through
+// hasAndroid, so the marks under a cover never disagree with the Runs On filter.
+const runsOn = (a) => ['windows', 'linux', 'macos', 'android'].filter((k) => k === 'android' ? hasAndroid(a) : (a.systems || []).includes(k) || !!(a.assets && a.assets[k]) || (k === S.os && !!S.builds[a.id]));
 // Runs On. On Linux: native builds, Linux or Proton, or Windows only, kept between launches.
 // Android: ones that also have an Android version, for playing on a phone too.
 const RUNS_LINUX = [['', N_('Any')], ['linux', N_('Linux (native)')], ['proton', N_('Linux or Proton')], ['winonly', N_('Windows only')], ['android', 'Android']];
 const RUNS_OTHER = [['', N_('Any')], ['windows', 'Windows'], ['linux', 'Linux'], ['macos', 'Mac'], ['android', 'Android']];
-const hasAndroid = (a) => (a.systems || []).includes('android') || !!(a.assets && a.assets.android);
 const runsList = () => (S.os === 'linux' ? RUNS_LINUX : RUNS_OTHER);
-const runsPick = () => (S.os === 'linux' ? String((S.settings.ui || {}).runs_linux || '') : S.find.runs || '');
+// The Runs On choice. On Android it starts on Android (this fork shows the recomps with an
+// Android version first); picking Any there sets runs to '' and brings back the full list.
+const runsPick = () => {
+  if (S.os === 'linux') return String((S.settings.ui || {}).runs_linux || '');
+  if (S.find.runs !== undefined) return S.find.runs || '';
+  return S.os === 'android' ? 'android' : '';
+};
 function runsFits(a, k) {
   if (!k) return true;
   if (k === 'android') return hasAndroid(a);
@@ -1129,6 +1138,13 @@ function runsFits(a, k) {
 async function setRuns(k) {
   if (S.os === 'linux') await saveUi({ runs_linux: k }, true); else S.find.runs = k;
 }
+// The mobile fork's catalog start: on Android, only the recomps with an Android version,
+// until the player picks Any (Runs On, or the phone Catalog's Android Only chip).
+const androidOnly = () => S.os === 'android' && runsPick() === 'android';
+const fitsAndroidCatalog = (a) => !androidOnly() || hasAndroid(a);
+// The small Android badge on a tile: shown exactly when hasAndroid says so, the same answer
+// the filter above uses.
+const androidBadge = (a) => hasAndroid(a) ? `<span class="tag adb">${esc(t('Android'))}</span>` : '';
 // Small marks for those under a cover. On Linux, a Windows-only one says it plays through Proton.
 function osMarks(a) {
   const on = runsOn(a);
@@ -1404,7 +1420,7 @@ function tile(a, opts = {}) {
   // With the setting on every tile keeps the line, empty when there's no version, so names in a row stay level.
   const ver = opts.ver != null ? `<span class="s tver"><span>${opts.ver ? esc(verText(opts.ver)) : '&nbsp;'}</span></span>` : '';
   return `<div class="tile${opts.on ? ' on' : ''}" data-id="${esc(a.id)}">${cov ? `<span class="glow" style="background-image:url('${cssUrl(cov)}')"></span>` : ''}
-    <button type="button" class="tile-b" data-act="${opts.act || 'open'}" data-id="${esc(a.id)}" aria-label="${esc(a.name)}">${poster(a, opts.mine, opts.inst, opts.wide, opts.w, opts.rank, opts.move)}${vt ? '<span class="trow">' : ''}<span class="t"${shortName(a.name) !== a.name ? ` data-short="${esc(shortName(a.name))}" data-full="${esc(a.name)}"` : ''} title="${esc(a.name)}">${esc(a.name)}</span>${vt ? `${TICK(15)}</span>` : ''}${ver}<span class="s">${sub}${opts.wide ? '' : osMarks(a)}</span></button>
+    <button type="button" class="tile-b" data-act="${opts.act || 'open'}" data-id="${esc(a.id)}" aria-label="${esc(a.name)}">${poster(a, opts.mine, opts.inst, opts.wide, opts.w, opts.rank, opts.move)}${vt ? '<span class="trow">' : ''}<span class="t"${shortName(a.name) !== a.name ? ` data-short="${esc(shortName(a.name))}" data-full="${esc(a.name)}"` : ''} title="${esc(a.name)}">${esc(a.name)}</span>${vt ? `${TICK(15)}</span>` : ''}${ver}<span class="s">${sub}${opts.wide ? '' : osMarks(a)}${typeof androidBadge === 'function' ? androidBadge(a) : ''}</span></button>
     ${quick ? `<span class="qpw"><button type="button" class="qp" data-act="${S.running.has(a.id) ? 'resume' : 'play'}" data-id="${esc(a.id)}" aria-label="${esc(tf('Play {name}', { name: a.name }))}" title="${esc(t('Play'))}">${PLAY}</button></span>` : ''}${qadd ? `<span class="qpw"><button type="button" class="qp${qsaved ? '' : ' add'}" data-act="${qsaved ? 'install' : 'addlib'}" data-id="${esc(a.id)}" aria-label="${esc(qsaved ? tf('Install {name}', { name: a.name }) : tf('Add {name} to your Library', { name: a.name }))}" title="${esc(qsaved ? t('Install') : t('Add to Library'))}">${qsaved ? DOWN : PLUS}</button></span>` : ''}</div>`;
 }
 
@@ -6724,7 +6740,6 @@ async function loadCatalog(force, asked) {
     const r = await (asked || invoke('get_catalog', { force: !!force }));
     S.cat = Object.assign({ apps: [], origins: [] }, r.data);
     S.offline = !!r.offline;
-    S.listGate = '';
     S.owned = ownedHere(S.owned);
     // The art of the games in the Library is kept on disk, so it shows offline too. The rest comes
     // as it's shown (and is kept from then on).
@@ -6739,10 +6754,9 @@ async function loadCatalog(force, asked) {
     // No list on disk and the site can't be reached: the Library still works, and the "Offline"
     // mark says why Discover is empty. No popup.
     if (!S.cat) S.cat = { apps: [], origins: [] };
-    // Android while it's for testers only: the website said why (signed out, or not a tester).
-    const why = String((e && e.message) || e || '').replace(/^[A-Z_]+\|/, '');
-    S.listGate = /only open to testers/.test(why) ? why : '';
-    S.offline = !S.listGate;
+    // Signed in or not makes no difference here: the core falls back to the public list when
+    // the Android one won't answer (catalog.rs), so a failure is only the site being unreachable.
+    S.offline = true;
   }
 }
 // Android: the Library follows the games installed on the device, checked at start and whenever the

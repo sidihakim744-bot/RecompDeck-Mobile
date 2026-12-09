@@ -8788,7 +8788,7 @@ fn say_why_it_stopped() {
         let text = if webview2_missing() {
             format!("RecompDeck couldn't open its window, because Microsoft Edge WebView2 isn't installed on this PC.\n\nInstall the WebView2 Runtime from Microsoft (search for \"WebView2 Runtime\"), then open RecompDeck again.\n\n{what}")
         } else {
-            format!("RecompDeck couldn't start.\n\n{what}\n\nPlease report this at https://github.com/elripalda/RecompLauncher/issues and attach launcher-trail.log from %APPDATA%\\com.recompdeck.app.")
+            format!("RecompDeck couldn't start.\n\n{what}\n\nPlease report this at https://github.com/elripalda/RecompLauncher/issues and attach launcher-trail.log from %APPDATA%\\com.recompdeck.mobile.")
         };
         #[link(name = "user32")]
         extern "system" {
@@ -11684,7 +11684,7 @@ fn play_arg(args: &[String]) -> Option<String> {
 /// The launcher's data folder, before Tauri is up (the same place as `app_data_dir`), or the
 /// portable one beside the launcher.
 fn data_dir_early() -> Option<PathBuf> {
-    portable_dir().or_else(|| dirs::data_dir().map(|d| d.join("com.recompdeck.app")))
+    portable_dir().or_else(|| dirs::data_dir().map(|d| d.join("com.recompdeck.mobile")))
 }
 
 /// The folder RecompDeck's program is in.

@@ -3916,5 +3916,7 @@
  "Report": "Signaler",
  "Report This Profile": "Signaler ce Profil",
  "Top Games": "Jeux Principaux",
- "Unlocked an achievement in {game}": "A débloqué un succès dans {game}"
+ "Unlocked an achievement in {game}": "A débloqué un succès dans {game}",
+ "Android": "Android",
+ "Android Only": "Android uniquement"
 }

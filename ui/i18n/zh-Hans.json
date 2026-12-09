@@ -3917,5 +3917,7 @@
  "Report": "举报",
  "Report This Profile": "举报此个人资料",
  "Top Games": "常玩游戏",
- "Unlocked an achievement in {game}": "在 {game} 中解锁了一个成就"
+ "Unlocked an achievement in {game}": "在 {game} 中解锁了一个成就",
+ "Android": "Android",
+ "Android Only": "仅限 Android"
 }

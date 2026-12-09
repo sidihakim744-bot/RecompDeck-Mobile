@@ -221,8 +221,19 @@ fn list_url() -> String {
     if cfg!(target_os = "android") {
         format!("{}{ANDROID_LIST}", base())
     } else {
-        format!("{}/pc-catalog.json", base())
+        pc_list_url()
     }
+}
+
+/// The public PC list: what Android falls back to when the Android list won't answer signed
+/// out (see `catalog_list_from`), so this fork's catalog loads without an account.
+fn pc_list_url() -> String {
+    format!("{}/pc-catalog.json", base())
+}
+
+/// Whether this failure is the Android list being for testers only (signed out, or not one).
+fn is_tester_gate(e: &Error) -> bool {
+    matches!(e, Error::Msg(m) if m == SIGN_IN_TESTER || m == NOT_TESTER)
 }
 
 /// The Android list as the launcher reads it: each game's release and version are its Android
@@ -276,6 +287,28 @@ fn list_ok(v: &Value) -> bool {
     v.get("apps").map(Value::is_array).unwrap_or(false)
 }
 
+/// The list from `primary`, or, when that is the Android list keeping itself for testers and
+/// nobody is one here, from the public `fallback` instead — read as the Android list either
+/// way. Signed out must never mean an empty catalog in this fork: the window filters the
+/// public list down to the Android versions itself (hasAndroid in app.js).
+async fn catalog_list_from(http: &reqwest::Client, dir: &Path, fresh: u64, wait: Duration, player: bool, primary: &str, fallback: &str, token: Option<&str>) -> Result<Fetched, Error> {
+    let file = list_file(dir);
+    match cached_as(http, primary, file.clone(), fresh, wait, player, list_ok, token).await {
+        Err(e) if primary != fallback && is_tester_gate(&e) => {
+            let mut f = cached_as(http, fallback, file.clone(), fresh, wait, player, list_ok, None).await?;
+            f.data = android_view(f.data);
+            save(&file, &f.data);
+            Ok(f)
+        }
+        other => other,
+    }
+}
+
+/// `catalog_list_from` for the list this build actually reads.
+async fn catalog_list(http: &reqwest::Client, dir: &Path, fresh: u64, wait: Duration, player: bool) -> Result<Fetched, Error> {
+    catalog_list_from(http, dir, fresh, wait, player, &list_url(), &pc_list_url(), list_token(dir).as_deref()).await
+}
+
 /// The list. `force`: the player pressed Refresh. Otherwise it's asked for once per launch, and
 /// only when the copy on disk is more than an hour old; everything after that reads the disk.
 pub async fn catalog(http: &reqwest::Client, dir: &Path, force: bool) -> Result<Fetched, Error> {
@@ -286,7 +319,7 @@ pub async fn catalog(http: &reqwest::Client, dir: &Path, force: bool) -> Result<
     }
     LIST_ASKED.store(true, Ordering::Relaxed);
     let fresh = if force { 0 } else { LIST_FRESH };
-    let mut f = cached_as(http, &list_url(), list_file(dir), fresh, crate::net::LONGER, force, list_ok, list_token(dir).as_deref()).await?;
+    let mut f = catalog_list(http, dir, fresh, crate::net::LONGER, force).await?;
     f.data = with_mine(dir, f.data);
     Ok(f)
 }
@@ -309,7 +342,7 @@ pub fn list_on_disk(dir: &Path) -> Option<Value> {
 /// The list asked for again in the background (not the player's doing).
 pub async fn catalog_refresh(http: &reqwest::Client, dir: &Path) -> Result<Fetched, Error> {
     LIST_ASKED.store(true, Ordering::Relaxed);
-    let mut f = cached_as(http, &list_url(), list_file(dir), 0, crate::net::LONGER, false, list_ok, list_token(dir).as_deref()).await?;
+    let mut f = catalog_list(http, dir, 0, crate::net::LONGER, false).await?;
     f.data = with_mine(dir, f.data);
     Ok(f)
 }
@@ -1870,6 +1903,42 @@ mod tests {
         // The PC launcher reads the PC list, with no sign-in sent.
         assert!(list_url().ends_with("/pc-catalog.json"));
         assert!(list_token(&dir).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn signed_out_android_list_falls_back_to_the_public_list() {
+        use std::io::{Read, Write};
+        // A site keeping its Android list for testers, and serving the public list to anyone.
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let site = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for c in l.incoming().flatten().take(2) {
+                let mut c = c;
+                let mut buf = [0u8; 4096];
+                let n = c.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                let resp = if req.contains("pc-catalog.json") {
+                    let body = r#"{"apps":[{"id":"a","tag":"v2.0","version":"2.0","android_tag":"v1.9-android","android_version":"1.9","assets":{"android":"a.apk"}}]}"#;
+                    format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                } else {
+                    "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+                };
+                let _ = c.write_all(resp.as_bytes());
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("rl-android-public-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let http = reqwest::Client::new();
+        let primary = format!("{site}{ANDROID_LIST}");
+        let fallback = format!("{site}/pc-catalog.json");
+        // Nobody signed in: the list still comes back, read as the Android list, not emptied.
+        let got = rt.block_on(catalog_list_from(&http, &dir, 0, Duration::from_secs(5), true, &primary, &fallback, None)).unwrap();
+        assert_eq!(got.data["apps"][0]["assets"]["android"], "a.apk");
+        assert_eq!(got.data["apps"][0]["tag"], "v1.9-android");
+        let on_disk = load(&list_file(&dir)).unwrap();
+        assert_eq!(on_disk["apps"][0]["tag"], "v1.9-android");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
