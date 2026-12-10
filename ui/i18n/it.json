@@ -3921,5 +3921,13 @@
  "Android Only": "Solo Android",
  "Not Enough Free Space": "Spazio libero insufficiente",
  "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "Spazio libero insufficiente per questo gioco: occupa {size} e restano solo {free} liberi in {path}.",
- "Smallest First": "Più piccoli per primi"
+ "Smallest First": "Più piccoli per primi",
+ "Original game available": "Gioco originale disponibile",
+ "Shows the copies found in your sources": "Mostra le copie trovate nelle tue sorgenti",
+  "This copy checks out for {name}.": "Questa copia va bene per {name}.",
+  "The name matches {name}: confirm it.": "Il nome corrisponde a {name}: confermalo.",
+  "Use Your Downloaded Copy?": "Usare la copia scaricata?",
+  "You already downloaded {name}. Use that copy for this game, or pick the files yourself.": "Hai già scaricato {name}. Usa quella copia per questo gioco o scegli tu i file.",
+  "Use the Copy You Downloaded": "Usa la copia scaricata",
+  "Pick Files Yourself": "Scegli i file tu"
 }

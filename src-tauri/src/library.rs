@@ -251,6 +251,17 @@ pub struct Installed {
     /// file, unchanged since, doesn't read it all again (a Switch 2 package is over 20 GB).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub input_checks: BTreeMap<String, CopyCheck>,
+    /// The recomp a copy downloaded from a source was matched to when it was installed, and
+    /// how well (`match_level`: "verified" by the manifest's own checks on the files,
+    /// "metadata" by the names alone, "none" when nothing matched). Empty recomp and name
+    /// with "none", and all three absent on installs from before this was recorded: the
+    /// window reads them to offer the copy a recomp asks for without looking again.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub match_recomp: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub match_level: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub match_name: String,
 }
 
 /// How a game was set up in a library from before format 3, kept until the launcher has read it

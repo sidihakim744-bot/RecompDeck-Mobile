@@ -3922,5 +3922,13 @@
  "Android Only": "僅限 Android",
  "Not Enough Free Space": "可用空間不足",
  "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "此遊戲可用空間不足：遊戲大小為 {size}，而 {path} 中僅有 {free} 可用。",
- "Smallest First": "最小的優先"
+ "Smallest First": "最小的優先",
+ "Original game available": "原版遊戲可用",
+ "Shows the copies found in your sources": "顯示在來源中找到的副本",
+  "This copy checks out for {name}.": "此副本已通過 {name} 的檢查。",
+  "The name matches {name}: confirm it.": "名稱與 {name} 一致：請確認。",
+  "Use Your Downloaded Copy?": "使用你已下載的副本？",
+  "You already downloaded {name}. Use that copy for this game, or pick the files yourself.": "你已下載 {name}。將此副本用於此遊戲，或自行選擇檔案。",
+  "Use the Copy You Downloaded": "使用已下載的副本",
+  "Pick Files Yourself": "自行選擇檔案"
 }

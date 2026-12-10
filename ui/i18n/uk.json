@@ -3922,5 +3922,13 @@
  "Android Only": "Тільки Android",
  "Not Enough Free Space": "Недостатньо вільного місця",
  "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "Недостатньо вільного місця для цієї гри: її розмір — {size}, а в {path} вільно лише {free}.",
- "Smallest First": "Спочатку найменші"
+ "Smallest First": "Спочатку найменші",
+ "Original game available": "Оригінальна гра доступна",
+ "Shows the copies found in your sources": "Показує копії, знайдені у ваших джерелах",
+  "This copy checks out for {name}.": "Ця копія підходить для {name}.",
+  "The name matches {name}: confirm it.": "Назва збігається з {name}: підтвердьте це.",
+  "Use Your Downloaded Copy?": "Використати завантажену копію?",
+  "You already downloaded {name}. Use that copy for this game, or pick the files yourself.": "Ви вже завантажили {name}. Використайте цю копію для цієї гри або виберіть файли самі.",
+  "Use the Copy You Downloaded": "Використати завантажену копію",
+  "Pick Files Yourself": "Вибрати файли самостійно"
 }

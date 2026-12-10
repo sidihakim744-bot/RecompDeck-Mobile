@@ -1592,7 +1592,6 @@ function supportIssue(ask) {
     lines.push('The quickest way: ask your AI coding agent to read this and follow it. It writes the file and adds it to your release:', 'https://recomplauncher.com/sdk-files/recomplauncher-agent.md', '');
     lines.push('The guide, if you\'d rather do it yourself: https://recomplauncher.com/sdk', '');
   }
-  if (!ask.verified) lines.push('Also: a free developer account puts the verified tick next to your name on your game\'s page, and lets you manage your listing:', 'https://recomplauncher.com/developers?signup=1');
   return lines.join('\n').trim();
 }
 // A new issue on the recomp's own page, asking for what Launcher Support says is missing. Opened for
@@ -1663,14 +1662,13 @@ function supportAsk(a, source, rows) {
   const gaps = asked.filter((r) => r.s === '');
   const filled = asked.filter((r) => r.s === 'l');
   const base = { verified, todo: [...gaps, ...filled] };
-  if (source === 'repo') return { ...base, kind: 'repo', text: verified ? tf('{who}\'s repo has a setup file, but their releases don\'t include it yet. Ask them to add it to their next release.', { who }) : tf('{who}\'s repo has a setup file, but their releases don\'t include it yet. Ask them to add it to their next release, and to sign up as a developer and verify.', { who }) };
+  if (source === 'repo') return { ...base, kind: 'repo', text: tf('{who}\'s repo has a setup file, but their releases don\'t include it yet. Ask them to add it to their next release.', { who }) };
   // Not read yet: nothing is known to be missing, so there's nothing to ask for.
   if (source === 'unchecked') return null;
-  if (source !== 'own') return { ...base, kind: 'none', text: verified ? t('Ask the developer to add RecompDeck support.') : t('Ask the developer to add RecompDeck support, and to sign up as a developer and verify.') };
-  if (gaps.length) return { ...base, kind: 'gaps', text: verified ? t('Is a feature missing? Ask the developer to add it.') : t('Is a feature missing? Ask the developer to add it, and to sign up as a developer and verify.') };
+  if (source !== 'own') return { ...base, kind: 'none', text: t('Ask the developer to add RecompDeck support.') };
+  if (gaps.length) return { ...base, kind: 'gaps', text: t('Is a feature missing? Ask the developer to add it.') };
   const features = listOf(filled.map((r) => t(r.name)));
-  if (filled.length) return { ...base, kind: 'ours', text: verified ? tf('RecompDeck fills in {features} for this game. Ask the developer to add this to their own file for Full Support.', { features }) : tf('RecompDeck fills in {features} for this game. Ask the developer to add this to their own file for Full Support, and to sign up as a developer and verify.', { features }) };
-  if (!verified) return { ...base, kind: 'verify', text: tf('{who} ships their own setup file. Ask them to sign up as a developer and verify, so their name gets the tick.', { who }) };
+  if (filled.length) return { ...base, kind: 'ours', text: tf('RecompDeck fills in {features} for this game. Ask the developer to add this to their own file for Full Support.', { features }) };
   return null;
 }
 // "A, B and C" in the player's language.
@@ -2823,7 +2821,7 @@ function pageGame(id) {
     <div class="gp-top"><div class="gp-cover">${pic(thumbOf(a.cover))}</div>
       <div class="gp-name">${kick ? `<span class="kick">${con ? window.dropIcon('c:' + a.origin) : ''}${esc(kick)}</span>` : ''}<h1 class="${a.name.length > 34 ? 'long' : ''}">${esc(a.name)}</h1></div>
       <div class="gp-title">${gameTitle(a, id)}</div>
-      <div class="gp-side">${window.saveBadge ? window.saveBadge(a) : ''}<div class="gp-acts" data-acts="${esc(id)}">${actions(a, 'big', { want: true })}</div>${soonNote(a)}${replacedNote(a) || betterNote(a) || badNote(a) || stateNote(a)}${S.library[id] && S.library[id].from_backup ? `<p class="bk-note">${esc(t('Downloaded from the RecompDeck backup'))}</p>` : ''}</div></div>
+      <div class="gp-side">${window.saveBadge ? window.saveBadge(a) : ''}<div class="gp-src" data-src-badge="${esc(id)}"></div><div class="gp-acts" data-acts="${esc(id)}">${actions(a, 'big', { want: true })}</div>${soonNote(a)}${replacedNote(a) || betterNote(a) || badNote(a) || stateNote(a)}${S.library[id] && S.library[id].from_backup ? `<p class="bk-note">${esc(t('Downloaded from the RecompDeck backup'))}</p>` : ''}</div></div>
     ${includesBox(a)}
     <div class="tabs"><div class="tabs-in" role="tablist"><span class="tab-pill" aria-hidden="true"></span>${gameTabs(a).map(([k, n, x]) => `<button type="button" role="tab" class="${S.tab === k ? 'on' : ''}" aria-selected="${S.tab === k}" data-act="tab" data-tab="${k}">${esc(n)}${x || ''}</button>`).join('')}</div></div>
     <div class="g-body" id="g-body">${gameBody(a)}</div></div>`;
@@ -3742,6 +3740,9 @@ function refreshGame() {
   $$('.tabs-in button').forEach((b) => { const on = b.dataset.tab === S.tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
   const acts = $(`.gp-acts`);
   if (acts) morph(acts, actions(a, 'big', { want: true }));
+  // The original game, when one of the player's sources has it: asked for once, kept until the
+  // sources change. (The check keeps the page's own code usable when it's read on its own.)
+  if (typeof paintSrcBadge === 'function') paintSrcBadge(id);
   // A Coming Soon game, saved or not: the line under Save says what it does.
   const sn = a.soon ? $('.gp-soon-note') : null;
   if (sn) sn.textContent = soonNoteText(a);
@@ -3987,6 +3988,9 @@ function ssFocusKey(el) {
 async function ssAct(b) {
   if (b.disabled) return;
   const id = SU.id, ns = SU.named;
+  // The game's own files, when a copy downloaded for this recomp is already on this PC: offered
+  // first, and only the player's choice sets it. Declined (or no copy): the usual picker below.
+  if ((b.dataset.ss === 'file' || b.dataset.ss === 'folder') && typeof offerDownloadedCopy === 'function' && await offerDownloadedCopy(id, b.dataset.input || '', ns)) return ssDraw();
   const pending = stepsAction(id, b.dataset.ss, b.dataset.input, ns);
   ssDraw();
   const r = await pending;
@@ -6197,6 +6201,8 @@ function render(keepScroll) {
   if (S.anim || main.dataset.v !== v) main.innerHTML = html;
   else morph(main, html);
   main.dataset.v = v;
+  // A game's page asks the core once whether the original game is in the player's sources.
+  if (v === 'game' && typeof paintSrcBadge === 'function') paintSrcBadge(S.arg);
   if (S.anim) {
     main.classList.remove('enter', 'enter-game', 'enter-soft', 'enter-back');
     // Flush styles (not layout) so the entrance animation restarts.
@@ -6748,9 +6754,19 @@ async function refreshState() {
 }
 const ENDED = {};
 
-async function loadCatalog(force, asked) {
+// How long loadCatalog waits for the list before showing the offline state instead: the core
+// bounds a cold launch itself, and this is the belt to its braces (a window never waits forever).
+const CATALOG_WAIT_MS = 20000;
+async function withCatalogTimeout(promise, ms = CATALOG_WAIT_MS) {
+  let timer;
   try {
-    const r = await (asked || invoke('get_catalog', { force: !!force }));
+    return await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('The list took too long to arrive.')), ms); })]);
+  } finally { clearTimeout(timer); }
+}
+
+async function loadCatalog(force, asked, waitMs) {
+  try {
+    const r = await withCatalogTimeout(asked || invoke('get_catalog', { force: !!force }), waitMs);
     S.cat = Object.assign({ apps: [], origins: [] }, r.data);
     S.offline = !!r.offline;
     S.owned = ownedHere(S.owned);
@@ -8150,7 +8166,7 @@ async function sourceBrowser(url) {
   const versions = async (id) => {
     let opts = [];
     try { opts = await invoke('source_options', { id }); } catch (e) { fail(e); }
-    subView(`<div class="choices">${opts.length ? opts.map((o) => `<div class="choice"><span><b>${esc(o.title || tf('Download {n}', { n: o.index + 1 }))}</b><small>${esc([o.fileSize, (o.hosts || []).map((h) => h.host + (h.links > 1 ? ` (${h.links})` : '')).join(' · '), o.uploadDate ? String(o.uploadDate).slice(0, 10) : ''].filter(Boolean).join(' · '))}</small></span></div>`).join('') : `<p class="muted">${esc(t('No download left.'))}</p>`}</div>`);
+    subView(`<div class="choices">${opts.length ? opts.map((o) => `<div class="choice"><span><b>${esc(o.title || tf('Download {n}', { n: o.index + 1 }))}</b>${o.recommended ? ` <span class="tag">${esc(t('Recommended'))}</span>` : ''}<small>${esc([o.fileSize, (o.hosts || []).map((h) => h.host + (h.links > 1 ? ` (${h.links})` : '')).join(' · '), o.uploadDate ? String(o.uploadDate).slice(0, 10) : ''].filter(Boolean).join(' · '))}</small></span></div>`).join('') : `<p class="muted">${esc(t('No download left.'))}</p>`}</div>`);
   };
   const m = modal(`<h2>${esc(title)}</h2><p>${esc(tf('{n} games in this source.', { n: games.length }))}</p>
     <div class="acts"><input class="field sm" id="sb-q" type="search" placeholder="${esc(t('Search'))}" aria-label="${esc(t('Search'))}"><select class="sel" id="sb-sort" aria-label="${esc(t('Sort'))}"><option value="name">${esc(t('By name'))}</option><option value="hosts">${esc(t('By sites'))}</option><option value="date">${esc(t('By date'))}</option></select></div>
@@ -8169,16 +8185,204 @@ async function sourceBrowser(url) {
   $('#sb-sort', m).addEventListener('change', (e) => { st.sort = e.target.value; S.sb = { q: st.q, sort: st.sort }; redraw(); });
 }
 
-// The source's game with exactly this game's name (folded), not installed and not downloading
-// yet: the one whose files can come down with a recomp's own download. The exact name only:
-// a near one could be another game, and nothing is downloaded for the wrong one.
-const nameKey = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
-function sourceTwin(id) {
+// The original game, found in one of the player's own sources: shown on the recomp's page so the
+// player knows it's there before going for a copy. Asked once per recomp and kept until the
+// sources change, so redraws don't ask the core again.
+const SRC_TWIN = { rev: 0, sig: '', map: {}, asked: {} };
+const srcTwinReset = () => { SRC_TWIN.rev++; SRC_TWIN.sig = ''; SRC_TWIN.map = {}; SRC_TWIN.asked = {}; };
+// A downloaded original game's own page: the core recorded which recomp its copy is for when it
+// finished installing (match_* on its Installed entry). Said as the core recorded it: a checked
+// copy, or a name to confirm. The button runs the same confirm-and-set-up flow as a fresh download
+// (matchSource), so nothing is set up without the player's confirmation there either.
+function srcMatchHtml(id, inst) {
+  const recomp = inst && inst.match_recomp ? String(inst.match_recomp) : '';
+  const level = inst && inst.match_level ? String(inst.match_level) : '';
+  const name = inst && inst.match_name ? String(inst.match_name) : '';
+  if (!recomp || !name || (level !== 'verified' && level !== 'metadata')) return '';
+  const text = level === 'verified'
+    ? tf('This copy checks out for {name}.', { name })
+    : tf('The name matches {name}: confirm it.', { name });
+  return `<div class="src-note"><span class="src-ic" aria-hidden="true">${DISC_S}</span><span class="src-tx">${esc(text)}</span><button type="button" class="btn sm" data-act="src-match" data-id="${esc(id)}">${esc(t('Set Up'))}</button></div>`;
+}
+// The copy already downloaded for a recomp, as the core tells it (source_copy_for), or null when
+// there is none or the core couldn't answer: nothing to show, and Easy Setup's picker stays.
+async function sourceCopyFor(recompId) {
+  let copy = null;
+  try { copy = await invoke('source_copy_for', { recompId }); } catch (e) { return null; }
+  if (!copy || typeof copy !== 'object' || !copy.id || !copy.name) return null;
+  return copy;
+}
+// Set the input the picker would set, to the downloaded copy's file: the copy box's file for the
+// legacy game input (kept only when Set Up starts, through the window copy), else the pending
+// input, as picking it in Easy Setup does. The file and input come from the copy when the core
+// names them, else from the match check the download already had (source_match). False when
+// neither names a file for the input asked for: the picker then stays.
+async function applyDownloadedCopy(id, copy, input, ns) {
+  const looksPath = (v) => typeof v === 'string' && /[\\/]/.test(v) && !/:\/\//.test(v);
+  let target = copy && copy.input ? String(copy.input) : '';
+  let file = copy ? String(copy.file || copy.path || (looksPath(copy.source) ? copy.source : '') || (looksPath(copy.id) ? copy.id : '')) : '';
+  if ((!target || !file) && copy && copy.id && !looksPath(copy.id)) {
+    let hits = [];
+    try { hits = await invoke('source_match', { id: copy.id }); } catch (e) { return false; }
+    const hit = (hits || []).find((h) => h && h.recomp === id);
+    if (hit) {
+      if (!target) target = hit.input ? String(hit.input) : '';
+      if (!file) file = hit.file ? String(hit.file) : '';
+    }
+  }
+  if (!target) target = input || '';
+  if (!file || !target || target !== input) return false;
+  const su = S.setup[id];
+  // The legacy game copy: on this screen until Set Up, exactly as the picker leaves it (the
+  // window then syncs it to the core, and closing without Set Up leaves the game as it was).
+  if (su && su !== 'loading' && su.kind && target === 'game') {
+    if (!ns) return false;
+    ns.copy = file;
+    return true;
+  }
+  try { await invoke('setup_input_set', { id, input: target, path: file, pending: true }); }
+  catch (e) { if (typeof fail === 'function') fail(e); return false; }
+  if (ns) ns.picked = Object.assign({}, ns.picked, { [target]: true });
+  try { S.setup[id] = await invoke('game_setup', { id }); } catch (e) { /* keeps the one it has */ }
+  if (typeof refreshState === 'function') { try { await refreshState(); } catch (e) { /* the page redraws below */ } }
+  return true;
+}
+// Where Easy Setup asks for the game's files (its main input's Choose buttons): a copy already
+// downloaded for this recomp, offered first, next to picking the files by hand. Only choosing it
+// sets the input; declining, dismissing, or no copy at all leaves the usual picker. A copy
+// declined once in this session isn't offered again at every Choose.
+async function offerDownloadedCopy(id, input, ns) {
+  const su = S.setup[id];
+  if (!su || su === 'loading' || !input || typeof ask !== 'function') return false;
+  let main = '';
+  if (su.kind) main = 'game';
+  else {
+    const rows = (su.inputs || []).filter((r) => r.active && !r.optional && !r.runtime && !r.shared && r.role !== 'update' && r.role !== 'key');
+    const row = rows.find((r) => r.role === 'game') || rows.find((r) => r.role === 'disc') || rows[0];
+    main = row ? row.id : '';
+  }
+  if (!main || input !== main) return false;
+  const copy = await sourceCopyFor(id);
+  if (!copy) return false;
+  const declined = S.srcCopyDeclined || (S.srcCopyDeclined = {});
+  const key = `${id}\n${copy.id}`;
+  if (declined[key]) return false;
+  const a = typeof byId === 'function' ? byId(id) : null;
+  const recompName = (a && a.name) || (S.library[id] || {}).name || id;
+  const sub = copy.level === 'verified' ? tf('This copy checks out for {name}.', { name: recompName })
+    : copy.level === 'metadata' ? tf('The name matches {name}: confirm it.', { name: recompName })
+      : String(copy.source || '');
+  const picked = await ask(t('Use Your Downloaded Copy?'),
+    `<p>${esc(tf('You already downloaded {name}. Use that copy for this game, or pick the files yourself.', { name: copy.name }))}</p>`,
+    [
+      { label: t('Use the Copy You Downloaded'), sub, v: 'use', main: true, focus: true },
+      { label: t('Pick Files Yourself'), v: 'pick' },
+    ]);
+  if (picked !== 'use') { declined[key] = true; return false; }
+  return applyDownloadedCopy(id, copy, input, ns);
+}
+// The note itself: the copy that was found, and the button that opens the copies the player can
+// choose from. The button never starts a download by itself.
+function srcNoteHtml(id, choices) {
+  const best = choices[0];
+  const more = choices.length > 1 ? ` <span class="src-more">+${choices.length - 1}</span>` : '';
+  return `<div class="src-note"><span class="src-ic" aria-hidden="true">${DISC_S}</span><span class="src-tx">${esc(t('Original game available'))}${more} <b>${esc(best.name)}</b></span><button type="button" class="btn sm" data-act="src-twin" data-id="${esc(id)}" title="${esc(t('Shows the copies found in your sources'))}">${esc(t('Download'))}</button></div>`;
+}
+async function paintSrcBadge(id) {
   const a = byId(id);
-  if (!a || a.source) return null;
-  const key = nameKey(a.game || a.name);
-  if (!key) return null;
-  return all().find((x) => x.source && !S.library[x.id] && !S.jobs[x.id] && nameKey(x.name) === key) || null;
+  if (!a) return;
+  // A downloaded original game: its own page says which recomp this copy checked out for (the
+  // core recorded it at install time), read straight from its Installed entry. No association,
+  // nothing shown; a later redraw paints it once the library refresh has it.
+  if (a.source) {
+    const box = document.querySelector(`[data-src-badge="${CSS.escape(id)}"]`);
+    if (!box) return;
+    box.innerHTML = typeof srcMatchHtml === 'function' ? srcMatchHtml(id, S.library[id]) : '';
+    return;
+  }
+  if (!document.querySelector(`[data-src-badge="${CSS.escape(id)}"]`)) return;
+  if (!SRC_TWIN.sig) {
+    const list = await invoke('source_list').catch(() => []);
+    SRC_TWIN.sig = JSON.stringify(list || []);
+  }
+  // The page may have been drawn again while the core was answering: the note goes on the box
+  // that is in the page now, and a lookup that found nothing is tried again on a later redraw.
+  const box = document.querySelector(`[data-src-badge="${CSS.escape(id)}"]`);
+  if (!box) return;
+  if (box.dataset.rev === String(SRC_TWIN.rev)) return;
+  const last = SRC_TWIN.asked[id] || 0;
+  if (Date.now() - last < 10000) return;
+  SRC_TWIN.asked[id] = Date.now();
+  const choices = (await sourceCandidates(id)) || [];
+  SRC_TWIN.map[id] = choices;
+  const target = document.querySelector(`[data-src-badge="${CSS.escape(id)}"]`);
+  if (!target) return;
+  if (!choices.length) {
+    delete target.dataset.rev;
+    return;
+  }
+  target.dataset.rev = String(SRC_TWIN.rev);
+  target.innerHTML = srcNoteHtml(id, choices);
+}
+
+// Source games whose titles resemble this recomp's original game, best first. Scoring comes from
+// the launcher core; nothing is downloaded for the wrong one without the player choosing a title.
+async function sourceCandidates(id) {
+  const a = byId(id);
+  if (!a || a.source) return [];
+  let hits = [];
+  try { hits = await invoke('source_candidates', { id }); } catch (e) { return []; }
+  return (hits || [])
+    .filter((x) => x.id && !S.library[x.id] && !S.jobs[x.id])
+    .slice(0, 3);
+}
+
+// A source title that looks like the original game: the player confirms which copy to download.
+// Its files are checked afterwards against the recomp manifest, or picked by hand if there is
+// nothing to check by. No candidate is not a failed recomp: Easy Setup can still be used.
+async function offerSourceTwin(id) {
+  const a = byId(id);
+  if (!a || a.source) return false;
+  const choices = await sourceCandidates(id);
+  if (!choices.length) return false;
+  const buttons = choices.map((x, i) => ({
+    label: x.name,
+    sub: [x.source, `${x.score || 0}/100`, x.query && x.query !== x.name ? x.query : ''].filter(Boolean).join(' · '),
+    v: x.id,
+    main: i === 0,
+    focus: i === 0,
+  }));
+  buttons.push({ label: t('Not Now'), v: null });
+  const picked = await ask(t('Download'), '', buttons);
+  if (!picked) return false;
+  await startSourceInstall(picked);
+  return true;
+}
+
+// Which of a game's copies to download: the core ranks them (source_options: recommended,
+// sites, sizeBytes) and marks the one it recommends, so the window follows that instead of
+// ranking them again. Only when a core sends no recommendation (an older core, without the
+// new fields) does the window fall back: most sites first (the most fallbacks when one is
+// down), then the smallest known size — the same copy, less to transfer — then the first.
+function pickSourceOption(opts) {
+  if (!opts || !opts.length) return null;
+  const marked = opts.find((o) => o && o.recommended);
+  if (marked) return marked;
+  const sitesOf = (o) => o && typeof o.sites === 'number' && Number.isFinite(o.sites) ? o.sites
+    : o && Array.isArray(o.hosts) ? o.hosts.length : 0;
+  const sizeOf = (o) => o && typeof o.sizeBytes === 'number' && Number.isFinite(o.sizeBytes) ? o.sizeBytes : null;
+  let best = opts[0];
+  for (const o of opts.slice(1)) {
+    if (!o) continue;
+    const sites = sitesOf(o);
+    const bestSites = sitesOf(best);
+    if (sites > bestSites) { best = o; continue; }
+    if (sites < bestSites) continue;
+    const size = sizeOf(o);
+    const bestSize = sizeOf(best);
+    if (size !== null && (bestSize === null || size < bestSize)) best = o;
+  }
+  return best;
 }
 
 // A game from a download source: which download (each lists the sites it's on), then the usual
@@ -8187,15 +8391,16 @@ async function startSourceInstall(id) {
   let opts = [];
   try { opts = await invoke('source_options', { id }); } catch (e) { return fail(e); }
   if (!opts.length) return toast(t('That game has no download left.'), true);
-  // The best copy is picked here, by itself: the one on the most sites (the most fallbacks when
-  // one is down). The player only presses Download.
-  const links = (o) => (o.hosts || []).reduce((n, h) => n + (h.links || 1), 0);
-  const best = opts.reduce((a, b) => (links(b) > links(a) ? b : a), opts[0]);
+  // The core's recommended copy, through pickSourceOption; the player only presses Download.
+  const best = typeof pickSourceOption === 'function' ? pickSourceOption(opts) : opts[0];
   const pick = best.index;
   const sites = (best.hosts || []).map((h) => h.host).join(', ');
   if (sites) toast(tf('Downloading from {sites}.', { sites }));
   dlArgs(id, { id, srcOption: pick });
   S.jobs[id] = { id, phase: 'prepare', done: 0, total: 0, at: Date.now() };
+  // The copy being downloaded is no longer an offer: the note on the recomp's page is asked for
+  // again the next time it's drawn.
+  srcTwinReset();
   render(true);
   invoke('install_source', { id, option: pick }).catch((e) => { delete S.jobs[id]; fail(e); render(true); });
 }
@@ -8265,14 +8470,12 @@ async function startInstall(id, dir, tag, anyway) {
   const firstTime = !S.library[id];
   dlArgs(id, { id, dir: dir || null, tag: tag || null });
   try { await invoke('install', { id, dir: dir || null, tag: tag || null }); } catch (err) { delete S.jobs[id]; fail(err); render(true); return; }
-  // The original game's files come from the player's sources at the same time (the download
-  // queue runs one after the other, so both are ready together), unless they turned it off. An
-  // update never starts one: its game is already there.
+  // The original game's files can come from the player's sources at the same time (the download
+  // queue runs one after the other, so both are ready together), unless they turned it off. A
+  // source title that resembles it is shown first and needs confirmation. An update never starts
+  // one: its game is already there.
   if (!firstTime || (S.settings.ui || {}).auto_game_dl === false) return;
-  const twin = sourceTwin(id);
-  if (!twin) return;
-  toast(tf('{name}\'s game files are downloading too.', { name: twin.name }));
-  startSourceInstall(twin.id);
+  await offerSourceTwin(id);
 }
 // An update to the version the update check found (S.updates), by name: an install with no
 // version goes to the one the store let out, which isn't always it (#393). One that builds right
@@ -10384,6 +10587,10 @@ async function act(el, e) {
     case 'shelf': { const sh = el.closest('.shelf'); S.shelf[sh.dataset.shelf] = (S.shelf[sh.dataset.shelf] || 0) + Number(el.dataset.d); return layoutShelves(sh.parentElement); }
     case 'sort': S.find.sort = el.dataset.k; S.find.picked = true; return updateDiscover();
     case 'better-go': return betterGo(id, el.dataset.to);
+    case 'src-twin': return offerSourceTwin(id);
+    // A downloaded original game's recorded recomp: the same confirm-and-set-up flow a fresh
+    // download goes through (matchSource asks first, then source_setup).
+    case 'src-match': { const srcA = byId(id); return matchSource(id, (srcA && srcA.name) || (S.library[id] || {}).name || id); }
     case 'better-off': { await saveUi({ better_off: Object.assign({}, (S.settings.ui || {}).better_off || {}, { [id]: el.dataset.to }) }, true); return refreshGame(); }
     case 'disc-by': {
       const k = el.dataset.k || '';
@@ -10430,7 +10637,7 @@ async function act(el, e) {
       try {
         const r = await invoke('source_add', { url });
         S.settings.ui = Object.assign({}, S.settings.ui, { sources: r.sources });
-        S.sources = await invoke('source_list');
+        S.sources = await invoke('source_list'); srcTwinReset();
         await loadCatalog(true);
         toast(tf('{n} games added from the source.', { n: r.games }));
         if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
@@ -10466,7 +10673,7 @@ async function act(el, e) {
       const nameEl = find('data-src-name');
       const colEl = find('data-src-color');
       try {
-        S.sources = await invoke('source_meta_set', { url, patch: { name: nameEl ? nameEl.value.trim() : '', color: colEl ? colEl.value : '' } });
+        S.sources = await invoke('source_meta_set', { url, patch: { name: nameEl ? nameEl.value.trim() : '', color: colEl ? colEl.value : '' } }); srcTwinReset();
         await loadCatalog(true);
         toast(t('Saved.'));
         if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
@@ -10477,7 +10684,7 @@ async function act(el, e) {
       const url = el.dataset.url;
       const cur = (S.sources || []).find((s) => s.url === url);
       try {
-        S.sources = await invoke('source_meta_set', { url, patch: { enabled: !(cur && cur.enabled) } });
+        S.sources = await invoke('source_meta_set', { url, patch: { enabled: !(cur && cur.enabled) } }); srcTwinReset();
         await loadCatalog(true);
         if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
       } catch (err) { fail(err); }
@@ -10514,7 +10721,7 @@ async function act(el, e) {
       try {
         const r = await invoke('source_import', { path });
         S.settings.ui = Object.assign({}, S.settings.ui, { sources: r.sources });
-        S.sources = await invoke('source_list');
+        S.sources = await invoke('source_list'); srcTwinReset();
         await loadCatalog(true);
         toast(tf('{n} sources added.', { n: r.added.length }));
         if ((r.failed || []).length) toast(tf('{n} sources couldn\'t be read.', { n: r.failed.length }), true);
@@ -10528,7 +10735,7 @@ async function act(el, e) {
       try {
         const r = await invoke('source_add_file', { path });
         S.settings.ui = Object.assign({}, S.settings.ui, { sources: r.sources });
-        S.sources = await invoke('source_list');
+        S.sources = await invoke('source_list'); srcTwinReset();
         await loadCatalog(true);
         toast(tf('{n} games added from the source.', { n: r.games }));
         if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
@@ -10539,7 +10746,7 @@ async function act(el, e) {
       try {
         const left = await invoke('source_remove', { url: el.dataset.url });
         S.settings.ui = Object.assign({}, S.settings.ui, { sources: left });
-        S.sources = await invoke('source_list');
+        S.sources = await invoke('source_list'); srcTwinReset();
         await loadCatalog(true);
         if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
       } catch (err) { fail(err); }
@@ -10560,7 +10767,7 @@ async function act(el, e) {
     case 'source-refresh':
       try {
         await invoke('source_refresh', { url: el.dataset.url || null });
-        S.sources = await invoke('source_list');
+        S.sources = await invoke('source_list'); srcTwinReset();
         await loadCatalog(true);
         toast(t('Sources read again.'));
         if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);

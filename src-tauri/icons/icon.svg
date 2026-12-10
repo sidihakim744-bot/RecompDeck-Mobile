@@ -1,13 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="RecompDeck">
+  <!-- Same mark as ui/img/mark.svg, on the app's own dark bg variable from ui/app.css,
+       so the app icon never shows the mark on a transparent tile floating over other art. -->
+  <rect width="256" height="256" fill="#0E1116"/>
   <defs>
     <linearGradient id="g" x1="0" y1="0" x2="0" y2="256" gradientUnits="userSpaceOnUse">
       <stop offset="0" stop-color="#F0C868"/>
       <stop offset="1" stop-color="#D8A63A"/>
     </linearGradient>
   </defs>
-  <g fill="none" stroke="url(#g)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M54 92 128 49l74 43v72l-74 43-74-43z"/>
-    <path d="M98 172V98h34a25 25 0 0 1 0 50H98"/>
-    <path d="m122 148 30 30"/>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M223.8 93.1A102 102 0 1 1 162.9 32.2" fill="none" stroke="url(#g)" stroke-width="16"/>
+    <path fill="url(#g)" d="M191.1 42.4 161.9 11.6 148.9 47.3Z"/>
+    <path d="M84 96V160M53 128H115" fill="none" stroke="url(#g)" stroke-width="20"/>
+  </g>
+  <g fill="url(#g)">
+    <circle cx="171" cy="101" r="11"/>
+    <circle cx="196" cy="128" r="11"/>
+    <circle cx="171" cy="155" r="11"/>
+    <circle cx="146" cy="128" r="11"/>
   </g>
 </svg>

@@ -4041,5 +4041,13 @@
  "Android Only": "Chỉ Android",
  "Not Enough Free Space": "Không đủ dung lượng trống",
  "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "Không đủ dung lượng trống cho trò chơi này: trò chơi có dung lượng {size}, và chỉ còn {free} trống trong {path}.",
- "Smallest First": "Nhỏ nhất trước"
+ "Smallest First": "Nhỏ nhất trước",
+ "Original game available": "Có sẵn bản game gốc",
+ "Shows the copies found in your sources": "Hiển thị các bản sao tìm thấy trong nguồn của bạn",
+  "This copy checks out for {name}.": "Bản sao này phù hợp với {name}.",
+  "The name matches {name}: confirm it.": "Tên khớp với {name}: hãy xác nhận.",
+  "Use Your Downloaded Copy?": "Dùng bản sao đã tải xuống của bạn?",
+  "You already downloaded {name}. Use that copy for this game, or pick the files yourself.": "Bạn đã tải {name} rồi. Dùng bản sao đó cho trò chơi này, hoặc tự chọn tệp.",
+  "Use the Copy You Downloaded": "Dùng bản sao đã tải xuống",
+  "Pick Files Yourself": "Tự chọn tệp"
 }

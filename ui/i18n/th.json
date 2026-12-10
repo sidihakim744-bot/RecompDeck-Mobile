@@ -3921,5 +3921,13 @@
  "Android Only": "เฉพาะ Android",
  "Not Enough Free Space": "พื้นที่ว่างไม่พอ",
  "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "พื้นที่ว่างไม่พอสำหรับเกมนี้: เกมมีขนาด {size} และมีว่างเพียง {free} ใน {path}",
- "Smallest First": "เล็กที่สุดก่อน"
+ "Smallest First": "เล็กที่สุดก่อน",
+ "Original game available": "เกมต้นฉบับพร้อมใช้งาน",
+ "Shows the copies found in your sources": "แสดงสำเนาที่พบในแหล่งที่มาของคุณ",
+  "This copy checks out for {name}.": "สำเนานี้ใช้กับ {name} ได้",
+  "The name matches {name}: confirm it.": "ชื่อตรงกับ {name}: โปรดยืนยัน",
+  "Use Your Downloaded Copy?": "ใช้สำเนาที่ดาวน์โหลดของคุณไหม?",
+  "You already downloaded {name}. Use that copy for this game, or pick the files yourself.": "คุณดาวน์โหลด {name} ไว้แล้ว ใช้สำเนานั้นสำหรับเกมนี้ หรือเลือกไฟล์เอง",
+  "Use the Copy You Downloaded": "ใช้สำเนาที่ดาวน์โหลด",
+  "Pick Files Yourself": "เลือกไฟล์เอง"
 }

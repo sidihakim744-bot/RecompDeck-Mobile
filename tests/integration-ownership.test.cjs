@@ -204,10 +204,10 @@ test('a verified developer with Full Support gets no Ask box', () => {
   assert.doesNotMatch(render({}, FOLDER, { name: 'Dev', verified: true }, true), /sup-ask/);
 });
 
-test('an unverified developer with Full Support is asked to verify', () => {
+test('an unverified developer with Full Support gets no Ask box either', () => {
   const html = render({}, FOLDER, null, true);
-  assert.match(html, /Ask to Verify/);
-  assert.match(html, /studio ships their own setup file/);
+  assert.doesNotMatch(html, /sup-ask/);
+  assert.doesNotMatch(html, /Ask to Verify/);
 });
 
 // The project's file without known dumps.
@@ -241,12 +241,9 @@ test("the issue names each missing feature's part of the file", () => {
   assert.match(issue, /Verified Copies: `dumps`, `check\.ids` or `check\.nup_build_id` on the `game` input \(or the first disc\)/);
 });
 
-test('the issue asks an unverified developer to sign up', () => {
-  assert.match(issueOf(render({ support: { sdk: 'none' } })), /developers\?signup=1/);
-});
-
-test('the issue leaves sign-up out for a verified developer', () => {
-  assert.doesNotMatch(issueOf(render({ support: { sdk: 'none' } }, null, { name: 'Dev', verified: true })), /signup/);
+test('the issue never asks a developer to sign up', () => {
+  assert.doesNotMatch(issueOf(render({ support: { sdk: 'none' } })), /signup|sign up/i);
+  assert.doesNotMatch(issueOf(render({ support: { sdk: 'none' } }, null, { name: 'Dev', verified: true })), /signup|sign up/i);
 });
 
 // Cloud Saves: backups need someone to say where the game saves; nothing is guessed.

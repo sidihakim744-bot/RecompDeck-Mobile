@@ -3921,5 +3921,13 @@
  "Android Only": "Alleen Android",
  "Not Enough Free Space": "Niet genoeg vrije ruimte",
  "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "Niet genoeg vrije ruimte voor dit spel: het is {size} groot, en er is slechts {free} vrij in {path}.",
- "Smallest First": "Kleinste eerst"
+ "Smallest First": "Kleinste eerst",
+ "Original game available": "Origineel spel is beschikbaar",
+ "Shows the copies found in your sources": "Toont de kopieën die in je bronnen zijn gevonden",
+  "This copy checks out for {name}.": "Deze kopie klopt voor {name}.",
+  "The name matches {name}: confirm it.": "De naam komt overeen met {name}: bevestig dit.",
+  "Use Your Downloaded Copy?": "Je gedownloade kopie gebruiken?",
+  "You already downloaded {name}. Use that copy for this game, or pick the files yourself.": "Je hebt {name} al gedownload. Gebruik die kopie voor dit spel, of kies de bestanden zelf.",
+  "Use the Copy You Downloaded": "Gebruik de gedownloade kopie",
+  "Pick Files Yourself": "Bestanden zelf kiezen"
 }

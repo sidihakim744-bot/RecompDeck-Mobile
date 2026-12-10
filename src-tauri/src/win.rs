@@ -319,10 +319,12 @@ mod imp {
 
     const CRED: &str = "RecompDeck/account";
 
-    /// Keeps a secret in Windows' Credential Manager, for this Windows user only.
-    pub fn cred_write(secret: &str) -> bool {
+    /// Keeps a secret in Windows' Credential Manager, for this Windows user only, under the
+    /// full target name given (for example "RecompDeck/account"). Each kind of secret has its
+    /// own target, so clearing one never clears another.
+    pub fn cred_write_at(target: &str, secret: &str) -> bool {
         use windows::Win32::Security::Credentials::{CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC};
-        let mut target: Vec<u16> = CRED.encode_utf16().chain([0]).collect();
+        let mut target: Vec<u16> = target.encode_utf16().chain([0]).collect();
         let mut user: Vec<u16> = "RecompDeck".encode_utf16().chain([0]).collect();
         let mut blob = secret.as_bytes().to_vec();
         let c = CREDENTIALW {
@@ -337,10 +339,14 @@ mod imp {
         unsafe { CredWriteW(&c, 0) }.is_ok()
     }
 
-    pub fn cred_read() -> Option<String> {
+    pub fn cred_write(secret: &str) -> bool {
+        cred_write_at(CRED, secret)
+    }
+
+    pub fn cred_read_at(target: &str) -> Option<String> {
         use windows::Win32::Security::Credentials::{CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC};
         let mut p: *mut CREDENTIALW = std::ptr::null_mut();
-        unsafe { CredReadW(&HSTRING::from(CRED), CRED_TYPE_GENERIC, None, &mut p) }.ok()?;
+        unsafe { CredReadW(&HSTRING::from(target), CRED_TYPE_GENERIC, None, &mut p) }.ok()?;
         if p.is_null() {
             return None;
         }
@@ -353,9 +359,17 @@ mod imp {
         String::from_utf8(v).ok().filter(|s| !s.is_empty())
     }
 
-    pub fn cred_delete() {
+    pub fn cred_read() -> Option<String> {
+        cred_read_at(CRED)
+    }
+
+    pub fn cred_delete_at(target: &str) {
         use windows::Win32::Security::Credentials::{CredDeleteW, CRED_TYPE_GENERIC};
-        let _ = unsafe { CredDeleteW(&HSTRING::from(CRED), CRED_TYPE_GENERIC, None) };
+        let _ = unsafe { CredDeleteW(&HSTRING::from(target), CRED_TYPE_GENERIC, None) };
+    }
+
+    pub fn cred_delete() {
+        cred_delete_at(CRED);
     }
 
     // ---------- the administrator prompt ----------

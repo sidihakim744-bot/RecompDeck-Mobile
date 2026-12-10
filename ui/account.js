@@ -4,7 +4,6 @@
 // happens before Play (a newer save from another PC? which save to keep?). Works the same in Big
 // Picture mode, with its own sheets. Uses app.js's helpers and state (S).
 
-const ACC_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8.5" r="3.6"/><path d="M4.8 20a7.2 7.2 0 0 1 14.4 0"/></svg>';
 const CLOUD_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.5 1.6A3.8 3.8 0 0 1 17.5 18z"/></svg>';
 const SITE = 'https://recomplauncher.com';
 S.account = { signedIn: false };
@@ -69,6 +68,9 @@ function renderAccountBits() {
   const b = $('#acc-btn');
   if (b) {
     const a = S.account || {};
+    // No account is offered to a player who isn't signed in: the button only shows a session
+    // that already exists (and opens Settings, as before).
+    b.hidden = !a.signedIn;
     // With a gamer profile: their picture in their ring, and their level beside their name.
     const card = a.signedIn ? myCard() : null;
     const face = card ? pfAvatar(card.user, card.ring, card.level, 26) : avatar(a.user, 22);
@@ -81,8 +83,8 @@ function renderAccountBits() {
     const name = esc((a.user && a.user.username) || t('Account'));
     const label = lv ? `<span class="lbl acc-id"><span class="acc-name">${name}</span><span class="acc-lv" title="${esc(lvTip)}"><b>${esc(t('LV'))} ${esc(fmtNum(lv.level))}</b><i style="--p:${pct}%"></i></span></span>` : `<span class="lbl">${name}</span>`;
     b.classList.toggle('has-card', !!card);
-    b.innerHTML = a.signedIn ? `${face}${label}${reportsUnread() ? `<i class="acc-dot" title="${esc(t('A developer answered your review'))}"></i>` : ''}` : `${ACC_ICON}<span class="lbl">${esc(t('Sign in'))}</span>`;
-    b.title = a.signedIn ? t('Account') : t('Sign in');
+    b.innerHTML = a.signedIn ? `${face}${label}${reportsUnread() ? `<i class="acc-dot" title="${esc(t('A developer answered your review'))}"></i>` : ''}` : '';
+    b.title = t('Account');
   }
   if (S.view === 'settings' && ['account', 'reviews'].includes(S.setTab) && window.setSection) window.setSection(S.setTab, false);
   // A game's page (its Saves tab, the cloud card) and the Saves page show it straight away.
@@ -101,9 +103,10 @@ function stopSignIn() {
 }
 // Desktop: the browser opens on the page that says yes, and the code is shown in case it's needed
 // on another device. Big Picture mode: the code and a QR code for a phone.
-async function signIn(create) {
+async function signIn() {
   let s;
-  try { s = await invoke('account_start', { create: !!create }); } catch (e) { return fail(e); }
+  // Sign-in only: the launcher offers no account creation (there is no site behind it to join).
+  try { s = await invoke('account_start', { create: false }); } catch (e) { return fail(e); }
   const tv = inTV() && window.tvSignIn;
   let box, setStatus;
   const done = (user) => {
@@ -118,13 +121,13 @@ async function signIn(create) {
     setStatus = (m) => SIGN.sheet && SIGN.sheet.say(m);
   } else {
     invoke('open_url', { url: s.url }).catch(() => {});
-    box = modal(`<div class="signin"><h2>${esc(create ? t('Create your account') : t('Sign in'))}</h2>
+    box = modal(`<div class="signin"><h2>${esc(t('Sign in'))}</h2>
       <p>${esc(S.os === 'android' ? t('Your browser opened recomplauncher.com. Sign in there and press Sign in to connect this phone.') : t('Your browser opened recomplauncher.com. Sign in there and press Sign in to connect this PC.'))}</p>
       <div class="signin-two"><div class="signin-qr" aria-hidden="true">${s.qr}</div><div class="signin-code"><small>${esc(t('On another device? Scan the code, or go to recomplauncher.com/activate and type:'))}</small><b>${esc(s.code)}</b></div></div>
       <p class="signin-st" data-st><span class="spinr"></span>${esc(t('Waiting for you to sign in…'))}</p>
       <div class="acts grid2"><button type="button" class="btn" data-x="no">${esc(t('Cancel'))}</button><button type="button" class="btn main" data-x="open">${esc(t('Open the browser again'))}</button></div></div>`, (x) => {
       if (x.dataset.x === 'open') invoke('open_url', { url: s.url }).catch(fail);
-      if (x.dataset.x === 'again') { box.dataset.ok = '1'; box.remove(); signIn(create); }
+      if (x.dataset.x === 'again') { box.dataset.ok = '1'; box.remove(); signIn(); }
     }, t('Sign in'));
     // Closed some other way (Cancel, Esc, clicking outside): stop waiting.
     new MutationObserver((m, o) => { if (!box.isConnected) { o.disconnect(); if (SIGN.timer) stopSignIn(); } }).observe(document.body, { childList: true });
@@ -160,9 +163,8 @@ async function signOut() {
 function accountSection(group, row) {
   const a = S.account || {};
   if (!a.signedIn) {
-    return group(t('Account'), `<div class="acc-hero">${CLOUD_ICON}<div><b>${esc(t('Keep your saves safe'))}</b><span>${esc(t('With a RecompStore account, your saves go to the cloud after you play and are there on any PC. It\'s free, and the launcher works the same without one.'))}</span></div></div>
-      <div class="acts grid2 acc-acts"><button type="button" class="btn" data-act="acc-create">${esc(t('Create an account'))}</button><button type="button" class="btn main" data-act="acc-signin">${esc(t('Sign in'))}</button></div>`)
-      + group(t('Save backups'), row(t('On this PC'), t('After every session the launcher keeps a copy of each game\'s saves, the newest ten. They\'re on each game\'s Saves tab.'), ''));
+    // No account is offered to a player who isn't signed in: what's here is only what this PC does.
+    return group(t('Save backups'), row(t('On this PC'), t('After every session the launcher keeps a copy of each game\'s saves, the newest ten. They\'re on each game\'s Saves tab.'), ''));
   }
   const used = a.used || 0, quota = a.quota || 150 * 1024 * 1024, pct = Math.min(100, Math.round((used / quota) * 100));
   // Back Up Every Game says what it does now, like a game's own switch in its Manage tab.
@@ -184,16 +186,15 @@ function accountSection(group, row) {
 // ---------- Settings > Reviews ----------
 // The player's own reviews have their own section, so they're found without looking under Account.
 // On top, whether the launcher asks for one after a long session: the same switch as Don't Ask Me
-// Again on that question, the other way round. Signed out there are no reviews to show: what
-// signing in is for, and the button.
+// Again on that question, the other way round. Signed out there are no reviews to show, and no
+// sign-in is offered: only what reviews are.
 function reviewsSection(group, row) {
   const on = window.reviewAskOn ? window.reviewAskOn() : true;
   const label = t('Ask After Playing');
   const sw = `<button type="button" class="switch" role="switch" aria-checked="${on}" aria-label="${esc(label)}" data-act="acc-review-ask"></button>`;
   const ask = group(t('Asking for Reviews'), row(label, t('After you play a game for a while, the launcher asks how it ran. Never again for a game you\'ve reviewed.'), sw));
   if (S.account && S.account.signedIn) return ask + myReportsGroup(group, row);
-  const signIn = `<button type="button" class="btn sm main" data-act="acc-signin">${esc(t('Sign in'))}</button>`;
-  return ask + group(t('Your Reviews'), row(t('Sign In to Write Reviews'), t('Sign in to your RecompDeck account to write a review. Your name isn\'t shown with it.'), signIn));
+  return ask + group(t('Your Reviews'), row(t('Sign In to Write Reviews'), t('Sign in to your RecompDeck account to write a review. Your name isn\'t shown with it.'), ''));
 }
 // The name this PC goes by next to its save copies and in the cloud conflict prompt. Empty: the
 // computer's own name. Only copies made after a change carry the new name.
@@ -439,7 +440,8 @@ function statusCardText(st, b, picked) {
 function saveNextStep(st, phase, running, picked) {
   if (phase || running) return null;
   if (st.known === false) return { act: 'saves-place', label: N_('Pick a Folder') };
-  if (st.state === 'signed-out') return { act: 'acc-signin', label: N_('Sign in') };
+  // Signed out: no sign-in is offered, and the copies on this PC sort themselves out.
+  if (st.state === 'signed-out') return null;
   // saves-cloud turns them on when the button has no switch state to read.
   if (st.state === 'off') return { act: 'saves-cloud', label: N_('Turn On') };
   if (st.state === 'conflict') return { act: 'saves-sync', label: N_('Choose a Save') };
@@ -881,8 +883,7 @@ function pageSaves() {
     ? `<div class="mc cloud"><div class="mc-top"><span class="mc-ico">${CLOUD_ICON}</span><div><b>${esc(t('Cloud saves'))}</b><span>${esc(tn(cloudGames, '1 game backs up to your account', '{n} games back up to your account'))}</span></div><strong>${esc(fmtB(used) || '0 KB')}</strong></div>
       ${blocks(used / quota)}
       <p>${esc(tf('{used} of {quota} used', { used: fmtB(used) || '0 KB', quota: fmtB(quota) }))}</p></div>`
-    : `<div class="mc cloud off"><div class="mc-top"><span class="mc-ico">${CLOUD_ICON}</span><div><b>${esc(t('Cloud saves'))}</b><span>${esc(t('Sign in to keep your saves on any PC.'))}</span></div></div>
-      <div class="acts grid2"><button type="button" class="btn" data-act="acc-create">${esc(t('Create an account'))}</button><button type="button" class="btn main" data-act="acc-signin">${esc(t('Sign in'))}</button></div></div>`;
+    : `<div class="mc cloud off"><div class="mc-top"><span class="mc-ico">${CLOUD_ICON}</span><div><b>${esc(t('Cloud saves'))}</b><span>${esc(t('Sign in to keep your saves on any PC.'))}</span></div></div></div>`;
   const slot = (x, i) => {
     const a = x.a || { id: x.id, name: x.g.name }, n = x.newest;
     const cloud = x.cloudOn === true ? (x.pending ? `<span class="tag wait">${esc(t('Going up'))}</span>` : `<span class="tag on">${esc(t('In the cloud'))}</span>`) : `<span class="tag">${esc(t('This PC'))}</span>`;
@@ -1121,8 +1122,8 @@ async function syncCloudNow(id) {
 window.accountAct = async (act, el) => {
   const id = el.dataset.id;
   switch (act) {
-    case 'acc-signin': return signIn(false);
-    case 'acc-create': return signIn(true);
+    // No sign-in is offered to a player who isn't signed in, so nothing asks for one any more.
+    case 'acc-signin': return;
     case 'acc-signout': return signOut();
     case 'acc-retry': {
       el.disabled = true;
@@ -1153,7 +1154,7 @@ window.accountAct = async (act, el) => {
       return toast(v ? t('Saved. New saves from this PC carry that name.') : t('Back to the computer\'s own name.'));
     }
     // The dot on the account button is a developer's answer: it opens Reviews, where the answer is.
-    case 'acc-btn': if (S.account && S.account.signedIn) { const unread = reportsUnread(); S.setTab = unread ? 'reviews' : 'account'; if (unread) loadMyReports(); return go('settings'); } return signIn(false);
+    case 'acc-btn': if (S.account && S.account.signedIn) { const unread = reportsUnread(); S.setTab = unread ? 'reviews' : 'account'; if (unread) loadMyReports(); return go('settings'); } return;
     case 'acc-review-ask': {
       const on = el.getAttribute('aria-checked') !== 'true';
       await window.setReviewAsk(on);

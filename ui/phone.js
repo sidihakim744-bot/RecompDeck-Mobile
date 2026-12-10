@@ -375,6 +375,7 @@
   }
   function avatarBtn() {
     const u = S.account && S.account.signedIn ? S.account.user : null;
+    if (!u) return '';
     // With a gamer profile: their picture in their ring (player-card.js).
     const c = u && window.myCard ? window.myCard() : null;
     if (c) return `<button type="button" class="ph-ibtn ph-avatar ph-ring ph-press" data-sub="account" aria-label="${esc(t('Account'))}">${window.pfAvatar(c.user, c.ring, c.level, 40)}</button>`;
@@ -691,7 +692,7 @@
     const phoneCard = `<div class="ph-panel ph-svc"><div class="ph-row" style="gap:10px"><span class="ph-svi">${ic('phone', 's')}</span><div class="ph-col"><b>${esc(t('On This Phone'))}</b><small>${esc(tn(withSaves.length, '1 game with saves', '{n} games with saves'))}</small></div></div>${meter(known.length ? withSaves.length / known.length : 0, 'a')}<div class="ph-row ph-svn"><b>${esc(fmtB(size) || '0 KB')}</b><small>${esc(tn(copies, '1 copy kept', '{n} copies kept'))}</small></div></div>`;
     const cloudCard = acc.signedIn
       ? `<div class="ph-panel ph-svc"><div class="ph-row" style="gap:10px"><span class="ph-svi">${ic('cloud', 's')}</span><div class="ph-col"><b>${esc(t('Cloud Saves'))}</b><small>${esc(tn(inCloud, '1 game on this phone backs up', '{n} games on this phone back up'))}</small></div></div>${meter(used / quota, 'b')}<div class="ph-row ph-svn"><b class="ph-svq">${esc(tf('{used} of {quota} used', { used: fmtB(used) || '0 KB', quota: fmtB(quota) }))}</b></div></div>`
-      : `<div class="ph-panel ph-svc"><div class="ph-row" style="gap:10px"><span class="ph-svi">${ic('cloud', 's')}</span><div class="ph-col"><b>${esc(t('Cloud Saves'))}</b><small>${esc(t('Sign in to keep your saves in the cloud.'))}</small></div></div><button type="button" class="ph-btn pri sm wide ph-press" data-act="signin" style="margin-top:14px">${esc(t('Sign In'))}</button></div>`;
+      : `<div class="ph-panel ph-svc"><div class="ph-row" style="gap:10px"><span class="ph-svi">${ic('cloud', 's')}</span><div class="ph-col"><b>${esc(t('Cloud Saves'))}</b><small>${esc(t('Sign in to keep your saves in the cloud.'))}</small></div></div></div>`;
     const auto = acc.signedIn ? `<div class="ph-panel ph-set" data-key="auto"><div class="ph-srow"><div class="t"><b>${esc(t('Back Up to the Cloud'))}</b><span>${esc(t('After you play, a copy goes to your account'))}</span></div>${sw('cloudall', ui().cloud_all === true)}</div></div>` : '';
     const row = (x) => { const n = x.newest || {}; return `<div class="ph-panel ph-svrow" data-key="sv:${esc(x.id)}"><button type="button" class="ph-press" data-act="copies" data-id="${esc(x.id)}">${coverBox(x.a)}<span class="ph-col ph-grow" style="gap:4px;min-width:0"><span class="ph-gname">${esc(x.a.name)}</span><span class="ph-gsub">${esc(tf('Last saved {when}', { when: ago(n.when) }))}</span>${svBadge(x)}</span><span class="ph-col ph-svm"><b>${esc(tn(x.copies, '1 copy', '{n} copies'))}</b><small>${esc(fmtB(x.size))}</small></span></button><button type="button" class="ph-ibtn solid ph-press" data-act="backup" data-id="${esc(x.id)}" aria-label="${esc(t('Back Up Now'))}"${S.running && S.running.has && S.running.has(x.id) ? ' disabled' : ''}>${ic('up', 's')}</button></div>`; };
     const quiet = (x) => `<div class="ph-lrow" data-key="sq:${esc(x.id)}"><button type="button" class="ph-lmain ph-press" data-open="${esc(x.id)}">${coverBox(x.a)}<span class="ph-col ph-grow"><span class="ph-gname">${esc(x.a.name)}</span><span class="ph-gsub">${esc(noSavesLine(x))}</span></span></button></div>`;
@@ -812,7 +813,7 @@
     const tabRow = (k) => `<div class="ph-srow">${ic(k, 's')}<div class="t"><b>${esc(t(TABS[k]))}</b></div>${sw('tab:' + k, tabs.includes(k), TABS_FIXED.includes(k))}</div>`;
     const stor = (a, i) => `<div class="ph-srow" data-key="st:${esc(a.id)}"><span class="thumb">${img(coverUrl(a, 60))}</span><div class="t"><b>${esc(a.name)}</b><span>${esc(sizeOf(a))}</span></div><button type="button" class="ph-ibtn ph-press ph-mut" data-act="uninstall" data-id="${esc(a.id)}" aria-label="${esc(tf('Uninstall {name}', { name: a.name }))}">${ic('trash', 's')}</button></div>`;
     return `<header class="ph-vhd" data-key="hd"><h1 class="ph-disp ph-vt">${esc(t('Settings'))}</h1></header>
-      <button type="button" class="ph-panel ph-set link ph-press" data-sub="account" data-key="acc"><span class="ph-ibtn ph-avatar big">${face}</span><span class="ph-col ph-grow"><b>${esc(user ? user.username : t('Sign In'))}</b><small>${esc(user ? t('Signed in. Your saved games follow you.') : t('Keep your saved games with your account.'))}</small></span><span class="ph-mut">${ic('chev', 's')}</span></button>
+      ${user ? `<button type="button" class="ph-panel ph-set link ph-press" data-sub="account" data-key="acc"><span class="ph-ibtn ph-avatar big">${face}</span><span class="ph-col ph-grow"><b>${esc(user.username)}</b><small>${esc(t('Signed in. Your saved games follow you.'))}</small></span><span class="ph-mut">${ic('chev', 's')}</span></button>` : ''}
       <div class="ph-setcols" data-key="cols">
       <div class="ph-panel ph-set" data-key="look"><h3>${esc(t('Appearance'))}</h3>
         ${srow(t('Theme'), t('OLED is pure black to save battery'), `<div class="ph-pick" style="width:188px">${seg('theme', [esc(t('Dark')), 'OLED', esc(tc('Light|theme'))], THEMES.indexOf(pref.theme()))}</div>`)}
@@ -1114,7 +1115,7 @@
       ${shown.length ? `<section class="ph-sec">${secHead(t('Trophy Showcase'))}<div class="ph-hs">${shown.map(gm).join('')}</div></section>` : ''}
       ${worn.length ? `<section class="ph-sec">${secHead(t('Badges'))}<div class="ph-panel ph-pvbadges">${worn.map((b) => `<div>${bdgItem(b, 44)}<span>${esc(b.name || '')}</span></div>`).join('')}</div></section>` : ''}
       ${acts.length ? `<section class="ph-sec">${secHead(t('Recent Activity'))}<div class="ph-panel ph-set">${acts.map(actRow).join('')}</div></section>` : ''}
-      <button type="button" class="ph-btn sec wide ph-press ph-achsign ph-pvrep" data-act="pv-report" data-id="${esc(who)}">${esc(t('Report This Profile'))}</button></div>`;
+      ${(S.account && S.account.signedIn) ? `<button type="button" class="ph-btn sec wide ph-press ph-achsign ph-pvrep" data-act="pv-report" data-id="${esc(who)}">${esc(t('Report This Profile'))}</button>` : ''}</div>`;
   }
   // The website's reasons for a report, as a sheet; one tap sends it.
   function reportPlayerSheet(name) {
@@ -1132,7 +1133,7 @@
       const line = achLine(signed, st, pending);
       return `<p class="ph-mut ph-achlead">${esc(t('Earn achievements in your recomps, track them on your profile and climb the leaderboards.'))}</p>
         <div class="ph-panel ph-set">${feats.map(([h, d]) => `<div class="ph-srow ph-achf">${star}<div class="t"><b>${esc(h)}</b><span>${esc(d)}</span></div></div>`).join('')}</div>
-        <p class="ph-mut ph-achlead">${esc(line)}</p>${signed ? '' : `<button type="button" class="ph-btn pri wide ph-press ph-achsign" data-act="signin">${esc(t('Sign In'))}</button>`}`;
+        <p class="ph-mut ph-achlead">${esc(line)}</p>`;
     }
     const p = pg.profile || {}, u = (S.account && S.account.user) || {};
     const box = (v, k) => `<div><b>${esc(v)}</b><span>${esc(k)}</span></div>`;
@@ -1159,9 +1160,7 @@
   function accountHTML() {
     const acc = S.account || {}, user = acc.signedIn && acc.user ? acc.user : null;
     if (!user) {
-      return subHead(t('Account'), t('Not signed in.')) + `<div class="ph-in"><div class="ph-padx"><div class="ph-panel ph-acct"><span class="ph-ibtn ph-avatar huge">${ic('user')}</span><b>${esc(t('Your RecompStore Account'))}</b><span class="ph-mut" style="font-size:13px;line-height:1.45;padding-bottom:14px">${esc(t('Sign in to keep your saved games with your account, on every device.'))}</span></div>
-        <button type="button" class="ph-btn pri wide ph-press" data-act="signin" style="margin-top:14px">${esc(t('Sign In'))}</button>
-        <button type="button" class="ph-btn sec wide ph-press" data-act="signup" style="margin-top:10px">${esc(t('Create Your Account'))}</button></div></div>`;
+      return subHead(t('Account'), t('Not signed in.')) + `<div class="ph-in"><div class="ph-padx"><div class="ph-panel ph-acct"><span class="ph-ibtn ph-avatar huge">${ic('user')}</span><b>${esc(t('Your RecompStore Account'))}</b><span class="ph-mut" style="font-size:13px;line-height:1.45;padding-bottom:14px">${esc(t('Sign in to keep your saved games with your account, on every device.'))}</span></div></div></div>`;
     }
     const face = user.avatar ? img(user.avatar) : esc((user.username || '?').slice(0, 1).toUpperCase());
     const mr = S.myReports, reviews = mr && Array.isArray(mr.list) ? mr.list.length : Array.isArray(mr) ? mr.length : 0;
@@ -1469,7 +1468,7 @@
       const pending = signed && st.application && st.application.status === 'pending';
       const count = `<p class="ph-achn">${esc(tf('{n} achievements · {pts} pts', { n: fmtN(Number(set.achievements) || 0), pts: fmtN(Number(set.points) || 0) }))}</p>`;
       const line = AT.A.allowed ? t('Loading…') : achLine(signed, st, pending);
-      return `<div class="ph-panel ph-ach" data-key="ach:${id}">${head}${count}<p class="ph-mut">${esc(line)}</p>${signed ? '' : `<div class="ph-row acts"><button type="button" class="ph-btn sec ph-press" data-act="signin">${esc(t('Sign In'))}</button></div>`}</div>`;
+      return `<div class="ph-panel ph-ach" data-key="ach:${id}">${head}${count}<p class="ph-mut">${esc(line)}</p></div>`;
     }
     const p = achParts(d);
     if (!p.of && !set) return '';
@@ -1625,7 +1624,7 @@
   }
   function phoneSignInAsk(msg) {
     sheet(`<span class="ph-ei" style="margin:10px 0 6px">${ic('user')}</span><h2 class="ph-disp">${esc(t('Sign In to Write Reviews'))}</h2><p class="ph-mut" style="line-height:1.5;margin:8px 0 18px">${esc(msg)}</p>
-      <div class="ph-row" style="gap:10px"><button type="button" class="ph-btn sec ph-press" data-close="1">${esc(t('Not Now'))}</button><button type="button" class="ph-btn pri ph-press" data-close="1" data-act="signin">${esc(t('Sign In'))}</button></div>`);
+      <div class="ph-row" style="gap:10px"><button type="button" class="ph-btn sec ph-press" data-close="1">${esc(t('Not Now'))}</button></div>`);
   }
   window.phoneReview = reviewSheet;
   window.phoneSignInAsk = phoneSignInAsk;
@@ -1713,8 +1712,9 @@
 
   // ---------- first-time setup, made for a phone ----------
   // No language (the phone's own) and no "how will you play" (fingers here, a controller opens Big
-  // Picture): installing games, saves, recomps already on the phone, what's shared, the account.
-  const FTS = ['hello', 'installs', 'saves', 'found', 'share', 'account', 'done'];
+  // Picture): installing games, saves, recomps already on the phone, what's shared. No account
+  // step, and no sign-in offered to a player who isn't signed in.
+  const FTS = ['hello', 'installs', 'saves', 'found', 'share', 'done'];
   function ftsOpen() {
     if (P.fts != null || bp) return;
     const box = document.createElement('div');
@@ -1752,10 +1752,7 @@
     else if (k === 'found') body = `<span class="ph-ei">${ic('box')}</span><h1 class="ph-disp">${esc(t('Games Already on This Phone'))}</h1><p>${esc(t('Recomps you installed some other way show up in your Library by themselves, and get updates like any other.'))}</p>${info.found < 0 ? `<p class="ph-ftsok"><span class="ph-spin s"></span>${esc(t('Looking…'))}</p>` : ok(info.found > 0, tn(info.found, '1 recomp is in your Library.', '{n} recomps are in your Library.'), t('None yet. Install one from the Catalog.'))}${nav(t('Continue'), 'fts-next')}`;
     else if (k === 'share') body = `<span class="ph-ei">${ic('bug')}</span><h1 class="ph-disp">${esc(t('Help improve RecompDeck?'))}</h1><p>${esc(t('Both are off unless you turn them on, and you can change this any time in Settings.'))}</p>
       <div class="ph-panel ph-set">${swr('usage', t('Share Usage and Diagnostics'), t('Your phone\'s model, which games you play and for how long, and what went wrong when one won\'t install. No names, no files.'), !!S.settings.share_usage)}${swr('stats', t('Share Anonymous Usage Stats'), t('When the launcher is open and which recomps are being played, under a random ID that isn\'t linked to you or your account.'), !!S.settings.share_stats)}</div>${nav(t('Continue'), 'fts-next')}`;
-    else if (k === 'account') {
-      const user = (S.account || {}).signedIn && S.account.user;
-      body = `<span class="ph-ei">${ic('user')}</span><h1 class="ph-disp">${esc(user ? tf('Signed in as {name}', { name: user.username }) : t('Create an Account'))}</h1><p>${esc(t('Your saved games and reviews follow you, and cloud saves keep your progress. It opens in your browser.'))}</p>${user ? nav(t('Continue'), 'fts-next') : nav(t('Sign In or Create an Account'), 'signin', t('Maybe Later'))}`;
-    } else body = `<span class="ph-ei">${ic('check')}</span><h1 class="ph-disp">${esc(t('You\'re all set'))}</h1><p>${esc(t('Everything here can be changed in Settings, and first-time setup can run again from there.'))}</p>${nav(t('Start Playing'), 'fts-done')}`;
+    else body = `<span class="ph-ei">${ic('check')}</span><h1 class="ph-disp">${esc(t('You\'re all set'))}</h1><p>${esc(t('Everything here can be changed in Settings, and first-time setup can run again from there.'))}</p>${nav(t('Start Playing'), 'fts-done')}`;
     const dots = FTS.map((_, n) => `<i class="${n === P.fts ? 'on' : n < P.fts ? 'done' : ''}"></i>`).join('');
     box.innerHTML = `<div class="ph-ftstop">${P.fts ? `<button type="button" class="ph-ibtn ph-press" data-act="fts-back" aria-label="${esc(t('Back'))}">${ic('back')}</button>` : '<span></span>'}<div class="ph-ftsdots">${dots}</div><span></span></div><div class="ph-ftsbody" data-step="${k}">${body}</div>`;
   }
@@ -2313,8 +2310,8 @@
       case 'sort-pick': await save('phone_sort', b.dataset.k); P.allN = ALL_STEP; return drawView('catalog');
       case 'android-only': buzz(); if (typeof setRuns === 'function') await setRuns(typeof androidOnly === 'function' && androidOnly() ? '' : 'android'); P.allN = ALL_STEP; return drawView('catalog');
       case 'libview': await save('phone_libview', pref.libview() === 'grid' ? 'list' : 'grid'); return drawView('library');
-      case 'signin': return window.signIn && window.signIn(false);
-      case 'signup': return window.signIn && window.signIn(true);
+      // No sign-in is offered to a player who isn't signed in, so this is never shown any more.
+      case 'signin': return;
       case 'signout': if (typeof signOut === 'function') await signOut(); return refresh();
       case 'account-site': return invoke('open_url', { url: SITE + '/account' }).catch(fail);
       // Your Profile on the account page (player-card.js does the asking and the saying).
@@ -3011,7 +3008,7 @@
     const access = known.length && P.files === false ? `<button type="button" class="ph-bprow ph-press" data-act="files" data-key="sv-acc">${ic('key', 's')}<span class="ph-col ph-grow"><span>${esc(t('Allow All Files Access'))}</span><small>${esc(t('Android asks first. Allow it once and the launcher can copy your games\' saves.'))}</small></span></button>` : '';
     const cloud = acc.signedIn
       ? `<div class="ph-bprow set"><span class="ph-col ph-grow"><span>${esc(t('Back Up to the Cloud'))}</span><small>${esc(tf('{used} of {quota} used', { used: fmtB(used) || '0 KB', quota: fmtB(quota) }))}</small></span>${sw('cloudall', ui().cloud_all === true)}</div>`
-      : `<button type="button" class="ph-bprow ph-press" data-act="signin" data-key="sv-in">${ic('cloud', 's')}<span class="ph-col ph-grow"><span>${esc(t('Cloud Saves'))}</span><small>${esc(t('Sign in to keep your saves in the cloud.'))}</small></span><b class="val">${esc(t('Sign In'))}</b></button>`;
+      : '';
     const busy = (id) => !!(S.running && S.running.has && S.running.has(id));
     const row = (x) => lrow(x.a, {
       sub: `${esc([tf('Last saved {when}', { when: ago((x.newest || {}).when) }), tn(x.copies, '1 copy', '{n} copies'), fmtB(x.size)].filter(Boolean).join(' · '))} ${svBadge(x)}`,
@@ -3054,7 +3051,7 @@
         <p class="ph-mut ph-bplead">${esc(t('Earn achievements in your recomps, track them on your profile and climb the leaderboards.'))}</p>
         <div class="ph-bpfeats">${feats.map(([h, d], i) => `<div class="ph-panel" data-f data-key="af:${i}">${star}<b>${esc(h)}</b><p>${esc(d)}</p></div>`).join('')}</div>
         <p class="ph-bpnote" data-f data-key="aline">${esc(line)}</p>
-        ${signed ? '' : `<button type="button" class="ph-btn pri ph-press" data-act="signin" data-key="ain">${esc(t('Sign In'))}</button>`}</div></div>`;
+        </div></div>`;
     }
     const p = pg.profile || {}, u = (S.account && S.account.user) || {};
     const box = (v, k) => `<div><b>${esc(v)}</b><span>${esc(k)}</span></div>`;
@@ -3155,8 +3152,7 @@
     const lang = (LANGS.find((l) => l[0] === ui().lang) || [])[1] || t('Same as Your Phone');
     const ups = updatesList().length;
     return `<div class="ph-bpscroll" data-key="set"><div class="ph-bpset">
-      ${head('acc', t('Account'))}
-      ${user ? go('user', tf('Signed in as {name}', { name: user.username }), t('Your saved games and reviews follow you.'), 'data-act="account-site" data-key="s-acc"') : go('user', t('Sign In'), t('Keep your saved games with your account, and write reviews.'), 'data-act="signin" data-key="s-acc"')}
+      ${user ? `${head('acc', t('Account'))}${go('user', tf('Signed in as {name}', { name: user.username }), t('Your saved games and reviews follow you.'), 'data-act="account-site" data-key="s-acc"')}` : ''}
       ${head('bp', t('Big Picture Mode'))}
       ${go('tv', t('Big Picture Style'), t('Phone is made for this screen. Full is the big-screen one tablets and PCs have.'), 'data-act="bpstyle-roll" data-key="s-style"', pref.bpStyle() === 'full' ? t('Full') : t('Phone'))}
       ${go('text', t('Big Picture Size'), t('Bigger or smaller text, buttons and covers in Big Picture'), 'data-act="bpsize-roll" data-key="s-size"', SIZE_LABELS[SIZE_KEYS.indexOf(pref.bpSize())])}

@@ -3922,5 +3922,13 @@
  "Android Only": "للأندرويد فقط",
  "Not Enough Free Space": "لا توجد مساحة خالية كافية",
  "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "لا توجد مساحة خالية كافية لهذه اللعبة: حجمها {size}، والمتاح في {path} هو {free} فقط.",
- "Smallest First": "الأصغر أولاً"
+ "Smallest First": "الأصغر أولاً",
+ "Original game available": "اللعبة الأصلية متاحة",
+ "Shows the copies found in your sources": "يعرض النسخ الموجودة في مصادرك",
+  "This copy checks out for {name}.": "هذه النسخة مطابقة لـ {name}.",
+  "The name matches {name}: confirm it.": "الاسم مطابق لـ {name}: أكّده.",
+  "Use Your Downloaded Copy?": "استخدم نسختك المنزّلة؟",
+  "You already downloaded {name}. Use that copy for this game, or pick the files yourself.": "لقد نزّلت {name} بالفعل. استخدم تلك النسخة لهذه اللعبة، أو اختر الملفات بنفسك.",
+  "Use the Copy You Downloaded": "استخدم النسخة التي نزّلتها",
+  "Pick Files Yourself": "اختر الملفات بنفسك"
 }

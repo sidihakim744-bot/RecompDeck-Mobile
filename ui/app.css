@@ -1079,7 +1079,7 @@ body.first-run #app{display:none}
 @keyframes oobBack{from{opacity:0;transform:translateX(-40px)}to{opacity:1;transform:none}}
 .oob-step h1{font-size:clamp(30px,3.4vw,44px);letter-spacing:-.03em}
 .oob-lead{margin:-4px 0 6px;max-width:620px;color:var(--muted);font-size:16.5px}
-.oob-logo svg{width:76px;height:76px;display:block;filter:drop-shadow(0 18px 40px rgba(52,242,232,.25))}
+.oob-logo svg{width:76px;height:76px;display:block;filter:drop-shadow(0 18px 40px rgba(240,200,104,.25))}
 .oob-logo.big svg{width:120px;height:120px;animation:oobLogo 1s var(--ease) both}
 @keyframes oobLogo{from{opacity:0;transform:scale(.85);filter:blur(8px)}to{opacity:1;transform:none}}
 .oob-langs{width:100%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:6px}
@@ -3119,6 +3119,15 @@ body.light .badge.rank{background:#fff;color:#0C1420}body.light .badge.rank.top{
 .ig-price s{color:var(--dim);font-size:12.5px}
 .ig-pct{color:#06101d;background:#5fe39a;border-radius:6px;padding:1px 6px;font-size:12px}
 .bk-note{margin:10px 2px 0;font-size:12px;color:var(--dim)}
+/* The original game, found in one of the player's sources: a note above the buttons on a recomp's page. */
+.gp-src:empty{display:none}
+.src-note{display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:13px;color:var(--muted)}
+.src-note .src-ic{display:inline-flex;color:var(--cyan)}
+.src-note .src-ic svg{width:15px;height:15px}
+.src-note .src-tx{min-width:0}
+.src-note b{color:var(--ink);font-weight:600}
+.src-note .src-more{color:var(--dim)}
+.src-note .btn{margin-left:auto;flex:none}
 .enjoy-pick .btn.enjoy{height:auto;padding:18px 12px;flex-direction:column;gap:8px;font-weight:700}
 .enjoy-pick .btn.enjoy svg{color:var(--cyan)}
 .enjoy-pick .btn.enjoy:last-child svg{color:var(--muted)}

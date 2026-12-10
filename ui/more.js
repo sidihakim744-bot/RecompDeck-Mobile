@@ -198,21 +198,19 @@ window.moreAct = async (act, el) => {
 };
 
 // ---------- How did it run? ----------
-// Reviews need an account (names never show with them). Signed out, a Sign In button instead of a
-// failure. The launcher's own words, not the site's: the site still calls them reports.
+// Reviews need an account (names never show with them). Signed out, that is only said, with no
+// sign-in offered. The launcher's own words, not the site's: the site still calls them reports.
 const SIGNIN_TEXT = N_('Sign in to your RecompDeck account to write a review. Your name isn\'t shown with it.');
 const signedIn = () => !!(S.account && S.account.signedIn);
 async function signInToReport() {
   const msg = t(SIGNIN_TEXT);
   if (window.phoneOn && window.phoneOn() && window.phoneSignInAsk) return window.phoneSignInAsk(msg);
   if (tvOn() && window.tvAsk) {
-    const i = await window.tvAsk(msg, [{ label: t('Sign In'), icon: 'check' }, { label: t('Not now'), icon: 'chevL' }]);
-    if (i === 0 && window.signIn) window.signIn(false);
+    await window.tvAsk(msg, [{ label: t('Not now'), icon: 'chevL' }]);
     return;
   }
-  modal(`<h2>${esc(t('Sign In to Write Reviews'))}</h2><p>${esc(msg)}</p><div class="acts grid2"><button type="button" class="btn" data-x="no">${esc(t('Not Now'))}</button><button type="button" class="btn main" data-x="in">${esc(t('Sign In'))}</button></div>`, (x, close) => {
-    if (x.dataset.x === 'in') { close(); if (window.signIn) window.signIn(false); }
-  }, t('Sign In to Write Reviews'));
+  // No sign-in is offered to a player who isn't signed in: the sheet only says what a review needs.
+  modal(`<h2>${esc(t('Sign In to Write Reviews'))}</h2><p>${esc(msg)}</p><div class="acts grid2"><button type="button" class="btn" data-x="no">${esc(t('Not Now'))}</button></div>`, () => {}, t('Sign In to Write Reviews'));
 }
 const needSignIn = (e) => { const m = String(e && e.message ? e.message : e); return m.startsWith('NEED_SIGNIN|') ? m.slice(12) : null; };
 window.signInToReport = signInToReport;
@@ -240,7 +238,7 @@ async function askRun(id, secs, asked_for) {
   // never asked about again, and nothing is asked once the player turned asking off.
   const asked = (S.settings.ui || {}).ran || {};
   if (!asked_for && (!reviewAskOn() || asked[id] === 'never' || reviewedAlready(id))) return;
-  // Signed out it can't be sent: not asked after a session, and the review button asks to sign in.
+  // Signed out it can't be sent: not asked after a session, and the review button only says so.
   if (!signedIn()) return asked_for ? signInToReport() : undefined;
   const was = asked[id];
   const sentBefore = !!(was && typeof was === 'object' && was.sent);

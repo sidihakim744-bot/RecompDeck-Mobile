@@ -24,6 +24,21 @@ pub const LIST_FRESH: u64 = 3600;
 pub const RELEASES_FRESH: u64 = 6 * 3600;
 /// How long what players say about each recomp is used before asking again.
 pub const COUNTS_FRESH: u64 = 3600;
+/// The longest a launch with nothing on disk waits for the list. One try only: the request's own
+/// timeout (LONGER) is per attempt, and net::send may send a second time (ECH), so waiting on the
+/// request alone could hold the window for twice that or more with no list to show for it.
+pub const COLD_CATALOG_BUDGET: Duration = Duration::from_secs(15);
+
+/// The total budget for asking for the list when there's nothing on disk to show meanwhile: None
+/// when the player pressed Refresh (their own ask, waited on as before) or a copy is on disk
+/// (served at once, refreshed in the background).
+pub fn cold_budget(force: bool, on_disk: bool) -> Option<Duration> {
+    if force || on_disk {
+        None
+    } else {
+        Some(COLD_CATALOG_BUDGET)
+    }
+}
 
 /// The list has been asked for once since the launcher opened: after that it comes from disk,
 /// whatever its age, until the player presses Refresh, a push or the half-hourly look asks again.
@@ -1390,6 +1405,22 @@ pub fn art_url<'a>(entry: &'a Value, kind: &str, game_only: bool) -> &'a str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_cold_launch_bounds_the_list_ask() {
+        // Nothing on disk and no Refresh pressed: one bounded try, whatever the request retries.
+        assert_eq!(
+            super::cold_budget(false, false),
+            Some(std::time::Duration::from_secs(15))
+        );
+    }
+
+    #[test]
+    fn a_copy_on_disk_or_refresh_is_not_bounded() {
+        assert_eq!(super::cold_budget(false, true), None);
+        assert_eq!(super::cold_budget(true, false), None);
+        assert_eq!(super::cold_budget(true, true), None);
+    }
+
     #[test]
     fn a_backup_release_keeps_only_checked_files_for_this_pc() {
         let sha = "a".repeat(64);

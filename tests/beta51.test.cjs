@@ -49,7 +49,7 @@ test('the score follows the release out now once 3 of its players said, like an 
   assert.match(fn(app, 'reviewsModal'), /data-x="only"/);
 });
 
-test('reports need an account: signed out, the sign-in prompt instead of a question or an error', () => {
+test('reports need an account: signed out, told so instead of a question or an error', () => {
   const ask = fn(more, 'askRun');
   assert.match(ask, /if \(!signedIn\(\)\) return asked_for \? signInToReport\(\) : undefined;/);
   assert.match(fn(more, 'reviewDialog'), /const sn = needSignIn\(ex\);\n\s*if \(sn != null\) \{ delete s\.dataset\.busy; close\(\); return signInToReport\(\); \}/);

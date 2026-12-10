@@ -18,3 +18,17 @@ packaging/flatpak/.flatpak-builder/
 # nix build output links
 /result
 /result-*
+
+# Les listes de sources de téléchargement du joueur et ses secrets ne sont jamais publiés :
+# elles sont locales, hors du dépôt public.
+sources.local.json
+*.sources.local.json
+source-lists/
+.env
+.env.*
+secrets.json
+*.secret.json
+
+# Artefacts des compilations locales directes (jamais versionnes).
+dist/local-builds/
+src-tauri/gen/android/.kotlin/

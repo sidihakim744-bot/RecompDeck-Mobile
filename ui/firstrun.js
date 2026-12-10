@@ -4,10 +4,11 @@
 (() => {
   'use strict';
   const STEPS = ['lang', 'welcome', 'play', 'games', 'library', 'choices', 'data', 'account', 'cloud', 'done'];
-  // Cloud saves for every game is only a question once they're signed in.
-  const steps = () => STEPS.filter((k) => k !== 'cloud' || (S.account && S.account.signedIn));
+  // Cloud saves for every game is only a question once they're signed in, and no account (hence no
+  // sign-in) is offered to a player who isn't: both steps are for a session that already exists.
+  const steps = () => STEPS.filter((k) => !['account', 'cloud'].includes(k) || (S.account && S.account.signedIn));
   const O = { el: null, step: 0, scanning: false, scanned: false, dir: 1 };
-  const LOGO = '<svg viewBox="0 0 256 256" aria-hidden="true"><defs><linearGradient id="oobg" x1="0" y1="38" x2="0" y2="218" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#34f2e8"/><stop offset="1" stop-color="#377bb6"/></linearGradient></defs><g fill="url(#oobg)" transform="translate(4 -2)"><path d="M40 40H88V168H116L64 220L12 168H40Z"/><path d="M104 40H172L216 84V116L180 152H104V116H164L180 100V92L164 76H104Z"/><path d="M132 168H184L236 220H184Z"/></g></svg>';
+  const LOGO = '<svg viewBox="0 0 256 256" aria-hidden="true"><defs><linearGradient id="oobg" x1="0" y1="0" x2="0" y2="256" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#F0C868"/><stop offset="1" stop-color="#D8A63A"/></linearGradient></defs><g stroke-linecap="round" stroke-linejoin="round"><path d="M223.8 93.1A102 102 0 1 1 162.9 32.2" fill="none" stroke="url(#oobg)" stroke-width="16"/><path fill="url(#oobg)" d="M191.1 42.4 161.9 11.6 148.9 47.3Z"/><path d="M84 96V160M53 128H115" fill="none" stroke="url(#oobg)" stroke-width="20"/></g><g fill="url(#oobg)"><circle cx="171" cy="101" r="11"/><circle cx="196" cy="128" r="11"/><circle cx="171" cy="155" r="11"/><circle cx="146" cy="128" r="11"/></g></svg>';
   const ICON = {
     desk: '<svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
     tv: '<svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 21h8"/><path d="M9 10.5h2M10 9.5v2M14.5 10h.01M15.5 11h.01"/></svg>',
@@ -128,14 +129,7 @@
       }
       case 'account': {
         const a = S.account || {};
-        if (a.signedIn) {
-          return `<div class="oob-logo oob-cloud">${ICON.cloud}</div><h1>${esc(t('You\'re signed in'))}</h1><p class="oob-lead">${esc(tf('As {name}. Next, pick which games back up their saves.', { name: a.user.username }))}</p>`;
-        }
-        return `<div class="oob-logo oob-cloud">${ICON.cloud}</div><h1>${esc(t('Keep your saves safe'))}</h1><p class="oob-lead">${esc(t('With a free RecompStore account, your saves go to the cloud after you play, ready on any PC. Everything works without one too.'))}</p>
-          <div class="oob-two">
-            <button type="button" class="oob-pick" data-o="acc" data-v="in">${ICON.user}<b>${esc(t('Sign in'))}</b><span>${esc(t('With Google, Discord, GitHub or your email, in your browser.'))}</span></button>
-            <button type="button" class="oob-pick" data-o="acc" data-v="new">${ICON.plus}<b>${esc(t('Create an account'))}</b><span>${esc(t('Takes a minute in your browser. It\'s the same account as recompstore.com.'))}</span></button>
-          </div>`;
+        return `<div class="oob-logo oob-cloud">${ICON.cloud}</div><h1>${esc(t('You\'re signed in'))}</h1><p class="oob-lead">${esc(tf('As {name}. Next, pick which games back up their saves.', { name: a.user.username }))}</p>`;
       }
       case 'cloud': {
         // The same two answers as the question signed-in players get later (account.js), picked
@@ -163,7 +157,7 @@
     const last = O.step === steps().length - 1;
     $o('.oob-foot').innerHTML = `<div class="oob-side">${O.step > 0 ? `<button type="button" class="btn" data-o="back">${esc(t('Back'))}</button>` : ''}</div>
       <div class="oob-dots" aria-hidden="true">${steps().map((s, i) => `<i class="${i === O.step ? 'on' : i < O.step ? 'past' : ''}"></i>`).join('')}</div>
-      <div class="oob-side r">${k === 'games' && !(S.settings.rom_dirs || []).length ? `<button type="button" class="btn" data-o="next">${esc(t('Skip'))}</button>` : ''}<button type="button" class="btn main" data-o="${last ? 'finish' : 'next'}"${O.scanning ? ' disabled' : ''}>${esc(last ? t('Start playing') : k === 'account' && !(S.account && S.account.signedIn) ? t('No thanks') : t('Continue'))}</button></div>`;
+      <div class="oob-side r">${k === 'games' && !(S.settings.rom_dirs || []).length ? `<button type="button" class="btn" data-o="next">${esc(t('Skip'))}</button>` : ''}<button type="button" class="btn main" data-o="${last ? 'finish' : 'next'}"${O.scanning ? ' disabled' : ''}>${esc(last ? t('Start playing') : t('Continue'))}</button></div>`;
     O.el.setAttribute('aria-label', t('Set up RecompDeck'));
     const f = $o('.oob-step [aria-checked="true"]') || $o('.oob-step .btn.main') || $o('.oob-foot .btn.main');
     if (f) f.focus({ preventScroll: true });
@@ -249,7 +243,6 @@
         b.setAttribute('aria-checked', String(on));
         return save({ [k]: on });
       }
-      case 'acc': return window.signIn && window.signIn(b.dataset.v === 'new');
       case 'adopt': return window.adoptAct && window.adoptAct('adopt', b);
       case 'what': e.preventDefault(); return invoke('open_url', { url: 'https://recompstore.com/privacy#launcher' }).catch(fail);
       case 'back': return go(-1);

@@ -1322,7 +1322,7 @@
       const line = !signed ? (closed ? t('Sign in, then sign up as a tester on the Achievements page in the desktop view.') : t('Sign in to start unlocking achievements.'))
         : pending ? t('You\'re on the list. We approve testers in waves, and this page unlocks on its own once you\'re in.')
         : closed ? t('Sign up as a tester on the Achievements page in the desktop view.') : t('Loading…');
-      const acts = signed ? '' : btn('ach-in', 'signin', esc(t('Sign in')), { cls: 'main', g: 'a' });
+      const acts = '';
       return `${backdrop(null)}${bar()}
         ${region(`<div class="tv-ach">${pageHead(t('Achievements'), t('Earn achievements in your recomps, track them on your profile and climb the leaderboards.'))}<span class="tv-ach-pill">${esc(pending ? t('On the List') : t('Beta'))}</span>
           <p class="tv-ach-ok" data-f data-key="ach-line">${esc(line)}</p>
@@ -1570,10 +1570,9 @@
     return `${backdrop(null)}${bar()}
       ${region(`${pageHead(t('Settings'), droid ? '' : t('Folders, updates and the rest are in the desktop view.'))}
         <div class="tv-setwrap"><div class="tv-list tv-setlist">
-          ${head(t('Account'))}
           ${S.account && S.account.signedIn
-            ? `<button type="button" class="tv-item" data-f data-key="s:account" data-tvact="account" data-val="${esc(S.account.user.username)}"><span class="k">${esc(tf('Signed in as {name}', { name: S.account.user.username }))}<small>${esc(t('Cloud saves keep each game\'s saves on your account'))}</small></span><span class="tv-pill on">${esc(t('Account'))}</span></button>`
-            : `<button type="button" class="tv-item" data-f data-key="s:account" data-tvact="account"><span class="k">${esc(t('Sign in'))}<small>${esc(t('Back your saves up to a RecompStore account, and play on with them on any PC'))}</small></span><span class="tv-pill on">${esc(t('Sign in'))}</span></button>`}
+            ? `${head(t('Account'))}<button type="button" class="tv-item" data-f data-key="s:account" data-tvact="account" data-val="${esc(S.account.user.username)}"><span class="k">${esc(tf('Signed in as {name}', { name: S.account.user.username }))}<small>${esc(t('Cloud saves keep each game\'s saves on your account'))}</small></span><span class="tv-pill on">${esc(t('Account'))}</span></button>`
+            : ''}
           ${head(t('Display'))}
           ${droid ? '' : (() => {
             const m = window.monitorPicked(S.monitors, S.settings.tv_monitor);
@@ -1670,7 +1669,7 @@
     if (TV.on && TV.view === 'gsaves' && TV.arg === id) draw(true);
   }
   // The desktop's next steps as this page's actions. Reporting a problem stays in the desktop view.
-  const TV_STEP = { 'acc-signin': 'account', 'saves-cloud': 'gs-cloud', 'saves-sync': 'gs-sync', 'saves-place': 'gs-place' };
+  const TV_STEP = { 'saves-cloud': 'gs-cloud', 'saves-sync': 'gs-sync', 'saves-place': 'gs-place' };
   // The status, as the item that leads the page.
   function savesStatusItem(id, sv) {
     const b = window.saveBadgeFor(id);
@@ -3452,8 +3451,8 @@
       case 'sponsored': sfx('select'); await saveUi({ hide_buy: !sponsLocalOff() }); return draw(true);
       case 'lang': sfx('open'); return pickLang();
       case 'account':
+        if (!(S.account && S.account.signedIn)) return;
         sfx('open');
-        if (!(S.account && S.account.signedIn)) return window.signIn && window.signIn(false);
         return sheet(S.account.user.username, [
           { label: t('Stay signed in'), sub: t('Nothing changes'), icon: 'chevL', run: () => {} },
           { label: t('Sign out'), sub: t('Your saves stay on this PC'), icon: 'user', run: () => window.signOut && window.signOut() },
@@ -3479,7 +3478,8 @@
       case 'addlib': sfx('select'); await addToLibrary(id); TV.focusKey = 'g-main'; return draw(true);
       case 'dsearch': return tvSearch();
       case 'recomp-req': return tvRequest();
-      case 'signin': sfx('select'); return window.signIn && window.signIn(false);
+      // No sign-in is offered to a player who isn't signed in, so this is never shown any more.
+      case 'signin': return;
       case 'tag': sfx('select'); TV.dtag = el.dataset.tag; TV.genre = ''; TV.dq = ''; TV.dorigin = ''; TV.gridShown = {}; return go('discover');
       case 'dtagclear': sfx('back'); TV.dtag = ''; TV.focusKey = 'g:@filter'; return discoverRedraw();
       case 'dfilter': return tvFilter();

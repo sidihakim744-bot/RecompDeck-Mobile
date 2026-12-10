@@ -3921,5 +3921,13 @@
  "Android Only": "Yalnızca Android",
  "Not Enough Free Space": "Yeterli boş alan yok",
  "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "Bu oyun için yeterli boş alan yok: oyun {size} boyutunda ve {path} içinde yalnızca {free} boş alan var.",
- "Smallest First": "Önce en küçükler"
+ "Smallest First": "Önce en küçükler",
+ "Original game available": "Orijinal oyun mevcut",
+ "Shows the copies found in your sources": "Kaynaklarınızda bulunan kopyaları gösterir",
+  "This copy checks out for {name}.": "Bu kopya {name} için uygun.",
+  "The name matches {name}: confirm it.": "Adı {name} ile eşleşiyor: onaylayın.",
+  "Use Your Downloaded Copy?": "İndirdiğiniz Kopya Kullanılsın mı?",
+  "You already downloaded {name}. Use that copy for this game, or pick the files yourself.": "{name} oyununu zaten indirdiniz. Bu kopyayı bu oyun için kullanın ya da dosyaları kendiniz seçin.",
+  "Use the Copy You Downloaded": "İndirilen Kopyayı Kullan",
+  "Pick Files Yourself": "Dosyaları Kendiniz Seçin"
 }

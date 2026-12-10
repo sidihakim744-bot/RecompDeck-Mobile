@@ -72,13 +72,15 @@ test('runsOn and hasAndroid tell the same Android story', () => {
 });
 
 test('a tester-gate answer leaves the catalog in place offline, with no gate', async () => {
-  const start = app.indexOf('async function loadCatalog(');
+  // From the catalog timeout helper on: loadCatalog races the ask against it, so the real
+  // helper has to be in the slice or the rejected ask is never handled.
+  const start = app.indexOf('const CATALOG_WAIT_MS = ');
   const end = app.indexOf('// Android: the Library follows', start);
   assert.ok(start >= 0 && end > start);
   const S = { cat: null, offline: false, owned: {}, library: {}, builds: {} };
-  const make = new Function('S', 'invoke', 'ownedHere', 'uniq', 'thumbOf', 'tileThumb', 'catalogArt', 'webUrl',
+  const make = new Function('S', 'invoke', 'ownedHere', 'uniq', 'thumbOf', 'tileThumb', 'catalogArt', 'webUrl', 'setTimeout', 'clearTimeout',
     `${app.slice(start, end)}\nreturn loadCatalog;`);
-  const loadCatalog = make(S, async () => { throw new Error('unreachable'); }, (x) => x, (x) => x, (x) => x, () => 160, () => '', (x) => x);
+  const loadCatalog = make(S, async () => { throw new Error('unreachable'); }, (x) => x, (x) => x, (x) => x, () => 160, () => '', (x) => x, setTimeout, clearTimeout);
   const gate = new Error('Android games are only open to testers for now. Sign in with your tester account.');
   await loadCatalog(false, Promise.reject(gate));
   assert.deepEqual(S.cat.apps, []);

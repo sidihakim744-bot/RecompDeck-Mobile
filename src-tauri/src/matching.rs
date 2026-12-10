@@ -161,11 +161,77 @@ pub fn checkable(copy: &GameCopy) -> bool {
     copy.checks_anything()
 }
 
+fn add_name(out: &mut Vec<(String, String)>, field: &str, value: &str) {
+    let value = value.trim();
+    if value.is_empty() {
+        return;
+    }
+    out.push((field.to_string(), value.to_string()));
+}
+
+fn add_json_names(out: &mut Vec<(String, String)>, field: &str, value: Option<&serde_json::Value>) {
+    let Some(value) = value else { return };
+    if let Some(one) = value.as_str() {
+        add_name(out, field, one);
+        return;
+    }
+    let Some(many) = value.as_array() else { return };
+    for item in many {
+        if let Some(one) = item.as_str() {
+            add_name(out, field, one);
+        }
+    }
+}
+
+fn repo_name(repo: &str) -> String {
+    let repo = repo.trim().trim_end_matches(['/', '\\']);
+    let last = repo.rsplit(['/', '\\', ':']).next().unwrap_or(repo);
+    let last = last.strip_suffix(".git").unwrap_or(last);
+    last.replace(['-', '_'], " ")
+}
+
+/// Names on a recomp which can identify its original game. Nothing here asserts that a source
+/// title really is that game: `name_match` only offers a player-confirmed suggestion.
+pub fn recomp_name_queries(entry: &serde_json::Value, name: &str) -> Vec<(String, String)> {
+    let mut out = vec![];
+    let text = |key: &str| {
+        entry
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+    };
+    add_name(&mut out, "game", text("game"));
+    add_name(&mut out, "name", name);
+    add_name(&mut out, "name", text("name"));
+    add_name(&mut out, "alias", text("alias"));
+    add_json_names(&mut out, "alias", entry.get("aliases"));
+    add_json_names(&mut out, "alias", entry.get("alternate_titles"));
+    add_json_names(&mut out, "alias", entry.get("alternateTitles"));
+    add_name(&mut out, "alias", text("original"));
+    add_name(&mut out, "alias", text("original_name"));
+    add_name(&mut out, "alias", text("originalName"));
+    if let Some(about) = entry.get("about") {
+        if let Some(original) = about.get("name").and_then(serde_json::Value::as_str) {
+            add_name(&mut out, "metadata", original);
+        }
+    }
+    if let Some(launcher) = entry.get("launcher") {
+        if let Some(original) = launcher.get("name").and_then(serde_json::Value::as_str) {
+            add_name(&mut out, "metadata", original);
+        }
+        // An input label is prose for the player ("Your ... game files: the folder with
+        // default.xex"), not the original title: using it as a name suggests unrelated games.
+    }
+    add_name(&mut out, "repo", &repo_name(text("repo")));
+    out
+}
+
 /// The words of a game name that mean something, with the usual noise folded out: case,
 /// punctuation, roman numerals ("III" is "3"), and words like "the" or "edition".
 fn words(s: &str) -> Vec<String> {
     let mut out = vec![];
-    for w in s.to_lowercase().replace('&', " and ").split(|c: char| !c.is_alphanumeric()) {
+    let s = s.to_lowercase().replace('&', " and ").replace(['\'', '’'], "");
+    for w in s.split(|c: char| !c.is_alphanumeric()) {
         if w.is_empty() || matches!(w, "the" | "a" | "an" | "of" | "and" | "edition" | "remastered" | "enhanced" | "definitive" | "deluxe") {
             continue;
         }
@@ -185,16 +251,268 @@ fn words(s: &str) -> Vec<String> {
     out
 }
 
+/// A source title that resembles one of the recomp's names. A hint for the player to confirm,
+/// never a match on its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameMatch {
+    pub points: u32,
+    pub field: String,
+    pub query: String,
+}
+
+/// Minimum `name_score` for a source title to be offered. This filters suggestions only:
+/// choosing one still needs the player's confirmation, and verified matching checks the files.
+pub const NAME_SUGGESTION_MIN: u32 = 50;
+
+/// The stronger bar for offering a download, or for calling a copy a name (`metadata`) match:
+/// a weak resemblance is too easy to get wrong when what is offered is a whole game to fetch.
+/// A check the manifest itself makes (`verified`) has no bar, and a copy with nothing to check
+/// by (`manual`) keeps the lower one, because the player is asked to set it up by hand anyway.
+pub const NAME_STRONG_MIN: u32 = 70;
+
+/// A game name taken apart once: the words that mean something (see `words`), sorted so two
+/// names can be compared by what they share without either being taken apart again. A source
+/// list of sixty thousand titles is compared against a recomp's names over and over, and taking
+/// every title apart for every name is what made that slow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Name {
+    words: Vec<String>,
+}
+
+impl Name {
+    /// The name's words, ready to be compared.
+    pub fn new(name: &str) -> Name {
+        let mut words = words(name);
+        words.sort();
+        Name { words }
+    }
+
+    /// Whether the name has this word.
+    fn has(&self, word: &str) -> bool {
+        self.words.binary_search_by(|w| w.as_str().cmp(word)).is_ok()
+    }
+
+    /// How alike two names are (0-100): the share of the shorter name's words the longer one
+    /// has too. A hint for the player to confirm, never a match on its own.
+    pub fn score(&self, other: &Name) -> u32 {
+        if self.words.is_empty() || other.words.is_empty() {
+            return 0;
+        }
+        let (small, big) = if self.words.len() <= other.words.len() { (self, other) } else { (other, self) };
+        let hit = small.words.iter().filter(|w| big.has(w)).count();
+        (hit * 100 / small.words.len()) as u32
+    }
+}
+
+/// One name a recomp can be known by: where it came from, the name as the player sees it, and
+/// its words, taken apart once.
+#[derive(Debug, Clone)]
+struct Query {
+    field: String,
+    text: String,
+    name: Name,
+}
+
+/// The names a recomp can be known by, taken apart once each: the display name, the original
+/// game, its aliases, the names in its metadata. Every source title is compared against them,
+/// so they are not taken apart again for every title.
+#[derive(Debug, Clone, Default)]
+pub struct Queries {
+    list: Vec<Query>,
+    /// Each word to the names holding it, in list order: a name with no word in common with a
+    /// title scores 0 against it, so only these can be worth offering, however many titles
+    /// there are to look at.
+    by_word: std::collections::HashMap<String, Vec<usize>>,
+}
+
+impl Queries {
+    /// The same names, ready to be compared. A name said twice the same way (the display name
+    /// is also the entry's) is kept once, with the first field it was read from.
+    pub fn new(queries: &[(String, String)]) -> Queries {
+        let mut list: Vec<Query> = vec![];
+        for (field, text) in queries {
+            let text = text.trim();
+            if text.is_empty() || list.iter().any(|q| q.text == text) {
+                continue;
+            }
+            list.push(Query { field: field.clone(), text: text.to_string(), name: Name::new(text) });
+        }
+        let mut by_word: std::collections::HashMap<String, Vec<usize>> = Default::default();
+        for (i, q) in list.iter().enumerate() {
+            for w in &q.name.words {
+                let at = by_word.entry(w.clone()).or_default();
+                if at.last() != Some(&i) {
+                    at.push(i);
+                }
+            }
+        }
+        Queries { list, by_word }
+    }
+
+    /// Whether there is a name to compare a title with at all.
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    /// The best of these names for a title, if its score is worth offering.
+    pub fn match_title(&self, title: &Name) -> Option<NameMatch> {
+        // Only names sharing a word with the title can score at all. They are gathered in a
+        // small stack buffer (a title meets a handful of names), each once; a tie goes to
+        // the name read first, as comparing every name in list order would decide it.
+        let mut small = [0usize; 64];
+        let mut n = 0usize;
+        let mut rest: Vec<usize> = vec![];
+        for w in &title.words {
+            if let Some(at) = self.by_word.get(w.as_str()) {
+                for &i in at {
+                    if small[..n].contains(&i) || rest.contains(&i) {
+                        continue;
+                    }
+                    if n < small.len() {
+                        small[n] = i;
+                        n += 1;
+                    } else {
+                        rest.push(i);
+                    }
+                }
+            }
+        }
+        let mut best: Option<NameMatch> = None;
+        let mut best_at = usize::MAX;
+        for i in small[..n].iter().copied().chain(rest.iter().copied()) {
+            let q = &self.list[i];
+            let points = q.name.score(title);
+            if points < NAME_SUGGESTION_MIN {
+                continue;
+            }
+            let replace = match &best {
+                None => true,
+                Some(old) => points > old.points || (points == old.points && i < best_at),
+            };
+            if replace {
+                best = Some(NameMatch {
+                    points,
+                    field: q.field.clone(),
+                    query: q.text.clone(),
+                });
+                best_at = i;
+            }
+        }
+        best
+    }
+}
+
+/// The best recomp name for a source title, if its score is worth offering. `queries` carries
+/// (field, name) pairs: display name, original game, aliases, repo metadata, and so on.
+pub fn name_match(queries: &[(String, String)], source_title: &str) -> Option<NameMatch> {
+    Queries::new(queries).match_title(&Name::new(source_title))
+}
+
 /// How alike two game names are (0-100): the share of the shorter name's words the longer one
 /// has too. A hint for the player to confirm, never a match on its own.
 pub fn name_score(a: &str, b: &str) -> u32 {
-    let (wa, wb) = (words(a), words(b));
-    if wa.is_empty() || wb.is_empty() {
-        return 0;
+    Name::new(a).score(&Name::new(b))
+}
+
+/// How alike a downloaded copy is to the recomp it may belong to, in levels: `verified` when
+/// the manifest's own check passed on its files, `metadata` when only the names agree well
+/// enough to offer it, `manual` when there is nothing to check by and the names agree at the
+/// weaker bar. A name on a console the original game never ran on is no evidence at all, so
+/// it decides neither name level — but a verified hit is the files speaking, and keeps its
+/// level whatever the name says. None: not this recomp's copy.
+pub fn copy_level(hit: bool, alike: u32, checkable: bool, console_ok: bool) -> Option<&'static str> {
+    match (hit, alike) {
+        (true, _) => Some("verified"),
+        (false, n) if console_ok && n >= NAME_STRONG_MIN => Some("metadata"),
+        (false, n) if console_ok && !checkable && n >= NAME_SUGGESTION_MIN => Some("manual"),
+        _ => None,
     }
-    let (small, big) = if wa.len() <= wb.len() { (&wa, &wb) } else { (&wb, &wa) };
-    let hit = small.iter().filter(|w| big.contains(w)).count();
-    (hit * 100 / small.len()) as u32
+}
+
+/// One console, said three ways: the catalog's `origin` code, the long name the metadata
+/// lists ("PlayStation 2"), and the tag a source title carries ("(PS2)"). This table is the
+/// one place they are kept in step, so a suggestion is never filtered by a second, drifting
+/// copy of the same list. A console nobody lists here is unknown, not a different one.
+fn console_key(raw: &str) -> Option<&'static str> {
+    let s = raw.trim().trim_matches(['(', ')', '[', ']']).trim().to_lowercase();
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    match s.as_str() {
+        "ps2" | "playstation 2" | "playstation2" => Some("ps2"),
+        "ps3" | "playstation 3" | "playstation3" => Some("ps3"),
+        "ps4" | "playstation 4" | "playstation4" => Some("ps4"),
+        "psp" | "playstation portable" => Some("psp"),
+        "vita" | "ps vita" | "psvita" | "playstation vita" => Some("vita"),
+        "x360" | "xbx360" | "xbox 360" | "xbox360" => Some("x360"),
+        "xbox" => Some("xbox"),
+        "switch" | "nintendo switch" => Some("switch"),
+        "3ds" | "nintendo 3ds" => Some("3ds"),
+        "ds" | "nintendo ds" => Some("ds"),
+        "wiiu" | "wii u" | "nintendo wii u" => Some("wiiu"),
+        "wii" | "nintendo wii" => Some("wii"),
+        _ => None,
+    }
+}
+
+/// The console a recomp targets, from its catalog entry, in the canonical spelling
+/// `console_key` gives. `origin` is the one console this recomp is a recompilation for,
+/// so when it is known, only that console's copies are worth suggesting:
+/// `about.platforms` lists every platform the original game appeared on in the metadata,
+/// which is far too broad to suggest from. The platforms are only a fallback for an entry
+/// with no known `origin`. Empty when the entry names none the launcher knows: then
+/// nothing is filtered, exactly as before this said anything — a recomp whose console is
+/// unknown is never refused a suggestion on a guess.
+pub fn accepted_consoles(entry: &serde_json::Value) -> Vec<&'static str> {
+    if let Some(origin) = entry.get("origin").and_then(serde_json::Value::as_str) {
+        if let Some(c) = console_key(origin) {
+            return vec![c];
+        }
+    }
+    let mut out: Vec<&'static str> = vec![];
+    let mut add = |raw: &str| {
+        if let Some(c) = console_key(raw) {
+            if !out.contains(&c) {
+                out.push(c);
+            }
+        }
+    };
+    match entry.pointer("/about/platforms") {
+        Some(serde_json::Value::String(one)) => add(one),
+        Some(serde_json::Value::Array(many)) => {
+            for one in many {
+                if let Some(one) = one.as_str() {
+                    add(one);
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// The console a source title names at its end ("… (PS2)"), when it names one the launcher
+/// knows. A tag that is not a known console ("(PC)", "(USA)") is not a console suffix: it
+/// says nothing about what the copy is, so it filters nothing.
+pub fn title_console(title: &str) -> Option<&'static str> {
+    let t = title.trim();
+    if let Some(inner) = t.strip_suffix(')').and_then(|t| t.rfind('(').map(|i| &t[i + 1..])) {
+        return console_key(inner);
+    }
+    if let Some(inner) = t.strip_suffix(']').and_then(|t| t.rfind('[').map(|i| &t[i + 1..])) {
+        return console_key(inner);
+    }
+    None
+}
+
+/// Whether a title on `console` may be offered for a game that ran on `accepted`: with no
+/// accepted console known, or no console on the title, it may — a suffix-less title is the
+/// copy the sources mostly carry, and filtering it out would take every suggestion with it.
+pub fn console_allows(accepted: &[&'static str], console: Option<&'static str>) -> bool {
+    accepted.is_empty() || console.map_or(true, |c| accepted.contains(&c))
+}
+
+/// `console_allows` for a title as written.
+pub fn console_allowed(accepted: &[&'static str], title: &str) -> bool {
+    console_allows(accepted, title_console(title))
 }
 
 /// One recomp's candidate, as the setup screen lists it.
@@ -252,6 +570,112 @@ mod tests {
     }
 
     #[test]
+    fn name_match_finds_original_game_when_display_name_differs() {
+        let entry = serde_json::json!({"name": "Hell's Gate", "game": "Dante's Inferno"});
+        let queries = recomp_name_queries(&entry, "Hell's Gate");
+        let hit =
+            name_match(&queries, "Dantes Inferno").expect("the original title is a suggestion");
+        assert_eq!(hit.field, "game");
+        assert_eq!(hit.query, "Dante's Inferno");
+        assert_eq!(hit.points, 100);
+    }
+
+    #[test]
+    fn prose_input_labels_are_not_game_names() {
+        let entry = serde_json::json!({
+            "name": "Hell's Gate",
+            "game": "Dante's Inferno",
+            "launcher": {"inputs": [{
+                "id": "game",
+                "label": "Your Dante's Inferno Xbox 360 game files: the folder with default.xex"
+            }]}
+        });
+        let queries = recomp_name_queries(&entry, "Hell's Gate");
+        assert!(!queries.iter().any(|(field, _)| field == "label"));
+        assert!(name_match(&queries, "300k The Game").is_none());
+    }
+
+    #[test]
+    fn name_match_reads_alternate_titles_and_metadata() {
+        let entry = serde_json::json!({
+            "name": "A Recomp",
+            "aliases": ["Another Title", "A Third Name"],
+            "alternate_titles": ["A Fourth Name"],
+            "about": {"name": "The Original Game"},
+            "launcher": {"name": "Original Game"},
+            "repo": "someone/original-game-recomp"
+        });
+        let queries = recomp_name_queries(&entry, "A Recomp");
+        assert!(name_match(&queries, "Another Title").is_some());
+        assert!(name_match(&queries, "A Fourth Name").is_some());
+        let hit = name_match(&queries, "The Original Game").expect("metadata title");
+        assert_eq!(hit.field, "metadata");
+        assert!(name_match(&queries, "Original Game").is_some());
+    }
+
+    #[test]
+    fn name_match_can_return_several_ambiguous_source_titles() {
+        let queries = vec![("game".to_string(), "Dante's Inferno".to_string())];
+        let sources = [
+            "Dantes Inferno",
+            "Dantes Inferno Divine Edition",
+            "Dantes Inferno (PS4)",
+        ];
+        let hits: Vec<NameMatch> = sources
+            .iter()
+            .filter_map(|title| name_match(&queries, title))
+            .collect();
+        assert_eq!(hits.len(), 3);
+    }
+
+    #[test]
+    fn name_match_has_no_candidate_for_an_unrelated_title() {
+        let queries = vec![
+            ("game".to_string(), "Dante's Inferno".to_string()),
+            ("name".to_string(), "Hell's Gate".to_string()),
+        ];
+        assert!(name_match(&queries, "Resident Evil 4").is_none());
+    }
+
+    #[test]
+    fn hells_gate_matching_uses_synthetic_names_only() {
+        let entry = serde_json::json!({"name": "Hell's Gate", "game": "Dante's Inferno", "repo": "florinp93/hells-gate-recomp"});
+        let queries = recomp_name_queries(&entry, "Hell's Gate");
+        let hit =
+            name_match(&queries, "Dantes Inferno (PC)").expect("synthetic Hell's Gate fixture");
+        assert_eq!(hit.query, "Dante's Inferno");
+        assert!(!hit.query.contains("copyrighted"));
+        assert!(name_match(&queries, "Dante's Inferno Xbox 360").is_some());
+        assert!(name_match(&queries, "Dantes Inferno Xbox 360").is_some());
+        assert!(name_match(&queries, "Dante's Inferno Xbox 360 - ROM").is_some());
+    }
+
+    #[test]
+    fn a_verified_dump_does_not_depend_on_game_names() {
+        let d = temp("dump-name-independent");
+        let f = d.join("game.iso");
+        std::fs::write(&f, b"synthetic test bytes").unwrap();
+        let size = std::fs::metadata(&f).unwrap().len();
+        let crc = format!("{:08x}", crc32_file(&f).unwrap());
+        let copy = GameCopy {
+            dumps: vec![profile::Dump {
+                name: "Synthetic".into(),
+                size,
+                crc32: crc,
+            }],
+            ..Default::default()
+        };
+        // Name matching is only a way to choose what to download; verified matching reads content.
+        let name_queries = vec![("name".to_string(), "An Unrelated Recomp".to_string())];
+        assert!(name_match(&name_queries, "Resident Evil 4").is_none());
+        assert_eq!(
+            best_for(&copy, &FileIndex::scan(&d, 100)),
+            Some((3, f.clone()))
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn a_copy_with_nothing_to_check_is_not_matched() {
         let copy = GameCopy::default();
         assert!(!checkable(&copy));
@@ -288,5 +712,124 @@ mod tests {
         assert_eq!(points, 3);
         assert_eq!(file, strong);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_fast_path_agrees_with_name_match_on_every_title() {
+        // The recomp's own name is not its original game's: the original is what must match.
+        let entry = serde_json::json!({"name": "Quest Recomp", "game": "Original Quest Alpha Beta"});
+        let queries = recomp_name_queries(&entry, "Quest Recomp");
+        let titles = [
+            "Original Quest Alpha Beta",
+            "Original Quest Alpha",
+            "Original Quest Zeta",
+            "Quest Recomp",
+            "An Unrelated Title Entirely",
+        ];
+        // Taken apart once (the fast path) and taken apart per title (`name_match`): the
+        // same answer either way, weak resemblance included, before the stronger bar is put on.
+        let ready = Queries::new(&queries);
+        let fast: Vec<Option<NameMatch>> = titles.iter().map(|t| ready.match_title(&Name::new(t))).collect();
+        let slow: Vec<Option<NameMatch>> = titles.iter().map(|t| name_match(&queries, t)).collect();
+        assert_eq!(fast, slow);
+        // The strong bar a download suggestion needs: the weak one ("Original Quest Zeta",
+        // two of its three words) is offered by neither path past it.
+        let offered = |hits: &[Option<NameMatch>]| hits.iter().flatten().filter(|h| h.points >= NAME_STRONG_MIN).count();
+        assert_eq!(offered(&fast), offered(&slow));
+        assert!(fast[2].as_ref().is_some_and(|h| h.points < NAME_STRONG_MIN));
+        assert_eq!(fast[0].as_ref().map(|h| (h.field.as_str(), h.points)), Some(("game", 100)));
+    }
+
+    #[test]
+    fn a_ps2_original_suggests_its_ps2_copy_not_its_3ds_one() {
+        let entry = serde_json::json!({
+            "name": "Vendetta Recomp", "game": "Def Jam Vendetta", "origin": "ps2",
+            "about": {"platforms": ["PlayStation 2"]}
+        });
+        let accepted = accepted_consoles(&entry);
+        assert_eq!(accepted, vec!["ps2"]);
+        assert!(console_allowed(&accepted, "Def Jam Vendetta (PS2)"));
+        // Same title, another console: the name agrees completely, the console does not.
+        assert!(!console_allowed(&accepted, "Def Jam Vendetta (3DS)"));
+        assert!(!console_allowed(&accepted, "Vendetta (3DS)"));
+    }
+
+    #[test]
+    fn a_title_with_no_console_suffix_is_still_suggested() {
+        let entry = serde_json::json!({"origin": "ps2", "about": {"platforms": ["PlayStation 2"]}});
+        let accepted = accepted_consoles(&entry);
+        assert!(console_allowed(&accepted, "Def Jam Vendetta"));
+        // A tag that is not a known console says nothing about the copy either.
+        assert!(console_allowed(&accepted, "Def Jam Vendetta (PC)"));
+    }
+
+    #[test]
+    fn a_recomp_with_no_known_console_keeps_suggesting_every_console() {
+        let entry = serde_json::json!({"name": "Mystery Recomp", "game": "Some Game"});
+        let accepted = accepted_consoles(&entry);
+        assert!(accepted.is_empty());
+        assert!(console_allowed(&accepted, "Some Game (3DS)"));
+        assert!(console_allowed(&accepted, "Some Game (PS2)"));
+    }
+
+    #[test]
+    fn a_verified_hit_keeps_its_level_on_the_wrong_console() {
+        // The files matched a known dump: that speaks louder than the console in the name.
+        assert_eq!(copy_level(true, 100, true, false), Some("verified"));
+        // The same names without the files proving it: no level at all on the wrong console.
+        assert_eq!(copy_level(false, 100, true, false), None);
+        assert_eq!(copy_level(false, 100, true, true), Some("metadata"));
+    }
+
+    #[test]
+    fn hells_gate_accepts_only_its_x360_origin() {
+        let entry = serde_json::json!({
+            "origin": "x360",
+            "about": {"platforms": ["PlayStation 3", "PlayStation Portable", "Xbox 360"]}
+        });
+        let accepted = accepted_consoles(&entry);
+        assert_eq!(accepted, vec!["x360"]);
+        assert!(!console_allowed(&accepted, "Dantes Inferno (PSP)"));
+        assert!(console_allowed(&accepted, "Dantes Inferno (Xbox 360)"));
+        assert!(console_allowed(&accepted, "Dantes Inferno"));
+    }
+
+    #[test]
+    fn def_jam_vendetta_recomp_accepts_only_its_ps2_origin() {
+        let entry = serde_json::json!({
+            "origin": "ps2",
+            "about": {"platforms": ["Nintendo GameCube", "PlayStation 2"]}
+        });
+        let accepted = accepted_consoles(&entry);
+        assert_eq!(accepted, vec!["ps2"]);
+        assert!(console_allowed(&accepted, "Def Jam Vendetta (PS2)"));
+        assert!(!console_allowed(&accepted, "Def Jam Vendetta (PSP)"));
+    }
+
+    #[test]
+    fn about_platforms_are_the_fallback_when_origin_is_absent() {
+        let entry = serde_json::json!({
+            "about": {"platforms": ["PlayStation 3", "PlayStation Portable", "Xbox 360", "PlayStation 3"]}
+        });
+        let accepted = accepted_consoles(&entry);
+        assert_eq!(accepted, vec!["ps3", "psp", "x360"]);
+        assert!(console_allowed(&accepted, "Dantes Inferno (PSP)"));
+    }
+
+    #[test]
+    fn about_platforms_are_the_fallback_when_origin_is_unknown() {
+        let entry = serde_json::json!({
+            "origin": "some-unknown-console",
+            "about": {"platforms": ["PlayStation 3", "Xbox 360"]}
+        });
+        let accepted = accepted_consoles(&entry);
+        assert_eq!(accepted, vec!["ps3", "x360"]);
+    }
+
+    #[test]
+    fn title_console_reads_known_consoles_from_suffixes() {
+        assert_eq!(title_console("A Game (PS Vita)"), Some("vita"));
+        assert_eq!(title_console("A Game [Wii U]"), Some("wiiu"));
+        assert_eq!(title_console("A Game (USA)"), None);
     }
 }

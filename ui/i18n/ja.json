@@ -3921,5 +3921,13 @@
  "Android Only": "Android のみ",
  "Not Enough Free Space": "空き容量が不足しています",
  "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "このゲームには空き容量が不足しています：サイズは {size} ですが、{path} の空きは {free} のみです。",
- "Smallest First": "小さい順"
+ "Smallest First": "小さい順",
+ "Original game available": "オリジナルゲームが入手できます",
+ "Shows the copies found in your sources": "ソース内で見つかったコピーを表示します",
+  "This copy checks out for {name}.": "このコピーは {name} 用として確認できました。",
+  "The name matches {name}: confirm it.": "名前が {name} と一致します。確認してください。",
+  "Use Your Downloaded Copy?": "ダウンロードしたコピーを使いますか？",
+  "You already downloaded {name}. Use that copy for this game, or pick the files yourself.": "すでに {name} をダウンロードしています。そのコピーをこのゲームに使うか、ファイルを自分で選んでください。",
+  "Use the Copy You Downloaded": "ダウンロードしたコピーを使う",
+  "Pick Files Yourself": "自分でファイルを選ぶ"
 }

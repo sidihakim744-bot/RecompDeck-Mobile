@@ -227,7 +227,7 @@ const problem = (kind) => ({ state: 'problem', problem: { kind, text: '' } });
 const SITUATIONS = [
   ['nobody said where it saves', { state: 'none', known: false }, {}, 'saves-place'],
   ['nobody said where it saves, played already', { state: 'up-to-date', known: false }, {}, 'saves-place'],
-  ['not signed in', { state: 'signed-out' }, {}, 'acc-signin'],
+  ['not signed in', { state: 'signed-out' }, {}, 'by itself'],
   ['cloud saves off', { state: 'off' }, {}, 'saves-cloud'],
   ['both saves changed', { state: 'conflict' }, {}, 'saves-sync'],
   ['both saves changed while the game runs', { state: 'conflict' }, { running: true }, 'by itself'],
@@ -379,4 +379,19 @@ test('the newer save can be synced now with Sync Now, on the desktop and in Big 
 
 test('Big Picture gives the save coming in no Restore either', () => {
   assert.match(tv, /const act = r\.current \|\| r\.incoming \? '' :/);
+});
+
+// ---------- no account creation, and no sign-in offered signed out ----------
+// Signed out, Settings > Account shows only what this PC does: no sign-in is offered to a player
+// who isn't signed in (there is no site behind the launcher to join or sign in to).
+const accountSection = new Function('S', 'window', `
+  const t = (x) => x, esc = (x) => String(x), CLOUD_ICON = '';
+  ${block(account, 'function accountSection(')}
+  return accountSection;`);
+
+test('signed out, the Account section has no create-account entry', () => {
+  const html = accountSection({ account: { signedIn: false } }, {})((title, body) => `${title} ${body}`, (label, sub) => `${label} ${sub || ''}`);
+  assert.doesNotMatch(html, /acc-create|Create an account/);
+  assert.doesNotMatch(html, /data-act="acc-signin"/);
+  assert.match(html, /Save backups/);
 });

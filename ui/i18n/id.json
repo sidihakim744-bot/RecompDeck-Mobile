@@ -3921,5 +3921,13 @@
  "Android Only": "Android Saja",
  "Not Enough Free Space": "Ruang kosong tidak cukup",
  "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "Ruang kosong tidak cukup untuk game ini: ukurannya {size}, dan hanya {free} yang kosong di {path}.",
- "Smallest First": "Terkecil lebih dulu"
+ "Smallest First": "Terkecil lebih dulu",
+ "Original game available": "Game asli tersedia",
+ "Shows the copies found in your sources": "Menampilkan salinan yang ditemukan di sumber Anda",
+  "This copy checks out for {name}.": "Salinan ini cocok untuk {name}.",
+  "The name matches {name}: confirm it.": "Namanya cocok dengan {name}: konfirmasikan.",
+  "Use Your Downloaded Copy?": "Gunakan salinanmu yang sudah diunduh?",
+  "You already downloaded {name}. Use that copy for this game, or pick the files yourself.": "Kamu sudah mengunduh {name}. Gunakan salinan itu untuk game ini, atau pilih file sendiri.",
+  "Use the Copy You Downloaded": "Gunakan salinan yang diunduh",
+  "Pick Files Yourself": "Pilih file sendiri"
 }
