@@ -3920,5 +3920,6 @@
  "Android": "Android",
  "Android Only": "Android のみ",
  "Not Enough Free Space": "空き容量が不足しています",
- "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "このゲームには空き容量が不足しています：サイズは {size} ですが、{path} の空きは {free} のみです。"
+ "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "このゲームには空き容量が不足しています：サイズは {size} ですが、{path} の空きは {free} のみです。",
+ "Smallest First": "小さい順"
 }

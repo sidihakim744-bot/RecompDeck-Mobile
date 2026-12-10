@@ -3921,5 +3921,6 @@
  "Android": "Android",
  "Android Only": "僅限 Android",
  "Not Enough Free Space": "可用空間不足",
- "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "此遊戲可用空間不足：遊戲大小為 {size}，而 {path} 中僅有 {free} 可用。"
+ "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "此遊戲可用空間不足：遊戲大小為 {size}，而 {path} 中僅有 {free} 可用。",
+ "Smallest First": "最小的優先"
 }

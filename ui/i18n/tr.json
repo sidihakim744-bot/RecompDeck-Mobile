@@ -3920,5 +3920,6 @@
  "Android": "Android",
  "Android Only": "Yalnızca Android",
  "Not Enough Free Space": "Yeterli boş alan yok",
- "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "Bu oyun için yeterli boş alan yok: oyun {size} boyutunda ve {path} içinde yalnızca {free} boş alan var."
+ "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "Bu oyun için yeterli boş alan yok: oyun {size} boyutunda ve {path} içinde yalnızca {free} boş alan var.",
+ "Smallest First": "Önce en küçükler"
 }

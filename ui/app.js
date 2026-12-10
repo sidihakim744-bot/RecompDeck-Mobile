@@ -1158,6 +1158,13 @@ function osMarks(a) {
 }
 const byDl = (x, y) => (y.downloads || 0) - (x.downloads || 0);
 const byNew = (x, y) => String(y.added || y.released || '').localeCompare(String(x.added || x.released || ''));
+// Smallest builds first, for a phone short on room: a size the list doesn't give (parseSize
+// says 0) goes last, never first. Equal sizes fall back to the name, so the order stays steady.
+const bySmallest = (x, y) => {
+  const sx = parseSize(buildSize(x)), sy = parseSize(buildSize(y));
+  if (!sx !== !sy) return sx ? -1 : 1;
+  return sx - sy || String(x.name || '').localeCompare(String(y.name || ''));
+};
 // Old PC games and their open-source remakes (origin "pc"): their download counts go back years,
 // so the rows ranked by downloads keep to console recomps, or put them first.
 const isPC = (a) => !!a && a.origin === 'pc';
@@ -2475,7 +2482,7 @@ function discoverList(ended = false, leftOut = false) {
   let list = withGames(visible()).filter((a) => (!f.genre || a.genre === f.genre) && (!f.origin || a.origin === f.origin) && (!f.tag || tagsOf(a).includes(f.tag)) && (!f.source || a.source === f.source) && showOk(a, f.show) && onThisPC(a) && runsFits(a, runsPick()) && (!f.great || playsGreat(a)) && (!f.deckgreat || !onHandheld() || greatOnDeck(a)) && (!f.easy || easyTag(a)) && (!f.mp || isMulti(a)) && (ended ? isEnded(a) : keepEnded(a, f))
     && (!q || sMatch((games ? [a.game, (verGroup(a) || {}).name, a.parentName] : [a.name, a.game, a.parentName, a.author, originName(a.origin), GENRES[a.genre], t(GENRES[a.genre]), ...tagsOf(a)]).filter(Boolean).join(' '), q)));
   const soonLast = (x, y) => (x.soon ? 1 : 0) - (y.soon ? 1 : 0);
-  if (f.sort === 'new') list.sort(byNew); else if (f.sort === 'updated') list.sort(byUpdated); else if (f.sort === 'az') list.sort((x, y) => x.name.localeCompare(y.name)); else if (f.sort === 'stars') list.sort((x, y) => (y.stars || 0) - (x.stars || 0)); else list.sort(byDlConsolesFirst);
+  if (f.sort === 'new') list.sort(byNew); else if (f.sort === 'updated') list.sort(byUpdated); else if (f.sort === 'smallest') list.sort(bySmallest); else if (f.sort === 'az') list.sort((x, y) => x.name.localeCompare(y.name)); else if (f.sort === 'stars') list.sort((x, y) => (y.stars || 0) - (x.stars || 0)); else list.sort(byDlConsolesFirst);
   if (!ended && !leftOut) S.findCount = recompCount(list);
   let out = q && !games ? sideBySide(list.sort(soonLast)) : oneEach(list.sort(soonLast), f.sort === 'new');
   if (games) {
@@ -2491,7 +2498,7 @@ function discoverList(ended = false, leftOut = false) {
 const RUNS_ICO = { windows: 'os:windows', linux: 'os:linux', macos: 'os:macos', android: 'os:android', proton: 'os:linux', winonly: 'os:windows' };
 const runsSel = () => `<label class="pill-sel">${esc(t('Runs On'))}<select class="sel" data-act="runs-sel">${runsList().map(([k, n]) => `<option value="${k}"${RUNS_ICO[k] ? ` data-ico="${RUNS_ICO[k]}"` : ''}${runsPick() === k ? ' selected' : ''}>${esc(t(n))}</option>`).join('')}</select></label>`;
 // Discover's controls: on the page, and again in the bar pinned to the top once those scroll away.
-const sortOpts = () => [['popular', t('Popular')], ['new', t('Newest')], ['updated', t('Recently updated')], ['stars', t('Most stars')], ['az', t('A to Z')]];
+const sortOpts = () => [['popular', t('Popular')], ['new', t('Newest')], ['updated', t('Recently updated')], ['stars', t('Most stars')], ['smallest', t('Smallest First')], ['az', t('A to Z')]];
 const pillSel = (label, act, opts, cur, cls = '') => `<label class="pill-sel${cls ? ' ' + cls : ''}">${esc(label)}<select class="sel" data-act="${act}">${opts.map(([k, n, ico]) => `<option value="${esc(k)}"${ico ? ` data-ico="${esc(ico)}"` : ''}${cur === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
 const originSel = (f, cls) => pillSel(t('Console'), 'origin', [['', t('Any')], ...originsAZ().map((o) => [o.id, o.name, 'c:' + o.id])], f.origin, cls);
 const genreSel = (f, genres, cls) => pillSel(t('Genre'), 'genre-sel', [['', t('Any')], ...genres.map((k) => [k, t(GENRES[k])])], f.genre, cls);
@@ -3445,7 +3452,9 @@ function gameStatBoxes(a, inst) {
     boxes.push([GS_IC.ach, t('Achievements'), v]);
   }
   if (inst) {
-    const size = gameDisk(id);
+    // On Android the installed folder is an empty marker, so gameDisk reads 0: the size taken
+    // at install time (inst.size) is the real one. A measured size always wins over it.
+    const size = gameDisk(id) || Number(inst.size) || 0;
     boxes.push([GS_IC.disk, t('On Disk'), size ? esc(fmtB(size)) : '—']);
   }
   return boxes;

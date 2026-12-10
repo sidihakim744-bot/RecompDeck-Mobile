@@ -17,13 +17,14 @@
   const PAD_MODES = ['ask', 'bp', 'phone'];
   const PAD_NAMES = { ask: N_('Ask'), bp: N_('Controller View'), phone: N_('Phone View') };
   // Catalog's order (Sort), in the phone layout and its Big Picture mode alike, kept for next time.
-  const SORTS = [['popular', N_('Popular')], ['new', N_('Newest')], ['updated', N_('Recently Updated')], ['played', N_('Most Played')], ['az', N_('Alphabetical')]];
+  const SORTS = [['popular', N_('Popular')], ['new', N_('Newest')], ['updated', N_('Recently Updated')], ['played', N_('Most Played')], ['smallest', N_('Smallest First')], ['az', N_('Alphabetical')]];
   const sortName = (k = pref.sort()) => t((SORTS.find((s) => s[0] === k) || SORTS[0])[1]);
   function sortList(list, k = pref.sort()) {
     const out = [...list];
     if (k === 'new') return out.sort(byNew);
     if (k === 'updated') return out.sort(byUpdated);
     if (k === 'played') return out.sort((x, y) => (Number(y.players) || 0) - (Number(x.players) || 0) || byDl(x, y));
+    if (k === 'smallest') return out.sort(bySmallest);
     if (k === 'az') return out.sort((x, y) => x.name.localeCompare(y.name));
     return out.sort(byDl);
   }
@@ -276,6 +277,13 @@
   const conColor = (k) => CONSOLE_COLORS[k] || CONSOLE_COLORS.other;
   const conDot = (k, big) => `<i class="ph-dot${big ? ' b' : ''}" style="--c:${conColor(k)}"></i>`;
   const sizeOf = (a) => a.android_size || '';
+  // The default library's free room, in the words the player reads ("12 GB free"): empty when
+  // libraries() hasn't said (S.libs not loaded yet, or free unreadable), so a page shows
+  // nothing rather than a guess. One line, for the Storage panel and a game's page alike.
+  const freeLine = () => {
+    const lib = (S.libs || []).find((l) => l.default);
+    return lib && lib.free != null ? tf('{free} free', { free: fmtB(lib.free) }) : '';
+  };
   const devName = (a) => (devOf(a) || {}).name || a.author || '';
   const stateOf = (a) => status(a);
   const isBusy = (a) => stateOf(a) === 'busy';
@@ -790,11 +798,13 @@
   // knows; turning it off (or on) is theirs from then on.
   const liteLine = () => t('Flat and still: no blurs, glows or moving extras. Smoother on older phones.') + (typeof ui().phone_lite !== 'boolean' && weakPhone() ? ' ' + t('On by itself on this phone.') : '');
   function viewSettings() {
+    if (!S.libs && typeof loadLibs === 'function') loadLibs();
     const acc = S.account || {}, user = acc.signedIn && acc.user ? acc.user : null;
     const face = user && user.avatar ? img(user.avatar) : user ? esc((user.username || '?').slice(0, 1).toUpperCase()) : ic('user');
     const mine = Object.keys(S.library).map(appOf).filter(Boolean);
     const bytes = mine.map((a) => parseSize(sizeOf(a)));
     const total = bytes.reduce((x, y) => x + y, 0);
+    const freeTxt = freeLine();
     const lang = (LANGS.find((l) => l[0] === ui().lang) || [])[1] || t('Same as Your Phone');
     const srow = (title, sub, right) => `<div class="ph-srow"><div class="t"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div>${right || ''}</div>`;
     const link = (icon, title, sub, attr) => `<button type="button" class="ph-srow ph-press" ${attr}>${ic(icon, 's')}<div class="t"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div><span class="ph-mut">${ic('chev', 's')}</span></button>`;
@@ -835,7 +845,7 @@
         ${link('star', t('Your Reviews'), t('Every review you wrote, with any answer from its developer'), 'data-act="my-revs"')}</div>
       ${S.os === 'android' ? `<div class="ph-panel ph-set" data-key="ezs"><h3>${esc(t('Easy Setup'))}</h3>
         ${link('file', t('Your Game Copies'), copiesLine(), 'data-sub="copies"')}</div>` : ''}
-      ${mine.length ? `<div class="ph-panel ph-set" data-key="stor"><h3>${esc(t('Storage'))}</h3><div class="ph-storh"><b>${esc(total ? fmtB(total) : '')}</b><span>${esc(tn(mine.length, '1 game', '{n} games'))}</span></div>
+      ${mine.length ? `<div class="ph-panel ph-set" data-key="stor"><h3>${esc(t('Storage'))}</h3>${freeTxt ? `<div class="ph-mut" style="font-size:12.5px">${esc(freeTxt)}</div>` : ''}<div class="ph-storh"><b>${esc(total ? fmtB(total) : '')}</b><span>${esc(tn(mine.length, '1 game', '{n} games'))}</span></div>
         ${total ? `<div class="ph-stor">${mine.map((a, i) => `<i style="flex:${(bytes[i] || 0) / total};--c:${conColor(a.origin)};animation-delay:${i * 60}ms"></i>`).join('')}</div>` : ''}${mine.map(stor).join('')}</div>` : ''}
       <div class="ph-panel ph-set" data-key="ease"><h3>${esc(t('Accessibility'))}</h3>
         ${srow(t('Bold Text'), t('Heavier letters everywhere, easier to read'), sw('bold', pref.bold()))}
@@ -886,6 +896,7 @@
       // "1 Player", not "1 Players", under a game only one person has played yet.
       [Number(a.players) > 0 ? fmtN(Number(a.players)) : '', Number(a.players) === 1 ? t('Player') : t('Players')],
       [sizeOf(a), t('Size')],
+      [freeLine(), t('Storage')],
       [a.downloads ? fmtN(a.downloads) : '', t('Downloads')],
       [a.version ? String(verText(a.version)) : '', t('Version')],
     ].filter(([v]) => v);

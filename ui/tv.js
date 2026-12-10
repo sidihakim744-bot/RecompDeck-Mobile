@@ -492,7 +492,7 @@
     if (inst) items.push({ label: t('Open its folder'), icon: 'folder', run: () => invoke('open_folder', { id }).catch(fail) },
       { label: t('Play'), icon: 'play', run: () => playGame(id) },
       { label: t('Close'), icon: 'chevL', run: () => {} });
-    else items.push({ label: t('Install'), sub: a.size || '', icon: 'down', run: () => startInstall(id).then(() => draw(true)) }, { label: t('Close'), icon: 'chevL', run: () => {} });
+    else items.push({ label: t('Install'), sub: typeof buildSize === 'function' ? buildSize(a) : a.size || '', icon: 'down', run: () => startInstall(id).then(() => draw(true)) }, { label: t('Close'), icon: 'chevL', run: () => {} });
     sheet(tf('Set up {name}', { name: a.name }), items.filter(Boolean), 'sreq', head);
   }
   // Where a new game goes (app.js locationModal), as a sheet: each library, the default first.
@@ -824,7 +824,7 @@
         return { label: sp.label, sub: sp.pct ? `${sp.pct}%` : '', icon: 'disc', run: () => tvSetup(id) };
       }
       case 'soon': case 'nobuild': return null;
-      default: return isSaved(id) ? { label: t('Install'), sub: a.size || '', icon: 'down', run: () => startInstall(id).then(() => draw(true)) } : { label: t('Add to Library'), sub: t('Install it whenever you like'), icon: 'plus', run: () => addToLibrary(id).then(() => draw(true)) };
+      default: return isSaved(id) ? { label: t('Install'), sub: typeof buildSize === 'function' ? buildSize(a) : a.size || '', icon: 'down', run: () => startInstall(id).then(() => draw(true)) } : { label: t('Add to Library'), sub: t('Install it whenever you like'), icon: 'plus', run: () => addToLibrary(id).then(() => draw(true)) };
     }
   }
   // The main button's words, for Home's hero (where the button is the A key, not a target).

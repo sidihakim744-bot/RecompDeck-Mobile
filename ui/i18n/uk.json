@@ -3921,5 +3921,6 @@
  "Android": "Android",
  "Android Only": "Тільки Android",
  "Not Enough Free Space": "Недостатньо вільного місця",
- "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "Недостатньо вільного місця для цієї гри: її розмір — {size}, а в {path} вільно лише {free}."
+ "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "Недостатньо вільного місця для цієї гри: її розмір — {size}, а в {path} вільно лише {free}.",
+ "Smallest First": "Спочатку найменші"
 }

@@ -3920,5 +3920,6 @@
  "Android": "Android",
  "Android Only": "Android 전용",
  "Not Enough Free Space": "여유 공간이 부족합니다",
- "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "이 게임에 여유 공간이 부족합니다: 크기는 {size}인데 {path}에는 {free}만 비어 있습니다."
+ "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "이 게임에 여유 공간이 부족합니다: 크기는 {size}인데 {path}에는 {free}만 비어 있습니다.",
+ "Smallest First": "작은 크기순"
 }

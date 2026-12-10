@@ -3920,5 +3920,6 @@
  "Android": "Android",
  "Android Only": "Android Saja",
  "Not Enough Free Space": "Ruang kosong tidak cukup",
- "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "Ruang kosong tidak cukup untuk game ini: ukurannya {size}, dan hanya {free} yang kosong di {path}."
+ "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "Ruang kosong tidak cukup untuk game ini: ukurannya {size}, dan hanya {free} yang kosong di {path}.",
+ "Smallest First": "Terkecil lebih dulu"
 }

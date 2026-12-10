@@ -3910,5 +3910,6 @@
  "Android": "Android",
  "Android Only": "Somente Android",
  "Not Enough Free Space": "Não há espaço livre suficiente",
- "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "Não há espaço livre suficiente para este jogo: ele tem {size} e só há {free} livres em {path}."
+ "Not enough free space for this game: it is {size}, and only {free} is free in {path}.": "Não há espaço livre suficiente para este jogo: ele tem {size} e só há {free} livres em {path}.",
+ "Smallest First": "Menores primeiro"
 }
