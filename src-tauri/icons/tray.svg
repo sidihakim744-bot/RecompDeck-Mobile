@@ -1,12 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="RecompDeck">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="RecompDeck Mobile">
   <!-- Same mark as ui/img/mark.svg, but one flat colour: system trays render small
        and often flatten alpha/gradients, so a gradient would just turn muddy there. -->
   <g stroke-linecap="round" stroke-linejoin="round">
-    <path d="M223.8 93.1A102 102 0 1 1 162.9 32.2" fill="none" stroke="#E8B84B" stroke-width="16"/>
-    <path fill="#E8B84B" d="M191.1 42.4 161.9 11.6 148.9 47.3Z"/>
-    <path d="M84 96V160M53 128H115" fill="none" stroke="#E8B84B" stroke-width="20"/>
+    <path d="M223.8 93.1A102 102 0 1 1 162.9 32.2" fill="none" stroke="#2FD6B5" stroke-width="16"/>
+    <path fill="#2FD6B5" d="M191.1 42.4 161.9 11.6 148.9 47.3Z"/>
+    <path d="M84 96V160M53 128H115" fill="none" stroke="#2FD6B5" stroke-width="20"/>
   </g>
-  <g fill="#E8B84B">
+  <g fill="#2FD6B5">
     <circle cx="171" cy="101" r="11"/>
     <circle cx="196" cy="128" r="11"/>
     <circle cx="171" cy="155" r="11"/>

@@ -1243,4 +1243,4 @@ body.light .tv-badge.soon{color:#1a1400}
 .tv-wm{display:block;font:800 22px/1 Archivo,sans-serif;letter-spacing:-.02em;color:var(--ink);white-space:nowrap}
 .tv-about-wm{display:block;font:800 30px/1 Archivo,sans-serif;letter-spacing:-.02em;color:var(--ink)}
 .tv-boot .word{height:auto;font:800 58px/1 Archivo,sans-serif;letter-spacing:-.02em;opacity:0;animation:rl-fade .9s ease 1s forwards}
-.tv-boot .word span{background:linear-gradient(180deg,#F0C868,#D8A63A);-webkit-background-clip:text;background-clip:text;color:transparent}
+.tv-boot .word span{background:linear-gradient(180deg,#3FE0C5,#17A98B);-webkit-background-clip:text;background-clip:text;color:transparent}

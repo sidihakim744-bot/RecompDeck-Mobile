@@ -25,6 +25,14 @@ html.droid #app{display:none}
   position:fixed;inset:0;z-index:100;overflow:hidden;background:var(--bg);color:var(--fg);-webkit-tap-highlight-color:transparent}
 #phone[data-theme="oled"]{--bg:#000;--bgc:0,0,0;--p1:#07090d;--p2:#0e1118;--p3:#171c27;--glass:rgba(20,22,28,.6);--glass2:rgba(12,13,17,.95);--edge:rgba(244,248,252,.11)}
 #phone[data-theme="light"]{--bg:#F3F6FA;--bgc:243,246,250;--p1:#fff;--p2:#fff;--p3:#e6ecf5;--fg:#0B1220;--mut:#52607a;--dim:#6c7a92;--acc:#087f8c;--accbg:rgba(8,127,140,.13);--edge:rgba(11,18,32,.09);--edge2:rgba(11,18,32,.18);--glass:rgba(255,255,255,.62);--glass2:rgba(255,255,255,.95);--glasshi:rgba(255,255,255,.9);--indic:rgba(11,18,32,.09);--shadow:rgba(30,50,90,.25)}
+/* The phone's accent is the mobile mark's turquoise, not the desktop's gold. droid.js puts .droid
+   on <html> before anything is drawn, and this sheet loads after app.css (index.html), so this
+   wins over app.css's :root values (html.droid is more specific). The light theme's own values sit
+   on body.light in app.css, nearer the content than <html>, so they would still win there: the
+   second rule restates the accent darker on body.light, where the bright turquoise would not read
+   on paper. Picture heroes in the light theme keep their own bright cyan from app.css, as before. */
+html.droid{--cyan:#2FD6B5;--cyan-h:#1FA98B;--blue:#177E6C}
+html.droid body.light{--cyan:#0F766E;--cyan-h:#115E59;--blue:#177E6C}
 /* Sideways: the clock bar is hidden, and the menu goes down the side away from the camera. */
 #phone.ph-land{--pb:28px;--nvr:92px}
 #phone.ph-land.ph-flip{--nvr:0px;--nvl:92px}

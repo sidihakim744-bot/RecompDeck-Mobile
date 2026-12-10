@@ -1079,7 +1079,7 @@ body.first-run #app{display:none}
 @keyframes oobBack{from{opacity:0;transform:translateX(-40px)}to{opacity:1;transform:none}}
 .oob-step h1{font-size:clamp(30px,3.4vw,44px);letter-spacing:-.03em}
 .oob-lead{margin:-4px 0 6px;max-width:620px;color:var(--muted);font-size:16.5px}
-.oob-logo svg{width:76px;height:76px;display:block;filter:drop-shadow(0 18px 40px rgba(240,200,104,.25))}
+.oob-logo svg{width:76px;height:76px;display:block;filter:drop-shadow(0 18px 40px rgba(63,224,197,.25))}
 .oob-logo.big svg{width:120px;height:120px;animation:oobLogo 1s var(--ease) both}
 @keyframes oobLogo{from{opacity:0;transform:scale(.85);filter:blur(8px)}to{opacity:1;transform:none}}
 .oob-langs{width:100%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:6px}

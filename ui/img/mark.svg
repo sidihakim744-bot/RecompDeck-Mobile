@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="RecompDeck">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="RecompDeck Mobile">
   <!-- Gamepad controls inside a circular arrow: a recompiled game, ready to run again.
        Thick strokes and big dots keep it readable when it shrinks to 16 px. -->
   <defs>
     <linearGradient id="g" x1="0" y1="0" x2="0" y2="256" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#F0C868"/>
-      <stop offset="1" stop-color="#D8A63A"/>
+      <stop offset="0" stop-color="#3FE0C5"/>
+      <stop offset="1" stop-color="#17A98B"/>
     </linearGradient>
   </defs>
   <g stroke-linecap="round" stroke-linejoin="round">

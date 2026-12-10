@@ -1,11 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 200" role="img" aria-label="RecompDeck">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 200" role="img" aria-label="RecompDeck Mobile">
   <!-- Wordmark for the first-launch header, shown on the app's dark background.
        The name stays as <text> (not drawn paths) so the file stays small and
-       editable; textLength pins its width so a fallback font cannot clip it. -->
+       editable; textLength pins its width so a fallback font cannot clip it.
+       The mobile mark's turquoise: Deck stays in the cream, Mobile takes the accent. -->
   <defs>
     <linearGradient id="g" x1="0" y1="0" x2="0" y2="256" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#F0C868"/>
-      <stop offset="1" stop-color="#D8A63A"/>
+      <stop offset="0" stop-color="#3FE0C5"/>
+      <stop offset="1" stop-color="#17A98B"/>
     </linearGradient>
   </defs>
   <g transform="scale(0.78125)" stroke-linecap="round" stroke-linejoin="round">
@@ -19,5 +20,5 @@
       <circle cx="146" cy="128" r="11"/>
     </g>
   </g>
-  <text x="214" y="140" font-family="Archivo,Figtree,system-ui,sans-serif" font-size="112" font-weight="800" letter-spacing="-2" textLength="690" lengthAdjust="spacingAndGlyphs"><tspan fill="#F2EAD8">Recomp</tspan><tspan fill="#E8B84B">Deck</tspan></text>
+  <text x="214" y="140" font-family="Archivo,Figtree,system-ui,sans-serif" font-size="112" font-weight="800" letter-spacing="-2" textLength="1070" lengthAdjust="spacingAndGlyphs"><tspan fill="#F2EAD8">RecompDeck</tspan>&#160;<tspan fill="#2FD6B5">Mobile</tspan></text>
 </svg>
