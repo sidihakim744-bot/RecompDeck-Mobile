@@ -8,6 +8,9 @@ only the recomps that have an Android version. You bring your own copy of the
 game, and the launcher sets it up. No game files are included, and no account
 is needed to browse the catalog.
 
+Maintained by [sidihakim744-bot](https://github.com/sidihakim744-bot), with AI assistance
+(OpenCode).
+
 ## Features
 
 The mobile fork keeps the desktop launcher's core — catalog, library, Easy
