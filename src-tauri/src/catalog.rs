@@ -380,6 +380,26 @@ fn http_url(s: &str) -> bool {
 
 /// One project of the static catalog (`projects[]`) as an internal catalog entry, or None when
 /// the project has no id or no name: one such project is skipped, it does not fail the catalog.
+/// A byte count as the display strings the catalogs carry ("850 MB", "1.2 GB"): binary units,
+/// one decimal when it helps, no trailing ".0". Only for showing, never for deciding.
+fn display_size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut v = bytes as f64;
+    let mut unit = "B";
+    for u in UNITS {
+        unit = u;
+        if v < 1024.0 || u == "GB" {
+            break;
+        }
+        v /= 1024.0;
+    }
+    if unit == "B" {
+        return bytes.to_string() + " B";
+    }
+    let s = format!("{v:.1}");
+    format!("{} {unit}", s.strip_suffix(".0").unwrap_or(&s))
+}
+
 fn catalog_entry_from_project(p: &Value) -> Option<Value> {
     let text = |k: &str| p.get(k).and_then(Value::as_str).map(str::trim).unwrap_or("");
     let (id, name) = (text("id"), text("name"));
@@ -469,6 +489,30 @@ fn catalog_entry_from_project(p: &Value) -> Option<Value> {
     }
     if let Some(l) = p.get("launcher").filter(|l| !l.is_null()) {
         o.insert("launcher".into(), l.clone());
+    }
+    // The resolved release whole, as the store sent it: the conversion above keeps only each
+    // system's file name, so without this the download addresses and digests the store already
+    // resolved would be lost and every read would have to ask GitHub for them again.
+    if let Some(r) = p.get("release").filter(|r| r.is_object()) {
+        o.insert("release".into(), r.clone());
+    }
+    // Display sizes from the resolved release, so the window shows this build's size (the
+    // Android one on Android, never another system's) without asking the network.
+    if let Some(rel_assets) = p.get("release").and_then(|r| r.get("assets")).and_then(Value::as_array) {
+        let sized = |plat: &str| {
+            rel_assets
+                .iter()
+                .find(|a| a.get("platform").and_then(Value::as_str).map(str::trim).unwrap_or("") == plat)
+                .and_then(|a| a.get("size").and_then(Value::as_u64))
+                .filter(|n| *n > 0)
+                .map(display_size)
+        };
+        if let Some(s) = sized("android") {
+            o.insert("android_size".into(), Value::String(s));
+        }
+        if let Some(s) = sized("windows").or_else(|| sized("linux")) {
+            o.insert("size".into(), Value::String(s));
+        }
     }
     if let Some(a) = p.get("aliases").and_then(Value::as_array) {
         let aliases: Vec<Value> = a.iter().filter_map(Value::as_str).map(|s| s.trim()).filter(|s| !s.is_empty()).map(|s| Value::String(s.to_string())).collect();
@@ -1653,14 +1697,163 @@ async fn or_github(http: &reqwest::Client, dir: &Path, repo: &str, got: Result<F
     }
 }
 
+/// A digest the downloader can check, or None: `sha256:` followed by 64 hex digits, the same
+/// form `checked` in lib.rs accepts. A malformed one is dropped here, because a wrong-shaped
+/// digest kept whole would only break that check later; with none, the download is checked
+/// by size (and by the backup's own digest where there is one), as for a release with none.
+fn clean_digest(v: Option<&Value>) -> Option<String> {
+    let hex = v?.as_str()?.trim().strip_prefix("sha256:")?;
+    (hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit())).then(|| format!("sha256:{}", hex.to_ascii_lowercase()))
+}
+
+/// Whether an embedded asset's address is one GitHub serves release files from, over https:
+/// github.com itself, or the hosts it sends those downloads to. Anything else in a catalog
+/// file must not become a download address just because the file says so.
+fn github_asset_url(s: &str) -> bool {
+    let Ok(u) = reqwest::Url::parse(s.trim()) else { return false };
+    if u.scheme() != "https" || !u.username().is_empty() || u.password().is_some() || u.port().is_some() {
+        return false;
+    }
+    let host = u.host_str().map(str::to_ascii_lowercase).unwrap_or_default();
+    host == "github.com" || host == "objects.githubusercontent.com" || host.ends_with(".githubusercontent.com")
+}
+
+/// The release the raw catalog (`projects[]`) already resolved for `repo`, as a one-release
+/// GitHub list: the shape gh.php and GitHub's API send, so nothing downstream changes. Only a
+/// GitHub project has one (another provider's releases never come from this catalog), matched
+/// by owner/repo without regard to case. Assets without a usable https download address are
+/// left out, and a release with none left is no release at all here.
+fn embedded_release_from_catalog(cat: &Value, repo: &str) -> Option<Value> {
+    if site_only(repo) || !repo_ok(repo) {
+        return None;
+    }
+    let projects = cat.get("projects")?.as_array()?;
+    let project = projects.iter().find(|p| {
+        let provider = p.get("provider").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
+        if !provider.is_empty() && provider != "github" {
+            return false;
+        }
+        let link = p.get("repository").and_then(Value::as_str).unwrap_or("");
+        repo_from_link(link).is_some_and(|r| !site_only(&r) && r.eq_ignore_ascii_case(repo))
+    })?;
+    let release = project.get("release").filter(|r| r.is_object())?;
+    let tag = release.get("tag_name").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty())?;
+    let mut assets: Vec<Value> = vec![];
+    for a in release.get("assets")?.as_array()? {
+        let name = a.get("name").and_then(Value::as_str).map(str::trim).unwrap_or("");
+        let url = a.get("browser_download_url").and_then(Value::as_str).map(str::trim).unwrap_or("");
+        if name.is_empty() || !github_asset_url(url) {
+            continue;
+        }
+        assets.push(serde_json::json!({
+            "name": name,
+            "size": a.get("size").and_then(Value::as_u64).unwrap_or(0),
+            "digest": clean_digest(a.get("digest")),
+            "browser_download_url": url,
+        }));
+    }
+    if assets.is_empty() {
+        return None;
+    }
+    let text = |k: &str| release.get(k).and_then(Value::as_str).map(|s| Value::String(s.trim().to_string())).unwrap_or(Value::Null);
+    let mut out = serde_json::json!({ "tag_name": tag, "name": text("name"), "published_at": text("published_at"), "assets": assets });
+    // Kept when the store sent them, so a pre-release isn't read as a stable one downstream.
+    if let Some(o) = out.as_object_mut() {
+        for k in ["prerelease", "draft"] {
+            if let Some(b) = release.get(k).and_then(Value::as_bool) {
+                o.insert(k.into(), Value::Bool(b));
+            }
+        }
+    }
+    Some(Value::Array(vec![out]))
+}
+
+/// The embedded release for `repo` from the raw catalog copy on disk, at the player's effective
+/// catalog address (the same one `catalog()` reads for a caller holding only the app folder):
+/// never the network, so it costs no ask and works while the site is down.
+fn embedded_release(dir: &Path, repo: &str) -> Option<Value> {
+    if site_only(repo) {
+        return None;
+    }
+    let url = catalog_url_for(&settings_ui_on_disk(dir));
+    let raw = load(&list_file_for_read(dir, &url))?;
+    embedded_release_from_catalog(&raw, repo)
+}
+
+/// Whether the embedded release goes before the network, as a pure decision: only when nobody
+/// explicitly asked (`asked`: installing, updating, adding a repo), only when there is one,
+/// and never over a per-project copy still younger than `fresh` seconds.
+fn embedded_goes_first(asked: bool, cache_age: Option<u64>, fresh: u64, has_embedded: bool) -> bool {
+    !asked && has_embedded && cache_age.is_none_or(|age| age >= fresh)
+}
+
+/// The embedded release as this project's release copy: saved exactly as `cached` and
+/// `from_github` save a fetched list (the bare array in the per-project file), so
+/// `releases_on_disk` and the next reads see it as any other copy. Its stored tag goes too,
+/// as in `from_github`: this isn't the site's copy, and a stale tag would let a 304 answer
+/// for a file the site never sent.
+fn store_embedded(dir: &Path, repo: &str, data: Value) -> Fetched {
+    let file = releases_file(dir, repo);
+    save(&file, &data);
+    let _ = std::fs::remove_file(tag_file(&file));
+    Fetched { archived: None, data, offline: false, age: 0 }
+}
+
+/// A recomp's releases, one road for every caller. `fresh` is how long the per-project copy is
+/// used before asking again; `asked` is the player's own act (installing, updating: `releases`
+/// with force, and `releases_within` wherever its window has run out).
+///
+/// Why the embedded catalog release sits where it does: the store re-resolves each project's
+/// release into the catalog every few hours, so that copy is already as fresh as the site's
+/// proxy would be, without spending GitHub's rate-limited quota or the site's ask. A read
+/// nobody asked for therefore takes it (after a still-fresh per-project copy, which is newer
+/// still or the same) and refreshes the per-project copy from it. An asked read goes to the
+/// network first, as before: the player may be picking an older version or the release
+/// published minutes ago, neither of which the one embedded release can answer. There the
+/// embedded release is only the last resort before giving up, for when the site and GitHub
+/// both fail but the catalog on disk is recent anyway.
+///
+/// On Android this road coexists with `catalog_fetch`, it does not replace it: the catalog
+/// itself is still asked at the player's effective address first (`catalog_list_from`: that
+/// address, then the public list only when `public_fallback_worth` says so — the tester gate,
+/// or a failure with nothing served at the default Pages address; a custom address that is
+/// down is never silently replaced). The exact order on Android is therefore: fresh
+/// per-project copy, then the embedded release from that effective catalog on disk (the
+/// public fallback, when it answered, is saved under the effective address, so it is the copy
+/// read here), then the site's proxy (`cached` on `releases_url`), then GitHub (`or_github`),
+/// then GitLab (`with_gitlab` in the callers). On every other OS this is exactly the PC order
+/// above, with the catalog asked at the effective address alone.
+async fn releases_fetch(http: &reqwest::Client, dir: &Path, repo: &str, fresh: u64, asked: bool) -> Result<Fetched, Error> {
+    let file = releases_file(dir, repo);
+    if !asked {
+        let have = on_disk(&file, Value::is_array);
+        let cache_age = have.as_ref().map(|h| h.age);
+        if let Some(h) = have.filter(|h| h.age < fresh) {
+            return Ok(Fetched { offline: false, ..h });
+        }
+        let embedded = embedded_release(dir, repo);
+        let goes_first = embedded_goes_first(asked, cache_age, fresh, embedded.is_some());
+        if goes_first {
+            if let Some(data) = embedded {
+                return Ok(store_embedded(dir, repo, data));
+            }
+        }
+    }
+    let got = cached(http, &releases_url(repo), file, fresh, crate::net::QUICK, asked, Value::is_array).await;
+    match or_github(http, dir, repo, got, asked).await {
+        Ok(f) => Ok(f),
+        Err(e) if asked => embedded_release(dir, repo).map(|data| store_embedded(dir, repo, data)).ok_or(e),
+        Err(e) => Err(e),
+    }
+}
+
 /// A recomp's releases. Used from disk while younger than six hours. `force`: the player asked
 /// for it now (installing, updating, adding a repo).
 pub async fn releases(http: &reqwest::Client, dir: &Path, repo: &str, force: bool) -> Result<Fetched, Error> {
     if !repo_ok(repo) {
         return Err(Error::Msg("That isn't a GitHub repo".into()));
     }
-    let got = cached(http, &releases_url(repo), releases_file(dir, repo), if force { 0 } else { RELEASES_FRESH }, crate::net::QUICK, force, Value::is_array).await;
-    let f = or_github(http, dir, repo, got, force).await?;
+    let f = releases_fetch(http, dir, repo, if force { 0 } else { RELEASES_FRESH }, force).await?;
     Ok(with_gitlab(Some(http), dir, repo, f).await)
 }
 
@@ -1670,8 +1863,7 @@ pub async fn releases_within(http: &reqwest::Client, dir: &Path, repo: &str, sec
     if !repo_ok(repo) {
         return Err(Error::Msg("That isn't a GitHub repo".into()));
     }
-    let got = cached(http, &releases_url(repo), releases_file(dir, repo), secs, crate::net::QUICK, true, Value::is_array).await;
-    let f = or_github(http, dir, repo, got, true).await?;
+    let f = releases_fetch(http, dir, repo, secs, true).await?;
     Ok(with_gitlab(Some(http), dir, repo, f).await)
 }
 
@@ -2568,6 +2760,48 @@ mod tests {
     }
 
     #[test]
+    fn a_custom_catalog_address_down_is_not_silently_replaced_by_the_public_list() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+        // Two local sites that count their asks: the player's own address answers 404 (down,
+        // for this test), the public list would answer fine if it were ever asked.
+        let hits = |listener: std::net::TcpListener, body: Option<&'static str>| {
+            let hits = std::sync::Arc::new(AtomicUsize::new(0));
+            let seen = hits.clone();
+            std::thread::spawn(move || {
+                for c in listener.incoming().flatten().take(3) {
+                    seen.fetch_add(1, AtomicOrdering::SeqCst);
+                    let mut c = c;
+                    let mut buf = [0u8; 4096];
+                    let _ = c.read(&mut buf);
+                    let resp = match body {
+                        Some(body) => format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()),
+                        None => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(),
+                    };
+                    let _ = c.write_all(resp.as_bytes());
+                }
+            });
+            hits
+        };
+        let primary_site = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let primary = format!("http://{}/my-catalog.json", primary_site.local_addr().unwrap());
+        let primary_hits = hits(primary_site, None);
+        let fallback_site = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let fallback = format!("http://{}/pc-catalog.json", fallback_site.local_addr().unwrap());
+        let fallback_hits = hits(fallback_site, Some(r#"{"apps":[{"id":"a"}]}"#));
+        let dir = std::env::temp_dir().join(format!("rl-custom-down-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let http = reqwest::Client::new();
+        // Asked as chosen: its failure is the caller's to retry, never answered from elsewhere.
+        let got = rt.block_on(catalog_list_from(&http, &dir, 0, Duration::from_secs(5), true, &primary, &fallback, None));
+        assert!(got.is_err(), "a custom address down must fail, got {:?}", got.map(|f| f.data));
+        assert!(primary_hits.load(AtomicOrdering::SeqCst) >= 1, "the custom address was asked");
+        assert_eq!(fallback_hits.load(AtomicOrdering::SeqCst), 0, "the public list was never asked in its place");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn android_games_read_as_their_android_app() {
         // Each game's release and version are its APK's.
         let v = android_view(serde_json::json!({ "apps": [
@@ -2617,6 +2851,157 @@ mod tests {
         assert_eq!(latest(&[r("v3", false, true), r("v2", true, false), r("v1", false, false)]).unwrap().tag_name, "v1");
         assert_eq!(latest(&[r("v2", true, false)]).unwrap().tag_name, "v2");
         assert!(latest(&[r("v2", false, true)]).is_none());
+    }
+
+    #[test]
+    fn a_project_release_is_carried_into_its_catalog_entry() {
+        // The resolved release whole: download addresses and digests kept, not just file names.
+        let raw = static_catalog();
+        let a = &super::normalize_catalog(&raw).unwrap()["apps"][0];
+        assert_eq!(a["release"], raw["projects"][0]["release"]);
+        assert_eq!(a["release"]["assets"][0]["browser_download_url"], "https://github.com/Studio/Hopper/releases/download/v1.2.3/Hopper-1.2.3-windows.zip");
+        assert_eq!(a["release"]["assets"][0]["digest"], "sha256:aa");
+    }
+
+    #[test]
+    fn display_sizes_come_from_the_resolved_release_assets() {
+        let v = serde_json::json!({ "schema_version": 1, "projects": [{
+            "id": "p", "name": "P", "provider": "github", "repository": "owner/p",
+            "release": { "tag_name": "v1", "assets": [
+                { "name": "p-windows.zip", "platform": "windows", "size": 1610612736 },
+                { "name": "p.apk", "platform": "android", "size": 209715200 }
+            ] }
+        }] });
+        let got = super::normalize_catalog(&v).unwrap();
+        let a = &got["apps"][0];
+        assert_eq!(a["android_size"], "200 MB");
+        assert_eq!(a["size"], "1.5 GB");
+    }
+
+    #[test]
+    fn a_project_without_a_release_object_has_no_release_in_its_entry() {
+        let v = serde_json::json!({ "schema_version": 1, "projects": [
+            { "id": "p", "name": "P", "provider": "github", "repository": "owner/p" },
+            { "id": "q", "name": "Q", "provider": "github", "repository": "owner/q", "release": null }
+        ] });
+        let got = super::normalize_catalog(&v).unwrap();
+        let apps = got["apps"].as_array().unwrap();
+        assert_eq!(apps.len(), 2);
+        assert!(apps.iter().all(|a| a.get("release").is_none()));
+    }
+
+    #[test]
+    fn the_embedded_release_is_synthesized_as_a_github_release_list() {
+        let sha = "a".repeat(64);
+        let cat = serde_json::json!({ "schema_version": 1, "projects": [{
+            "id": "hopper", "name": "Hopper", "provider": "github",
+            "repository": "https://github.com/studio/hopper",
+            "release": { "tag_name": "v1.2.3", "name": "Hopper 1.2.3", "published_at": "2026-12-10T00:00:00Z", "prerelease": true, "assets": [
+                { "name": "win.zip", "size": 10, "digest": format!("sha256:{sha}"), "browser_download_url": "https://github.com/Studio/Hopper/releases/download/v1.2.3/win.zip", "platform": "windows" },
+                { "name": "linux.tar.gz", "size": 11, "digest": "sha256:not-a-digest", "browser_download_url": "https://github.com/Studio/Hopper/releases/download/v1.2.3/linux.tar.gz" },
+                { "name": "plain.zip", "size": 1, "digest": format!("sha256:{sha}"), "browser_download_url": "http://github.com/Studio/Hopper/releases/download/v1.2.3/plain.zip" },
+                { "name": "evil.zip", "size": 1, "browser_download_url": "https://evil.example/win.zip" },
+                { "name": "nolink.zip", "size": 1 },
+                { "name": "objects.zip", "size": 12, "browser_download_url": "https://objects.githubusercontent.com/win.zip" }
+            ] }
+        }] });
+        // Asked for with a different case than the catalog spells the repo: owner/repo match.
+        let got = super::embedded_release_from_catalog(&cat, "Studio/Hopper").unwrap();
+        assert_eq!(got.as_array().unwrap().len(), 1);
+        assert_eq!(got[0]["tag_name"], "v1.2.3");
+        assert_eq!(got[0]["name"], "Hopper 1.2.3");
+        assert_eq!(got[0]["published_at"], "2026-12-10T00:00:00Z");
+        assert_eq!(got[0]["prerelease"], true);
+        let names: Vec<&str> = got[0]["assets"].as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["win.zip", "linux.tar.gz", "objects.zip"]);
+        assert_eq!(got[0]["assets"][0]["digest"], format!("sha256:{sha}"));
+        // A malformed digest is dropped, not kept to break the downstream check.
+        assert!(got[0]["assets"][1]["digest"].is_null());
+        assert!(got[0]["assets"][2]["digest"].is_null());
+        // The shape downstream reads, unchanged.
+        let rels: Vec<super::Release> = serde_json::from_value(got).unwrap();
+        assert_eq!(rels[0].tag_name, "v1.2.3");
+        assert!(rels[0].prerelease);
+        assert_eq!(rels[0].assets.len(), 3);
+        assert_eq!(rels[0].assets[0].digest.as_deref(), Some(format!("sha256:{sha}").as_str()));
+        assert_eq!(rels[0].assets[1].digest, None);
+    }
+
+    #[test]
+    fn the_embedded_release_lookup_misses_cleanly() {
+        let sha = "a".repeat(64);
+        let release = |assets: Value| serde_json::json!({ "tag_name": "v1", "assets": assets });
+        let good = serde_json::json!({ "name": "win.zip", "size": 1, "digest": format!("sha256:{sha}"), "browser_download_url": "https://github.com/Studio/Hopper/releases/download/v1/win.zip" });
+        let cat = |provider: &str, rel: Value| serde_json::json!({ "schema_version": 1, "projects": [{ "id": "h", "name": "H", "provider": provider, "repository": "https://github.com/Studio/Hopper", "release": rel }] });
+        // No such project, and a non-GitHub repo is never answered from the catalog.
+        assert!(super::embedded_release_from_catalog(&cat("github", release(serde_json::json!([good.clone()]))), "owner/other").is_none());
+        assert!(super::embedded_release_from_catalog(&cat("github", release(serde_json::json!([good.clone()]))), "gitlab:Studio/Hopper").is_none());
+        // Only a GitHub project: another provider's project with a release isn't one.
+        assert!(super::embedded_release_from_catalog(&cat("gitlab", release(serde_json::json!([good.clone()]))), "Studio/Hopper").is_none());
+        // No release, or none of its assets has a usable address: nothing to answer with.
+        assert!(super::embedded_release_from_catalog(&cat("github", serde_json::json!(null)), "Studio/Hopper").is_none());
+        let bad = serde_json::json!({ "name": "win.zip", "size": 1, "browser_download_url": "http://github.com/Studio/Hopper/win.zip" });
+        assert!(super::embedded_release_from_catalog(&cat("github", release(serde_json::json!([bad]))), "Studio/Hopper").is_none());
+    }
+
+    #[test]
+    fn the_freshness_decision_puts_a_fresh_copy_before_the_embedded_release() {
+        // Nobody asked, one is embedded: a copy still fresh wins, a stale or absent one doesn't.
+        assert!(!super::embedded_goes_first(false, Some(10), 6 * 3600, true));
+        assert!(!super::embedded_goes_first(false, Some(599), 600, true));
+        assert!(super::embedded_goes_first(false, Some(6 * 3600), 6 * 3600, true));
+        assert!(super::embedded_goes_first(false, Some(600), 600, true));
+        assert!(super::embedded_goes_first(false, None, 6 * 3600, true));
+        // Nothing embedded, or the player asked: the network road, never the embedded one first.
+        assert!(!super::embedded_goes_first(false, None, 6 * 3600, false));
+        assert!(!super::embedded_goes_first(true, None, 0, true));
+        assert!(!super::embedded_goes_first(true, Some(999_999), 600, true));
+    }
+
+    /// A raw catalog on disk at a player's own address, plus the settings naming that address.
+    fn embedded_dir(name: &str, catalog: &Value) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("rl-embedded-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let url = "https://example.com/embedded-catalog.json";
+        super::save(&super::list_file_for(&dir, url), catalog);
+        super::save(&dir.join("library.json"), &serde_json::json!({ "settings": { "ui": { "catalog_url": url } } }));
+        dir
+    }
+
+    fn embedded_catalog() -> Value {
+        serde_json::json!({ "schema_version": 1, "projects": [{
+            "id": "hopper", "name": "Hopper", "provider": "github", "repository": "https://github.com/studio/hopper",
+            "release": { "tag_name": "v9.9", "name": "Hopper 9.9", "published_at": "2026-12-10T00:00:00Z", "assets": [
+                { "name": "win.zip", "size": 10, "digest": format!("sha256:{}", "a".repeat(64)), "browser_download_url": "https://github.com/Studio/Hopper/releases/download/v9.9/win.zip", "platform": "windows" }
+            ] }
+        }] })
+    }
+
+    #[test]
+    fn the_embedded_release_from_disk_feeds_the_per_project_cache() {
+        let dir = embedded_dir("feeds", &embedded_catalog());
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        // No network is touched on this road: the embedded release comes first and is saved
+        // as the per-project copy, in the bare-array shape `releases_on_disk` reads.
+        let f = rt.block_on(super::releases(&reqwest::Client::new(), &dir, "Studio/Hopper", false)).unwrap();
+        assert_eq!(f.data[0]["tag_name"], "v9.9");
+        assert_eq!(f.data[0]["assets"][0]["browser_download_url"], "https://github.com/Studio/Hopper/releases/download/v9.9/win.zip");
+        let on_disk = super::releases_on_disk(&dir, "Studio/Hopper").unwrap();
+        assert_eq!(on_disk.data, f.data);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_fresh_per_project_copy_wins_over_the_embedded_release() {
+        let dir = embedded_dir("freshwins", &embedded_catalog());
+        let file = super::releases_file(&dir, "Studio/Hopper");
+        super::save(&file, &serde_json::json!([{ "tag_name": "v8.8", "assets": [{ "name": "win.zip", "size": 10, "browser_download_url": "https://github.com/Studio/Hopper/releases/download/v8.8/win.zip" }] }]));
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let f = rt.block_on(super::releases(&reqwest::Client::new(), &dir, "Studio/Hopper", false)).unwrap();
+        assert_eq!(f.data[0]["tag_name"], "v8.8");
+        // The fresh copy is left as it was: the embedded release doesn't overwrite it.
+        assert_eq!(super::load(&file).unwrap()[0]["tag_name"], "v8.8");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

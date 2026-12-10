@@ -47,6 +47,19 @@ test('the fiche Size is the Android build\'s on Android, the PC build\'s elsewhe
   assert.equal(loadPure(androidS([])).buildSize({ size: '9 GB' }), '');
 });
 
+test('sizes derived from the catalog\'s embedded release assets show and warn', () => {
+  // The exact strings the core derives from a static catalog entry's embedded release assets
+  // (209715200 bytes Android, 1610612736 bytes Windows: catalog.rs display_size): the entries
+  // now carry them, so the fiche and the free-space ask read them instead of showing nothing.
+  const a = { size: '1.5 GB', android_size: '200 MB' };
+  assert.equal(loadPure(androidS([])).buildSize(a), '200 MB');
+  assert.equal(loadPure(androidS([], { os: 'windows' })).buildSize(a), '1.5 GB');
+  const f = loadPure(androidS([{ path: '/lib', free: 1, default: true }]));
+  assert.match(f.androidSpaceLack(a), /Not enough free space for this game/);
+  const roomy = loadPure(androidS([{ path: '/lib', free: 300 * 1024 * 1024, default: true }]));
+  assert.equal(roomy.androidSpaceLack(a), '');
+});
+
 test('warns when the APK is bigger than the library\'s free space', () => {
   const f = loadPure(androidS([{ path: '/lib', free: 1, default: true }]));
   const lack = f.androidSpaceLack({ android_size: '2 GB', size: '9 GB' });
