@@ -88,11 +88,14 @@ test('already installed or downloading source games are not offered again', asyn
   assert.deepEqual(choices.map((x) => x.id), ['fresh']);
 });
 
-function matchContext(invoke, picked) {
+function matchContext(invoke, picked, opts = {}) {
   const calls = { ask: [], setup: [], discover: [], toast: [] };
   const c = context({
     invoke: async (cmd, args) => {
-      if (cmd === 'source_setup') calls.setup.push(args);
+      if (cmd === 'source_setup') {
+        calls.setup.push(args);
+        if (opts.failSetup) throw new Error('setup refused');
+      }
       return invoke(cmd, args);
     },
     ask: async (title, text, buttons) => { calls.ask.push({ title, text, buttons }); return picked; },
@@ -101,19 +104,56 @@ function matchContext(invoke, picked) {
     fail: () => {},
     refreshState: async () => {},
   });
+  if (opts.setup) c.S.setup = opts.setup;
   vm.runInContext(topFn('matchSource'), c);
   return { c, calls };
 }
 
-test('a verified dump hit needs confirmation and then runs source_setup', async () => {
+test('a verified dump hit runs source_setup without asking', async () => {
   const hit = { recomp: 'recomp', name: 'Recomp', input: 'game', file: '/tmp/synthetic-game', level: 'verified', points: 3, alike: 50, checkable: true, prepare: '' };
+  const { c, calls } = matchContext(async (cmd) => {
+    if (cmd === 'source_match') return [hit];
+    return null;
+  }, null);
+  await c.matchSource('source-game', 'Synthetic Game');
+  assert.deepEqual(calls.ask, []);
+  assert.equal(calls.setup.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.setup[0])), { recomp: 'recomp', input: 'game', file: '/tmp/synthetic-game' });
+  assert.match(calls.toast[0].text, /Recomp is set up\. Press Play\./);
+});
+
+test('a verified hit whose direct source_setup fails falls back to the dialogue', async () => {
+  const hit = { recomp: 'recomp', name: 'Recomp', input: 'game', file: '/tmp/synthetic-game', level: 'verified', points: 3, alike: 50, checkable: true, prepare: '' };
+  const { c, calls } = matchContext(async (cmd) => {
+    if (cmd === 'source_match') return [hit];
+    return null;
+  }, -1, { failSetup: true });
+  await c.matchSource('source-game', 'Synthetic Game');
+  assert.equal(calls.setup.length, 1);
+  assert.equal(calls.ask.length, 1);
+  assert.match(calls.ask[0].text, /Its files check out/);
+});
+
+test('a verified hit already set up ready with this file is not set up again', async () => {
+  const hit = { recomp: 'recomp', name: 'Recomp', input: 'game', file: '/tmp/synthetic-game', level: 'verified', points: 3, alike: 50, checkable: true, prepare: '' };
+  const { c, calls } = matchContext(async (cmd) => {
+    if (cmd === 'source_match') return [hit];
+    return null;
+  }, null, { setup: { recomp: { copy: '/tmp/synthetic-game', inputs_ready: true } } });
+  await c.matchSource('source-game', 'Synthetic Game');
+  assert.deepEqual(calls.ask, []);
+  assert.deepEqual(calls.setup, []);
+  assert.match(calls.toast[0].text, /Recomp is set up\. Press Play\./);
+});
+
+test('a metadata hit with a file still asks before source_setup runs', async () => {
+  const hit = { recomp: 'recomp', name: 'Recomp', input: 'game', file: '/tmp/synthetic-game', level: 'metadata', points: 0, alike: 80, checkable: true, prepare: '' };
   const { c, calls } = matchContext(async (cmd) => {
     if (cmd === 'source_match') return [hit];
     return null;
   }, 0);
   await c.matchSource('source-game', 'Synthetic Game');
   assert.equal(calls.ask.length, 1);
-  assert.match(calls.ask[0].text, /Its files check out/);
   assert.equal(calls.setup.length, 1);
   assert.deepEqual(JSON.parse(JSON.stringify(calls.setup[0])), { recomp: 'recomp', input: 'game', file: '/tmp/synthetic-game' });
 });
@@ -334,8 +374,52 @@ test('choosing the downloaded copy fills the legacy game copy box, as the picker
   const ok = await c.offerDownloadedCopy('recomp', 'game', ns);
   assert.equal(ok, true);
   assert.equal(ns.copy, '/games/defjam.iso');
+  assert.deepEqual(calls.ask, []);
   assert.deepEqual(calls.setupInput, []);
   assert.deepEqual(calls.sourceSetup, []);
+});
+
+test('a verified downloaded copy is applied without asking', async () => {
+  const su = { inputs: [{ id: 'game-file', role: 'game', active: true }] };
+  const { c, calls } = downloadedCopyContext({
+    su, copy: { ...downloadedCopy, level: 'verified' }, picked: 'pick',
+    hits: [{ recomp: 'recomp', input: 'game-file', file: '/games/defjam.iso', level: 'verified' }],
+  });
+  const ns = {};
+  const ok = await c.offerDownloadedCopy('recomp', 'game-file', ns);
+  assert.equal(ok, true);
+  assert.deepEqual(calls.ask, []);
+  assert.equal(calls.setupInput.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.setupInput[0])), { id: 'recomp', input: 'game-file', path: '/games/defjam.iso', pending: true });
+  assert.equal(ns.picked['game-file'], true);
+});
+
+test('a metadata downloaded copy still asks before it is applied', async () => {
+  const su = { inputs: [{ id: 'game-file', role: 'game', active: true }] };
+  const { c, calls } = downloadedCopyContext({
+    su, copy: downloadedCopy, picked: useIt,
+    hits: [{ recomp: 'recomp', input: 'game-file', file: '/games/defjam.iso', level: 'metadata' }],
+  });
+  const ns = {};
+  const ok = await c.offerDownloadedCopy('recomp', 'game-file', ns);
+  assert.equal(ok, true);
+  assert.equal(calls.ask.length, 1);
+  assert.equal(calls.ask[0].buttons[0].label, 'Use the Copy You Downloaded');
+  assert.equal(calls.ask[0].buttons[1].label, 'Pick Files Yourself');
+  assert.equal(calls.setupInput.length, 1);
+});
+
+test('the declined memory does not hold back a verified downloaded copy', async () => {
+  const su = { inputs: [{ id: 'game-file', role: 'game', active: true }] };
+  const { c, calls } = downloadedCopyContext({
+    su, copy: { ...downloadedCopy, level: 'verified' }, picked: 'pick',
+    hits: [{ recomp: 'recomp', input: 'game-file', file: '/games/defjam.iso', level: 'verified' }],
+  });
+  c.S.srcCopyDeclined = { 'recomp\nsrc-1': true };
+  const ok = await c.offerDownloadedCopy('recomp', 'game-file', {});
+  assert.equal(ok, true);
+  assert.deepEqual(calls.ask, []);
+  assert.equal(calls.setupInput.length, 1);
 });
 
 test('declining the downloaded copy sets nothing and leaves the normal picker', async () => {

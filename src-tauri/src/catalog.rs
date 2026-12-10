@@ -479,6 +479,7 @@ fn catalog_entry_from_project(p: &Value) -> Option<Value> {
         "author": text("developer"),
         "blurb": text("description"),
         "cover": if http_url(cover) { cover.to_string() } else { String::new() },
+        "hero": if http_url(text("hero")) { text("hero").to_string() } else { String::new() },
         "origin": console,
         "about": { "name": original, "platforms": if console.is_empty() { vec![] } else { vec![console] } },
         "custom": false,
@@ -517,6 +518,15 @@ fn catalog_entry_from_project(p: &Value) -> Option<Value> {
     if let Some(a) = p.get("aliases").and_then(Value::as_array) {
         let aliases: Vec<Value> = a.iter().filter_map(Value::as_str).map(|s| s.trim()).filter(|s| !s.is_empty()).map(|s| Value::String(s.to_string())).collect();
         o.insert("aliases".into(), Value::Array(aliases));
+    }
+    // The first genre only: the window's genre filter holds one genre per game.
+    if let Some(g) = p.get("genres").and_then(Value::as_array).and_then(|a| a.first()).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+        o.insert("genre".into(), Value::String(g.into()));
+    }
+    if let Some(n) = p.get("players").and_then(Value::as_u64) {
+        o.insert("players".into(), Value::from(n));
+    } else if let Some(n) = p.get("players").and_then(Value::as_f64).filter(|n| n.is_finite() && *n >= 0.0) {
+        o.insert("players".into(), serde_json::json!(n));
     }
     if !text("license").is_empty() {
         o.insert("license".into(), Value::String(text("license").into()));
@@ -2876,6 +2886,53 @@ mod tests {
         let a = &got["apps"][0];
         assert_eq!(a["android_size"], "200 MB");
         assert_eq!(a["size"], "1.5 GB");
+    }
+
+    #[test]
+    fn hero_first_genre_and_players_carry_into_the_entry() {
+        let v = serde_json::json!({ "schema_version": 1, "projects": [{
+            "id": "p", "name": "P", "provider": "github", "repository": "owner/p",
+            "hero": "https://example.com/p-hero.jpg", "genres": ["action", "rpg"], "players": 1234
+        }] });
+        let a = &super::normalize_catalog(&v).unwrap()["apps"][0];
+        assert_eq!(a["hero"], "https://example.com/p-hero.jpg");
+        assert_eq!(a["genre"], "action");
+        assert_eq!(a["players"], 1234);
+    }
+
+    #[test]
+    fn a_non_http_hero_is_blank() {
+        let v = serde_json::json!({ "schema_version": 1, "projects": [{
+            "id": "p", "name": "P", "provider": "github", "repository": "owner/p",
+            "hero": "ftp://example.com/p-hero.jpg"
+        }] });
+        let a = &super::normalize_catalog(&v).unwrap()["apps"][0];
+        assert_eq!(a["hero"], "");
+    }
+
+    #[test]
+    fn absent_or_invalid_genre_and_players_leave_no_keys() {
+        let v = serde_json::json!({ "schema_version": 1, "projects": [
+            { "id": "p", "name": "P", "provider": "github", "repository": "owner/p" },
+            { "id": "q", "name": "Q", "provider": "github", "repository": "owner/q", "genres": ["", "action"], "players": -2 },
+            { "id": "r", "name": "R", "provider": "github", "repository": "owner/r", "genres": [7], "players": "many" }
+        ] });
+        let apps = super::normalize_catalog(&v).unwrap()["apps"].as_array().unwrap().clone();
+        assert_eq!(apps.len(), 3);
+        for a in &apps {
+            assert!(a.get("genre").is_none(), "{a}");
+            assert!(a.get("players").is_none(), "{a}");
+            assert_eq!(a["hero"], "");
+        }
+    }
+
+    #[test]
+    fn zero_players_is_kept() {
+        let v = serde_json::json!({ "schema_version": 1, "projects": [{
+            "id": "p", "name": "P", "provider": "github", "repository": "owner/p", "players": 0
+        }] });
+        let a = &super::normalize_catalog(&v).unwrap()["apps"][0];
+        assert_eq!(a["players"], 0);
     }
 
     #[test]

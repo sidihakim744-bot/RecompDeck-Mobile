@@ -8244,8 +8244,8 @@ async function packInstalled(id, name, games, open) {
   if (su && su.needs && !ready) setupModal(from);
 }
 // A game from a download source, once it's in: which installed recomp its files fit is checked
-// against each manifest (a verified dump first), and the player picks one to set up. Nothing is
-// matched silently: a recomp only gets the files the player chose.
+// against each manifest (a verified dump first). A verified hit is set up directly; a name
+// match or a manual one still waits for the player to pick it below.
 async function matchSource(id, name) {
   let hits = [];
   try { hits = await invoke('source_match', { id }); } catch (e) { return; }
@@ -8253,6 +8253,30 @@ async function matchSource(id, name) {
   // (its page's Easy Setup then takes the files).
   if (!hits.length) { toast(tf('{name} is installed. No recomp of it matched: pick one yourself.', { name })); S.q = name; return go('discover'); }
   const top = hits.slice(0, 3);
+  // The files themselves checked out against the manifest, not a name that looks right: set
+  // the best hit up at once. source_setup starts a fresh setup run on every call (the core has
+  // no already-set-up shortcut), so a setup S.setup already shows ready with this file for
+  // this input is left as it is instead of being built again.
+  const best = top[0];
+  if (best && best.level === 'verified' && best.file) {
+    const su = (S.setup || {})[best.recomp];
+    const pickedHere = !!(su && su !== 'loading' && (su.copy === best.file || (su.inputs || []).some((r) => r && r.id === best.input && r.path === best.file)));
+    const applied = pickedHere && !!(su.inputs_ready || (su.status && su.status.ready));
+    if (applied) {
+      toast(tf('{name} is set up. Press Play.', { name: best.name }));
+      refreshState();
+      return;
+    }
+    try {
+      await invoke('source_setup', { recomp: best.recomp, input: best.input, file: best.file });
+      toast(tf('{name} is set up. Press Play.', { name: best.name }));
+      refreshState();
+      return;
+    } catch (e) {
+      // Fall through to the choice below: when the direct setup couldn't run, the player
+      // keeps the say instead of the copy being dropped.
+    }
+  }
   // Three levels, said as they are: verified by the manifest, a name to confirm, or nothing to
   // check by (its files are picked by hand in Easy Setup).
   const level = (h) => h.level === 'verified' ? (h.points >= 3 ? t('Its files check out') : t('A file it needs is there'))
@@ -8345,8 +8369,8 @@ const SRC_TWIN = { rev: 0, sig: '', map: {}, asked: {} };
 const srcTwinReset = () => { SRC_TWIN.rev++; SRC_TWIN.sig = ''; SRC_TWIN.map = {}; SRC_TWIN.asked = {}; };
 // A downloaded original game's own page: the core recorded which recomp its copy is for when it
 // finished installing (match_* on its Installed entry). Said as the core recorded it: a checked
-// copy, or a name to confirm. The button runs the same confirm-and-set-up flow as a fresh download
-// (matchSource), so nothing is set up without the player's confirmation there either.
+// copy, or a name to confirm. The button runs the same set-up flow as a fresh download
+// (matchSource): a verified copy directly, a name match only after the player confirms it.
 function srcMatchHtml(id, inst) {
   const recomp = inst && inst.match_recomp ? String(inst.match_recomp) : '';
   const level = inst && inst.match_level ? String(inst.match_level) : '';
@@ -8401,9 +8425,10 @@ async function applyDownloadedCopy(id, copy, input, ns) {
   return true;
 }
 // Where Easy Setup asks for the game's files (its main input's Choose buttons): a copy already
-// downloaded for this recomp, offered first, next to picking the files by hand. Only choosing it
-// sets the input; declining, dismissing, or no copy at all leaves the usual picker. A copy
-// declined once in this session isn't offered again at every Choose.
+// downloaded for this recomp. A verified copy is applied at once, as picking it by hand would
+// do; a name match is offered first, next to picking the files by hand, and only choosing it
+// sets the input. Declining, dismissing, or no copy at all leaves the usual picker. A copy
+// declined once in this session isn't offered again at every Choose (the dialogue path only).
 async function offerDownloadedCopy(id, input, ns) {
   const su = S.setup[id];
   if (!su || su === 'loading' || !input || typeof ask !== 'function') return false;
@@ -8417,6 +8442,9 @@ async function offerDownloadedCopy(id, input, ns) {
   if (!main || input !== main) return false;
   const copy = await sourceCopyFor(id);
   if (!copy) return false;
+  // A verified copy checked out against the manifest: apply it as the manual choice would.
+  // The declined memory below is for the dialogue path, so it does not hold this back.
+  if (copy.level === 'verified') return applyDownloadedCopy(id, copy, input, ns);
   const declined = S.srcCopyDeclined || (S.srcCopyDeclined = {});
   const key = `${id}\n${copy.id}`;
   if (declined[key]) return false;
