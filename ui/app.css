@@ -679,6 +679,7 @@ button.prog.su-prog:focus-visible,.prog.su-prog:focus-visible{outline:2px solid 
 .shotgrid .shot{aspect-ratio:auto;display:flex;flex-direction:column;background:transparent;border-radius:0;overflow:visible;text-align:left;gap:8px;outline:none}
 .shotgrid .shot img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:14px;background:var(--card2);transition:opacity .45s,transform .25s var(--ease),box-shadow .25s}
 .shotgrid .shot:hover img{transform:translateY(-3px);box-shadow:0 0 0 2px var(--cyan),0 14px 30px rgba(0,0,0,.4)}
+.shotgrid .shot:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 .shotgrid .shot span{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:13px}
 .shotgrid .shot small{color:var(--dim)}
 
@@ -1223,6 +1224,7 @@ body.light #brand img,body.light .about>img,body.light .about-wm{filter:brightne
 body.isl-on .set-nav{max-height:calc(100vh - 248px)}
 .set-nav::-webkit-scrollbar{display:none}
 .set-tab{flex:none;display:flex;align-items:center;gap:12px;height:44px;padding:0 14px;border-radius:12px;color:var(--muted);font-weight:600;font-size:14.5px;line-height:22px;text-align:left;transition:background .15s,color .15s}
+.set-tab[hidden]{display:none}
 .set-tab svg{flex:none}
 .set-tab:hover{background:var(--fill2);color:var(--ink)}
 /* Picked the same way as the sidebar: a filled row and a cyan icon, no bar on the left. */

@@ -2427,12 +2427,22 @@ pub(crate) fn merge_mine(st: &App, cat: &Value) -> Vec<(String, String, String)>
     if list.is_empty() {
         return vec![];
     }
-    let apps: Vec<&Value> = cat.get("apps").and_then(Value::as_array).map(|a| a.iter().filter(|x| !x.get("custom").and_then(Value::as_bool).unwrap_or(false)).collect()).unwrap_or_default();
+    // The list's entries by their repo, lower-cased once each: a game added by link is matched
+    // to the list's own entry by repo, and walking the whole list for each of the player's
+    // entries (lower-casing every repo on the way) made this as slow as the list is long,
+    // times the player's entries.
+    let mut by_repo: HashMap<String, Vec<&Value>> = HashMap::new();
+    if let Some(apps) = cat.get("apps").and_then(Value::as_array) {
+        for a in apps.iter().filter(|x| !x.get("custom").and_then(Value::as_bool).unwrap_or(false)) {
+            by_repo.entry(str_of(a, "repo").to_lowercase()).or_default().push(a);
+        }
+    }
     let (mut keep, mut out) = (vec![], vec![]);
     for e in list {
         let old = str_of(&e, "id").to_string();
         let repo = str_of(&e, "repo").to_lowercase();
-        let Some(o) = apps.iter().find(|a| !repo.is_empty() && str_of(a, "repo").to_lowercase() == repo && str_of(a, "id") != old) else {
+        let found = if repo.is_empty() { None } else { by_repo.get(&repo).and_then(|v| v.iter().find(|a| str_of(a, "id") != old).copied()) };
+        let Some(o) = found else {
             keep.push(e);
             continue;
         };
@@ -2560,7 +2570,8 @@ fn new_listings(cat: &Value, seen: &mut Vec<String>, ids: &[String]) -> Vec<Stri
 /// the window is told ("catalog-fresh"). Nothing when the site can't be reached.
 pub(crate) async fn catalog_in_background(app: &AppHandle) {
     let st = app.state::<App>();
-    if let Ok(f) = catalog::catalog_refresh(&st.http, &st.dir).await {
+    let (url, _, _) = catalog_source(&st);
+    if let Ok(f) = catalog::catalog_refresh_at(&st.http, &st.dir, &url).await {
         if !f.offline {
             note_new_apps(app, &st, &f.data);
             let _ = app.emit("catalog-fresh", ());
@@ -5897,8 +5908,23 @@ async fn look_picture(path: String) -> Res<String> {
     .map_err(|e| Error::Msg(e.to_string()))?
 }
 
+/// The catalog the player asked for (`settings.ui.catalog_url` and `catalog_ttl_hours`) and
+/// the file it is read from on disk: the one place every catalog path here gets its address,
+/// its fresh time and its cache file from, so they can never disagree about which catalog
+/// they mean.
+fn catalog_source(st: &App) -> (String, u64, PathBuf) {
+    let ui = st.lib.lock().unwrap().settings.ui.clone();
+    let url = catalog::catalog_url_for(&ui);
+    let file = catalog::list_file_for_read(&st.dir, &url);
+    (url, catalog::catalog_fresh_seconds(&ui), file)
+}
+
+fn catalog_read_file(st: &App) -> PathBuf {
+    catalog_source(st).2
+}
+
 pub(crate) fn cached_catalog(st: &App) -> Value {
-    catalog::with_mine(&st.dir, catalog_on_disk(&st.dir.join("cache/pc-catalog.json")))
+    catalog::with_mine(&st.dir, catalog_on_disk(&catalog_read_file(st)))
 }
 
 /// The catalog list as last read, with the file's time and size: read again only when the
@@ -5914,7 +5940,11 @@ fn catalog_on_disk(file: &Path) -> Value {
             return v.clone();
         }
     }
-    let cat = std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    let raw = std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    // The cache keeps the raw JSON (a static catalog included); what is read from it here is
+    // the catalog in the shape the launcher reads, converted at this reading boundary and
+    // kept converted in CATALOG_READ, so a big static catalog is converted once per change.
+    let cat = catalog::normalize_catalog(&raw).unwrap_or(Value::Null);
     if !cat.is_null() {
         *CATALOG_READ.lock().unwrap_or_else(|e| e.into_inner()) = Some((file.to_path_buf(), time, len, cat.clone()));
     }
@@ -5958,7 +5988,7 @@ fn catalog_app_on_disk(file: &Path, id: &str) -> Option<Value> {
 }
 
 fn catalog_entry_for(st: &App, id: &str) -> Value {
-    if let Some(a) = catalog_app_on_disk(&st.dir.join("cache/pc-catalog.json"), id) {
+    if let Some(a) = catalog_app_on_disk(&catalog_read_file(st), id) {
         return a;
     }
     catalog::mine(&st.dir)
@@ -6308,14 +6338,24 @@ async fn source_check(st: State<'_, App>, id: String) -> Res<Value> {
         None => vec![],
     };
     let mut out = vec![];
+    // What the checks confirm feeds each site's health record (a confirmed link
+    // is a success, a confirmed-gone one a failure; "unknown" says nothing and
+    // records nothing), saved once for the whole game.
+    let mut health = sources::load_health(&st.dir);
     for (i, d) in g.downloads.iter().enumerate() {
         for (host, uris) in sources::groups(d) {
             for u in uris {
                 let (state, why) = sources::check_link(&st.http, &u, debrid.as_ref(), &hosters).await;
+                match state {
+                    "ok" => sources::record_health_success(&mut health, &host, now()),
+                    "dead" => sources::record_health_failure(&mut health, &host, now()),
+                    _ => {}
+                }
                 out.push(json!({"option": i, "host": host, "link": u, "state": state, "why": why}));
             }
         }
     }
+    let _ = sources::save_health(&st.dir, &health);
     Ok(json!(out))
 }
 
@@ -6695,16 +6735,17 @@ fn debrid_set(st: State<'_, App>, service: String, key: Option<String>) -> Res<(
         return sources::set_debrid(&st.dir, "", "").map_err(Error::Io);
     }
     let key = key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
-    // A key left out keeps the saved one — and with it the refresh token that belongs to
-    // that same sign-in. A freshly pasted key starts over, with no token kept from before.
-    let (key, refresh) = match key {
-        Some(k) => (k, String::new()),
+    // A key left out keeps the saved one — and with it the refresh token and client
+    // credentials that belong to that same sign-in. A freshly pasted key starts
+    // over, with nothing kept from before.
+    let (key, refresh, client_id, client_secret) = match key {
+        Some(k) => (k, String::new(), String::new(), String::new()),
         None => {
             let d = sources::debrid(&st.dir).filter(|d| d.service == service).ok_or_else(|| Error::Msg("Paste your API key.".into()))?;
-            (d.key, d.refresh_token)
+            (d.key, d.refresh_token, d.client_id, d.client_secret)
         }
     };
-    sources::set_debrid_with_refresh(&st.dir, &service, &key, &refresh).map_err(Error::Io)
+    sources::set_debrid_full(&st.dir, &service, &key, &refresh, &client_id, &client_secret).map_err(Error::Io)
 }
 
 /// Real-Debrid's OAuth2 device flow (for an app with a client id): the code the player enters
@@ -6751,12 +6792,14 @@ async fn debrid_device_poll(st: State<'_, App>, client_id: String, device_code: 
         .unwrap_or(Value::Null);
     match sources::rd_token(&v)? {
         Some((token, refresh)) => {
-            sources::set_debrid_with_refresh(&st.dir, "realdebrid", &token, &refresh).map_err(Error::Io)?;
-            // The refresh token is kept for later; it is only ever renewable when the
-            // answer also carried the app's client credentials, and nothing is renewed
-            // here (no grant is invented for a token that was just issued). Both are
-            // reported as present-or-not; the secrets themselves never leave this side.
-            let (client_id, client_secret) = sources::rd_client_credentials(&v);
+            // Kept for a later renewal: the refresh token, the app's client id
+            // (the one given at the device start, unless the answer carried its
+            // own), and the client secret when the answer carried one. A token
+            // is only ever renewed later, when a call is refused — never here.
+            // Both are reported as present-or-not; the secrets never leave here.
+            let (answer_id, client_secret) = sources::rd_client_credentials(&v);
+            let client_id = if answer_id.is_empty() { client_id.trim().to_string() } else { answer_id };
+            sources::set_debrid_full(&st.dir, "realdebrid", &token, &refresh, &client_id, &client_secret).map_err(Error::Io)?;
             let has_client_credentials = sources::can_refresh(&refresh, &client_id, &client_secret);
             Ok(json!({"done": true, "refresh_saved": !refresh.is_empty(), "has_client_credentials": has_client_credentials}))
         }
@@ -6776,7 +6819,8 @@ fn source_options(st: State<'_, App>, id: String) -> Res<Value> {
     let ui = st.lib.lock().unwrap().settings.ui.clone();
     let g = sources::find(&st.dir, &ui, &id).ok_or_else(|| Error::Msg("That game isn't in your sources anymore.".into()))?;
     let debrid_active = sources::debrid(&st.dir).is_some();
-    let recommended = sources::rank_downloads(&g.downloads, debrid_active, &[]).first().copied();
+    let health = sources::load_health(&st.dir);
+    let recommended = sources::rank_downloads_with_health(&g.downloads, debrid_active, &[], Some(&health)).first().copied();
     Ok(Value::Array(
         g.downloads
             .iter()
@@ -6989,15 +7033,19 @@ async fn install_from_source(
     };
     // Every copy of that game in the player's sources: the option the player chose first,
     // always — what they clicked is what is tried first — then the rest of that game's
-    // options in the core's ranking (`sources::rank_downloads`, the same answer
+    // options in the core's ranking (`sources::rank_downloads_with_health`, the same answer
     // `source_options` recommends from), then the homonymous copies in the other sources
     // in that same ranking. A site or a source that doesn't answer is passed over by
     // itself: the player clicked Download once.
     let ui = st.lib.lock().unwrap().settings.ui.clone();
     let key = sources::name_key(&g.name);
+    // The copies are ranked with each site's health record (a copy on only sick
+    // sites is demoted inside its class), and the record is kept up to date as
+    // groups answer below.
+    let mut health = sources::load_health(&st.dir);
     let mut tries: Vec<(String, sources::Download)> = vec![];
     let mut add = |game: &sources::Game, chosen: Option<usize>| {
-        let ranked = sources::rank_downloads(&game.downloads, debrid.is_some(), &hosters);
+        let ranked = sources::rank_downloads_with_health(&game.downloads, debrid.is_some(), &hosters, Some(&health));
         let mut idx: Vec<usize> = vec![];
         if let Some(c) = chosen {
             if c < game.downloads.len() {
@@ -7050,6 +7098,11 @@ async fn install_from_source(
             report(said);
             let mut files: Vec<install::Downloaded> = vec![];
             let mut failed = false;
+            // Whether a download of this group was actually tried: only then does
+            // its failure say anything about the site's health (a link that
+            // couldn't even be read may be the debrid service's answer, not the
+            // site's).
+            let mut download_attempted = false;
             let mut resolved_count = 0usize;
             let mut file_index = 0usize;
             for u in &fresh {
@@ -7079,7 +7132,24 @@ async fn install_from_source(
                     // so each file stays unknown.
                     let asset_size = if uris.len() == 1 && !several { sources::size_bytes_of(dl).unwrap_or(0) } else { 0 };
                     let asset = assets::Asset { name, size: asset_size, digest: None, browser_download_url: direct, url: None };
-                    match install::download(&st.http, &asset, &downloads, id, cancel.clone(), report).await {
+                    download_attempted = true;
+                    let mut got = install::download(&st.http, &asset, &downloads, id, cancel.clone(), report).await;
+                    // One more try after a short wait when the failure reads as a
+                    // passing trouble (a busy server, a timeout, a connection
+                    // that couldn't be made — `sources::is_transient_download_error`,
+                    // the same classification a link check uses): worth asking
+                    // again before giving up on the whole group. Anything else —
+                    // gone, refused, cancelled — is not asked twice.
+                    if let Err(e) = &got {
+                        if !matches!(e, Error::Cancelled) && sources::is_transient_download_error(&e.to_string()) && !cancel.load(Ordering::Relaxed) {
+                            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                            if cancel.load(Ordering::Relaxed) {
+                                return Err(Error::Cancelled);
+                            }
+                            got = install::download(&st.http, &asset, &downloads, id, cancel.clone(), report).await;
+                        }
+                    }
+                    match got {
                         Ok(got) => files.push(got),
                         Err(Error::Cancelled) => return Err(Error::Cancelled),
                         Err(e) => {
@@ -7111,6 +7181,10 @@ async fn install_from_source(
                 }
             }
         if failed || files.is_empty() {
+            if failed && download_attempted {
+                sources::record_health_failure(&mut health, &host, now());
+                let _ = sources::save_health(&st.dir, &health);
+            }
             let paths: Vec<PathBuf> = files.iter().map(|f| f.file.clone()).collect();
             remove_group_downloads(&downloads, &before_downloads, &paths);
             continue;
@@ -7153,6 +7227,10 @@ async fn install_from_source(
             // This group placed some of its files before one was refused: take both the
             // placed files and its downloads back out, so the next group starts clean
             // and the two copies never merge in the game folder.
+            if download_attempted {
+                sources::record_health_failure(&mut health, &host, now());
+                let _ = sources::save_health(&st.dir, &health);
+            }
             remove_placed(&target, &placed);
             let paths: Vec<PathBuf> = fixed.iter().map(|f| f.file.clone()).collect();
             remove_group_downloads(&downloads, &before_downloads, &paths);
@@ -7197,6 +7275,8 @@ async fn install_from_source(
                 let _ = std::fs::remove_file(&got.file);
             }
         }
+        sources::record_health_success(&mut health, &host, now());
+        let _ = sources::save_health(&st.dir, &health);
         report(Progress::step(id, "place"));
         return Ok(());
         }
@@ -9587,12 +9667,23 @@ fn back_online(app: &AppHandle) {
 /// from before `launcher_from` moves nothing.
 fn move_to_one_road(st: &App, cat: &Value) {
     let mut changed = false;
+    // The list's entries by id, held once (the first entry under an id, as a lookup in the
+    // list finds it): every installed game looks its entry up here instead of walking the
+    // whole list, which by now also holds every source game.
+    let mut by_id: HashMap<&str, &Value> = HashMap::new();
+    if let Some(apps) = cat.get("apps").and_then(Value::as_array) {
+        for a in apps {
+            if let Some(id) = a.get("id").and_then(Value::as_str) {
+                by_id.entry(id).or_insert(a);
+            }
+        }
+    }
     // While the catalog is at an install's own release, its copies of that release's file (and of
     // our profile pinned to it) are kept with the install, for when a newer release is out.
     {
         let mut l = st.lib.lock().unwrap();
         for g in l.installed.values_mut() {
-            let Some(entry) = catalog::app(cat, &g.id) else { continue };
+            let Some(entry) = by_id.get(g.id.as_str()).copied() else { continue };
             if let Some((release, ours)) = profile::copies_to_keep(g, entry) {
                 g.release_file = release;
                 g.ours_file = ours;
@@ -9605,7 +9696,7 @@ fn move_to_one_road(st: &App, cat: &Value) {
         l.installed.values().filter(|g| g.one_road.is_empty() && !g.local && !g.player_sets_up()).map(|g| g.id.clone()).collect()
     };
     for id in ids {
-        let Some(entry) = catalog::app(cat, &id).filter(|e| one_road::ours_to_move(e)) else { continue };
+        let Some(entry) = by_id.get(id.as_str()).copied().filter(|e| one_road::ours_to_move(e)) else { continue };
         let Some(planned) = st.lib.lock().unwrap().installed.get(&id).cloned() else { continue };
         let Some(outcome) = one_road_outcome(&planned, entry) else { continue };
         let mut l = st.lib.lock().unwrap();
@@ -9661,31 +9752,141 @@ fn same_install(now: &Installed, planned: &Installed) -> bool {
     now.tag == planned.tag && now.path == planned.path && now.args == planned.args && now.exe == planned.exe
 }
 
+/// One file as the caches here key theirs: when it changed and how big it is (the patron of
+/// CATALOG_READ and of sources::cached_games). Nothing read to know it.
+type FileKey = (std::time::SystemTime, u64);
+
+fn file_key(p: &Path) -> Option<FileKey> {
+    let m = std::fs::metadata(p).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+/// Every file in a folder by name, with its key: a source list fetched again or a project
+/// status saved again shows here without the files being read.
+fn folder_key(p: &Path) -> Vec<(String, Option<FileKey>)> {
+    let Ok(read) = std::fs::read_dir(p) else { return vec![] };
+    let mut out: Vec<(String, Option<FileKey>)> = read.flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), file_key(&e.path()))).collect();
+    out.sort();
+    out
+}
+
+/// Everything the merged list is put together from, as file keys: the list itself, the
+/// player's own entries, the library (the installed games, and the sources with their
+/// settings, live there), the copies of the source lists and the known project statuses.
+/// The keys unchanged, the list put together from them is unchanged too - the one thing
+/// that can still change underneath is a game being busy when merge_mine looked, and its
+/// install finishing saves the library, which changes its key here.
+#[derive(PartialEq)]
+struct MergedKey {
+    dir: PathBuf,
+    catalog: Option<FileKey>,
+    mine: Option<FileKey>,
+    library: Option<FileKey>,
+    sources: Vec<(String, Option<FileKey>)>,
+    status: Vec<(String, Option<FileKey>)>,
+}
+
+fn merged_key(st: &App) -> MergedKey {
+    // The catalog file for the address in settings: changing that address changes the file
+    // (and library.json, whose key is below), so a merged list made from another catalog is
+    // never reused.
+    let catalog_file = catalog_read_file(st);
+    MergedKey {
+        dir: st.dir.clone(),
+        catalog: file_key(&catalog_file),
+        mine: file_key(&st.dir.join("my-recomps.json")),
+        library: file_key(&st.dir.join("library.json")),
+        sources: folder_key(&sources::dir(&st.dir)),
+        status: folder_key(&st.dir.join("cache/github-repositories")),
+    }
+}
+
+/// The last merged list and the keys it was made from: the window asks for the list again
+/// and again (retries while it waits, pages reopening), and putting it together again -
+/// reading the list and merging tens of thousands of source entries - for files that
+/// haven't changed is pure waste, and with a big source list it never finished at all.
+static MERGED_CATALOG: Mutex<Option<(MergedKey, catalog::Fetched)>> = Mutex::new(None);
+
+/// Putting the list together happens one ask at a time: an ask that arrives while another
+/// is doing it waits, then takes the merged list that ask made (the keys still matching)
+/// instead of doing the same work again.
+static MERGED_TURN: Mutex<()> = Mutex::new(());
+
+/// The merged list made from the files as they are now, if that is the last one made. Its
+/// age and offline are about now, not about when it was put together.
+fn merged_catalog(st: &App) -> Option<catalog::Fetched> {
+    let key = merged_key(st);
+    let age_file = catalog_read_file(st);
+    let guard = MERGED_CATALOG.lock().unwrap_or_else(|e| e.into_inner());
+    let (made, f) = guard.as_ref()?;
+    if *made != key {
+        return None;
+    }
+    let age = file_key(&age_file).and_then(|(t, _)| std::time::SystemTime::now().duration_since(t).ok()).map(|a| a.as_secs()).unwrap_or(f.age);
+    Some(catalog::Fetched { data: f.data.clone(), offline: net::offline(), age, archived: f.archived })
+}
+
+/// Holds the merged list just put together, keyed by the files as they are after it was
+/// made (putting it together can itself change them: merge_mine writes the player's list,
+/// a move to one road saves the library).
+fn remember_merged(st: &App, f: &catalog::Fetched) {
+    let held = catalog::Fetched { data: f.data.clone(), offline: f.offline, age: f.age, archived: f.archived };
+    // The key first, before the merged lock: making it reads the player's settings briefly.
+    let key = merged_key(st);
+    *MERGED_CATALOG.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, held));
+}
+
+/// The merged list from unchanged files, if there is one - and a fresh copy asked for in
+/// the background when the one on disk is old, as the disk path in get_catalog does.
+fn merged_hit(app: &AppHandle, st: &App) -> Option<catalog::Fetched> {
+    let f = merged_catalog(st)?;
+    let (url, fresh, _) = catalog_source(st);
+    if catalog::catalog_stale(&st.dir, &url, fresh) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { catalog_in_background(&app).await });
+    }
+    Some(f)
+}
+
 #[tauri::command]
 async fn get_catalog(app: AppHandle, st: State<'_, App>, force: bool) -> Res<catalog::Fetched> {
     if !force {
-        if let Some((mut f, stale)) = catalog::catalog_now(&st.dir) {
+        if let Some(f) = merged_hit(&app, &st) {
+            return Ok(f);
+        }
+        // Another ask may be putting the list together right now: wait for it, then take
+        // its list if the files are still the ones it was made from.
+        let turn = MERGED_TURN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(f) = merged_hit(&app, &st) {
+            return Ok(f);
+        }
+        let (url, fresh, _) = catalog_source(&st);
+        if let Some((mut f, stale)) = catalog::catalog_now(&st.dir, &url, fresh) {
             merged_mine(&app, &st, &mut f.data);
             merged_sources(&st, &mut f.data);
             move_to_one_road(&st, &f.data);
+            remember_merged(&st, &f);
+            drop(turn);
             if stale {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move { catalog_in_background(&app).await });
             }
             return Ok(f);
         }
+        drop(turn);
     }
     // Refresh, or a game link the list on disk doesn't have yet: asked straight away, resting or
     // not (one question, and the player's own doing).
     // With nothing on disk there is nothing to show while waiting, so the whole ask is bounded:
     // a request timeout is per try, and net::send can try again (ECH), which left the first
     // launch waiting without limit when the site couldn't be reached.
-    let cold = catalog::cold_budget(force, catalog::list_on_disk(&st.dir).is_some());
+    let (url, fresh, _) = catalog_source(&st);
+    let cold = catalog::cold_budget(force, catalog::list_on_disk_at(&st.dir, &url).is_some());
     let asked = async {
         if force {
-            net::now(catalog::catalog(&st.http, &st.dir, true)).await
+            net::now(catalog::catalog_at(&st.http, &st.dir, true, &url, fresh)).await
         } else {
-            catalog::catalog(&st.http, &st.dir, false).await
+            catalog::catalog_at(&st.http, &st.dir, false, &url, fresh).await
         }
     };
     let mut f = match cold {
@@ -9694,9 +9895,19 @@ async fn get_catalog(app: AppHandle, st: State<'_, App>, force: bool) -> Res<cat
         })??,
         None => asked.await?,
     };
+    // The merging itself is one ask at a time, as in the disk path above: a concurrent
+    // unforced ask that fetched the same list takes the merged one made from it here
+    // instead of merging again. Refresh always merges its own answer.
+    let _turn = MERGED_TURN.lock().unwrap_or_else(|e| e.into_inner());
+    if !force {
+        if let Some(f) = merged_hit(&app, &st) {
+            return Ok(f);
+        }
+    }
     merged_mine(&app, &st, &mut f.data);
     merged_sources(&st, &mut f.data);
     move_to_one_road(&st, &f.data);
+    remember_merged(&st, &f);
     if !f.offline {
         note_new_apps(&app, &st, &f.data);
     }
@@ -9718,7 +9929,8 @@ fn merged_mine(app: &AppHandle, st: &App, data: &mut Value) {
         return;
     }
     if let Some(a) = data.get_mut("apps").and_then(Value::as_array_mut) {
-        a.retain(|x| !merged.iter().any(|(old, _, _)| str_of(x, "id") == old));
+        let gone: HashSet<&str> = merged.iter().map(|(old, _, _)| old.as_str()).collect();
+        a.retain(|x| !gone.contains(str_of(x, "id")));
     }
     let _ = app.emit("mine-merged", merged.iter().map(|(from, to, name)| json!({ "from": from, "to": to, "name": name })).collect::<Vec<_>>());
 }
@@ -9755,9 +9967,19 @@ fn merged_sources(st: &App, data: &mut Value) {
         return;
     }
     let Some(apps) = data.get_mut("apps").and_then(Value::as_array_mut) else { return };
+    add_source_games(apps, &games);
+}
+
+/// The source games that aren't in the list yet, added in their order: a game the list (or an
+/// earlier source game) already has keeps the entry that's already there. The ids are held in
+/// a set built once: looking each source game up in the whole list made this as slow as the
+/// list is long, times the source games - with tens of thousands of them, the ask for the
+/// list never came back at all.
+fn add_source_games(apps: &mut Vec<Value>, games: &[sources::Game]) {
+    let mut seen: HashSet<String> = apps.iter().map(|x| str_of(x, "id").to_string()).collect();
     for g in games {
-        if !apps.iter().any(|x| str_of(x, "id") == g.id) {
-            apps.push(sources::entry(&g));
+        if seen.insert(g.id.clone()) {
+            apps.push(sources::entry(g));
         }
     }
 }
@@ -15192,6 +15414,68 @@ mod tests {
         assert!(merge_mine(&st, &cat).is_empty());
         assert_eq!(st.lib.lock().unwrap().installed.len(), 2);
         assert_eq!(catalog::mine(&d).len(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn merge_mine_matches_the_list_entry_by_repo_not_by_the_first_with_that_repo() {
+        let d = std::env::temp_dir().join(format!("rl-merge3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        catalog::save_mine(&d, json!([{ "id": "gh-me-game", "repo": "me/game", "custom": true }]).as_array().unwrap()).unwrap();
+        let st = app_in(&d, Library::default());
+        // The first entry with that repo is the player's own id; the list's entry is the
+        // second one with it (different case in the repo, same repo).
+        let cat = json!({ "apps": [{ "id": "gh-me-game", "repo": "me/game", "name": "Mine" }, { "id": "game", "repo": "ME/Game", "name": "Game" }] });
+        assert_eq!(merge_mine(&st, &cat), vec![("gh-me-game".to_string(), "game".to_string(), "Game".to_string())]);
+        assert!(catalog::mine(&d).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn source_games_join_the_list_once_each_in_order() {
+        let game = |id: &str| sources::Game { id: id.into(), name: id.into(), source: "S".into(), color: String::new(), source_url: "u".into(), downloads: vec![] };
+        let mut apps = vec![json!({ "id": "a" }), json!({ "name": "No Id" })];
+        add_source_games(&mut apps, &[game("a"), game("b"), game("b"), game("c")]);
+        let ids: Vec<&str> = apps.iter().map(|x| str_of(x, "id")).collect();
+        assert_eq!(ids, ["a", "", "b", "c"]);
+        assert_eq!(apps.len(), 4);
+    }
+
+    #[test]
+    fn move_to_one_road_keeps_copies_from_the_first_entry_under_an_id() {
+        let d = std::env::temp_dir().join(format!("rl-oneroad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let mut lib = Library::default();
+        lib.installed.insert("game".into(), Installed { id: "game".into(), tag: "v1".into(), path: d.join("game"), ..Default::default() });
+        let st = app_in(&d, lib);
+        let cat = json!({ "apps": [
+            { "id": "game", "tag": "v1", "launcher_from": "release", "launcher": { "v": 1 } },
+            { "id": "game", "tag": "v2", "launcher_from": "release", "launcher": { "v": 2 } },
+        ] });
+        move_to_one_road(&st, &cat);
+        let g = &st.lib.lock().unwrap().installed["game"];
+        assert_eq!(g.release_file, Some(json!({ "v": 1 })));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_merged_list_is_reused_until_a_file_it_was_made_from_changes() {
+        let d = std::env::temp_dir().join(format!("rl-merged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("cache")).unwrap();
+        std::fs::write(d.join("cache/pc-catalog.json"), br#"{"apps":[]}"#).unwrap();
+        std::fs::write(d.join("library.json"), b"{}").unwrap();
+        let st = app_in(&d, Library::default());
+        assert!(merged_catalog(&st).is_none());
+        let f = catalog::Fetched { data: json!({ "apps": [{ "id": "x" }] }), offline: false, age: 0, archived: None };
+        remember_merged(&st, &f);
+        let hit = merged_catalog(&st).expect("the list just made");
+        assert_eq!(hit.data, f.data);
+        // The list file changing (here: growing) means the merged list is made again.
+        std::fs::write(d.join("cache/pc-catalog.json"), br#"{"apps":[{"id":"y"}]}"#).unwrap();
+        assert!(merged_catalog(&st).is_none());
         let _ = std::fs::remove_dir_all(&d);
     }
 

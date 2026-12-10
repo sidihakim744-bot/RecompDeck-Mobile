@@ -197,7 +197,8 @@ pub fn windows_build(proton: bool) -> bool {
 
 /// A game's boot profile, from the catalog the launcher last loaded.
 pub fn of(dir: &Path, id: &str) -> Option<Boot> {
-    let cat: Value = std::fs::read(dir.join("cache/pc-catalog.json")).ok().and_then(|b| serde_json::from_slice(&b).ok())?;
+    // The list at the player's saved catalog address, already in internal shape.
+    let cat = crate::catalog::list_on_disk(dir)?;
     let cat = crate::catalog::with_mine(dir, cat);
     Boot::from_entry(crate::catalog::app(&cat, id)?)
 }

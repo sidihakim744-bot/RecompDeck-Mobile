@@ -3929,5 +3929,22 @@
   "Use Your Downloaded Copy?": "Je gedownloade kopie gebruiken?",
   "You already downloaded {name}. Use that copy for this game, or pick the files yourself.": "Je hebt {name} al gedownload. Gebruik die kopie voor dit spel, of kies de bestanden zelf.",
   "Use the Copy You Downloaded": "Gebruik de gedownloade kopie",
-  "Pick Files Yourself": "Bestanden zelf kiezen"
+  "Pick Files Yourself": "Bestanden zelf kiezen",
+ "You can also add your own download sources later, in Settings → Download sources.": "You can also add your own download sources later, in Settings → Download sources.",
+ "Copy Support Info": "Copy Support Info",
+ "Ready to Download": "Ready to Download",
+ "Needs Debrid": "Needs Debrid",
+ "Keyboard Shortcuts": "Keyboard Shortcuts",
+ "Close a menu, or clear the search": "Close a menu, or clear the search",
+ "Bigger text": "Bigger text",
+ "Smaller text": "Smaller text",
+ "Default text size": "Default text size",
+ "Filter settings": "Filter settings",
+ "Largest First": "Largest First",
+ "Clear search": "Clear search",
+ "Open Downloads": "Open Downloads",
+ "From {source}": "From {source}",
+ "Catalog Address": "Catalogusadres",
+ "Where the game list is downloaded from. Leave empty for the default. How long it stays fresh is in hours, from 1 to 168.": "Waar de spellenlijst vandaan wordt gedownload. Laat leeg voor de standaard. Hoe lang deze vers blijft, in uren, van 1 tot 168.",
+ "Catalog Refresh (hours)": "Catalogus vernieuwen (uren)"
 }

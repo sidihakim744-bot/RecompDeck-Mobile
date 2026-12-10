@@ -116,7 +116,7 @@ test('the Updates tab offers the same update as the badge', () => {
 // ---- Settings → Networking ----
 test('the proxy setting offers off, the system proxy and a custom address', () => {
   const c = vm.createContext(Object.assign(base(), { S: {}, hideNameRow: () => '' }));
-  vm.runInContext(fn(app, 'networkGroup'), c);
+  vm.runInContext([app.match(/^const DEFAULT_CATALOG_URL = .*$/m)[0], fn(app, 'catalogTtlFromUi'), fn(app, 'networkGroup')].join('\n'), c);
   const group = (title, body) => `<g>${title}${body}</g>`, row = (k, d, ctl) => `<r>${k}${ctl}</r>`;
   const sys = c.networkGroup(group, row, { proxy: '' });
   assert.match(sys, /value="system" selected/);

@@ -3929,5 +3929,22 @@
   "Use Your Downloaded Copy?": "Gunakan salinanmu yang sudah diunduh?",
   "You already downloaded {name}. Use that copy for this game, or pick the files yourself.": "Kamu sudah mengunduh {name}. Gunakan salinan itu untuk game ini, atau pilih file sendiri.",
   "Use the Copy You Downloaded": "Gunakan salinan yang diunduh",
-  "Pick Files Yourself": "Pilih file sendiri"
+  "Pick Files Yourself": "Pilih file sendiri",
+ "You can also add your own download sources later, in Settings → Download sources.": "You can also add your own download sources later, in Settings → Download sources.",
+ "Copy Support Info": "Copy Support Info",
+ "Ready to Download": "Ready to Download",
+ "Needs Debrid": "Needs Debrid",
+ "Keyboard Shortcuts": "Keyboard Shortcuts",
+ "Close a menu, or clear the search": "Close a menu, or clear the search",
+ "Bigger text": "Bigger text",
+ "Smaller text": "Smaller text",
+ "Default text size": "Default text size",
+ "Filter settings": "Filter settings",
+ "Largest First": "Largest First",
+ "Clear search": "Clear search",
+ "Open Downloads": "Open Downloads",
+ "From {source}": "From {source}",
+ "Catalog Address": "Alamat Katalog",
+ "Where the game list is downloaded from. Leave empty for the default. How long it stays fresh is in hours, from 1 to 168.": "Dari mana daftar game diunduh. Kosongkan untuk default. Berapa jam tetap segar, dari 1 hingga 168.",
+ "Catalog Refresh (hours)": "Pembaruan katalog (jam)"
 }

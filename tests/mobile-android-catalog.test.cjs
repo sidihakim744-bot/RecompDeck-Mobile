@@ -82,7 +82,9 @@ test('a tester-gate answer leaves the catalog in place offline, with no gate', a
     `${app.slice(start, end)}\nreturn loadCatalog;`);
   const loadCatalog = make(S, async () => { throw new Error('unreachable'); }, (x) => x, (x) => x, (x) => x, () => 160, () => '', (x) => x, setTimeout, clearTimeout);
   const gate = new Error('Android games are only open to testers for now. Sign in with your tester account.');
-  await loadCatalog(false, Promise.reject(gate));
+  // Empty retry list, as in catalog-timeout: this one is about the offline end state, and the
+  // automatic retries (which would otherwise keep asking on their own) are tested there.
+  await loadCatalog(false, Promise.reject(gate), undefined, []);
   assert.deepEqual(S.cat.apps, []);
   assert.ok(!S.listGate);
   assert.equal(S.offline, true);

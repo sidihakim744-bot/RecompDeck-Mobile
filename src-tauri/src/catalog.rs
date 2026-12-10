@@ -17,17 +17,30 @@ pub fn base() -> String {
     crate::net::base()
 }
 
-/// How long the list is used before asking again: an hour, so a recomp the store just added shows
-/// soon after.
+/// How long the PC Discovery list is used before asking again: an hour, so a recomp the store just
+/// added shows soon after. The main catalog's freshness is the player's own setting
+/// (`catalog_ttl_hours` in `settings.ui`, read by `catalog_fresh_seconds`) since the catalog moved
+/// to a static file the player can point at another address.
 pub const LIST_FRESH: u64 = 3600;
+/// The catalog asked for by default: a static JSON file in the `projects` shape
+/// `normalize_catalog` reads. `settings.ui.catalog_url` replaces it when set (see
+/// `list_url_for`); empty there means this address. No credential is ever sent with it.
+pub const DEFAULT_CATALOG_URL: &str = "https://sidihakim744-bot.github.io/RecompDeck-Catalog/data/catalog.json";
+/// Hours a downloaded main catalog stays fresh when the player hasn't set
+/// `catalog_ttl_hours` (1..=168): six, so a recomp the store just added shows soon after.
+pub const DEFAULT_CATALOG_TTL_HOURS: u64 = 6;
 /// How long each recomp's release info is used before asking again.
 pub const RELEASES_FRESH: u64 = 6 * 3600;
 /// How long what players say about each recomp is used before asking again.
 pub const COUNTS_FRESH: u64 = 3600;
-/// The longest a launch with nothing on disk waits for the list. One try only: the request's own
-/// timeout (LONGER) is per attempt, and net::send may send a second time (ECH), so waiting on the
-/// request alone could hold the window for twice that or more with no list to show for it.
-pub const COLD_CATALOG_BUDGET: Duration = Duration::from_secs(15);
+/// The longest a launch with nothing on disk waits for the list, every try of the logical ask
+/// together. The list is about 12 MB, and on a slow link the transfer alone takes longer than
+/// the 15 s this used to be: the download was thrown away unfinished every time, no copy ever
+/// reached the disk, and every launch started cold and failed the same way -- an empty Catalog
+/// in front of a player whose connection worked. 60 s lets a slow but working link finish,
+/// while a site that can't be reached still ends here, never waiting without limit (the window
+/// then retries in the background; see CATALOG_RETRY_MS in ui/app.js).
+pub const COLD_CATALOG_BUDGET: Duration = Duration::from_secs(60);
 
 /// The total budget for asking for the list when there's nothing on disk to show meanwhile: None
 /// when the player pressed Refresh (their own ask, waited on as before) or a copy is on disk
@@ -37,6 +50,20 @@ pub fn cold_budget(force: bool, on_disk: bool) -> Option<Duration> {
         None
     } else {
         Some(COLD_CATALOG_BUDGET)
+    }
+}
+
+/// How long one ask for the list may take. With a copy on disk the usual 20 s is plenty: the
+/// copy is shown meanwhile, and an ask that runs out only leaves it stale. With nothing saved,
+/// the ask has to outlast the whole transfer of the list -- a per-ask timeout shorter than
+/// the download kills it every time, so nothing is ever saved and every launch starts cold
+/// again (the total is still bounded by COLD_CATALOG_BUDGET where the window waits on it).
+/// Game downloads keep their own timeouts; this is the list only.
+fn list_wait(on_disk: bool) -> Duration {
+    if on_disk {
+        crate::net::LONGER
+    } else {
+        COLD_CATALOG_BUDGET
     }
 }
 
@@ -220,35 +247,283 @@ async fn cached_as(http: &reqwest::Client, url: &str, file: PathBuf, fresh: u64,
     }
 }
 
-// The list on disk keeps the same name on Android: a launcher only ever reads one of the two.
-fn list_file(dir: &Path) -> PathBuf {
-    dir.join("cache/pc-catalog.json")
-}
-
-/// The website's Android list: the same shape as `pc-catalog.json`, with each game's Android
+/// The website's Android list: the same shape as the old PC list, with each game's Android
 /// download (`assets.android`, `android_tag` and the rest; see the site's docs/backend/18-android.md).
 const ANDROID_LIST: &str = "/api/pc.php?a=android";
 const SIGN_IN_TESTER: &str = "Android games are only open to testers for now. Sign in with your tester account.";
 const NOT_TESTER: &str = "Android games are only open to testers for now, and this account isn't one.";
 
-/// Where the list comes from: Android reads its own.
-fn list_url() -> String {
-    if cfg!(target_os = "android") {
-        format!("{}{ANDROID_LIST}", base())
+/// Where the list comes from: the player's own address (`settings.ui.catalog_url`) when it is an
+/// http(s) address, else the default static catalog. No sign-in is sent to the default (or to any
+/// address that is not the tester list: `list_token_for`). `RL_API` keeps its old meaning
+/// (net::base: a local copy of the site to test against): set and with no address of one's own,
+/// the list comes from there, as it did before the catalog moved to the static file.
+pub fn list_url_for(custom: &str) -> String {
+    let custom = custom.trim();
+    let lower = custom.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return custom.to_string();
+    }
+    if std::env::var("RL_API").is_ok_and(|v| !v.trim().is_empty()) {
+        legacy_catalog_url()
     } else {
-        pc_list_url()
+        DEFAULT_CATALOG_URL.into()
     }
 }
 
-/// The public PC list: what Android falls back to when the Android list won't answer signed
-/// out (see `catalog_list_from`), so this fork's catalog loads without an account.
-fn pc_list_url() -> String {
+/// The address the list on disk (`cache/pc-catalog.json`) was fetched from before the catalog
+/// became configurable: the site's PC list (recomplauncher.com/pc-catalog.json, built from
+/// `base()` in net.rs). Kept only so a cache saved from it is still read once (see
+/// `list_file_for_read` and `migrate_legacy_cache`) and then written under its new key.
+fn legacy_catalog_url() -> String {
     format!("{}/pc-catalog.json", base())
+}
+
+/// Whether `url` is an address the legacy cache file could have been fetched from: the old
+/// site PC list, the Android tester list, or the new default that replaces the old one. A
+/// player's other address never reads that file: it belongs to a different catalog.
+fn is_legacy_catalog_url(url: &str) -> bool {
+    url == DEFAULT_CATALOG_URL || url == legacy_catalog_url() || (cfg!(target_os = "android") && url == format!("{}{ANDROID_LIST}", base()))
+}
+
+/// A stable short key for an address, the patron of the source lists' cache (sources.rs
+/// `cache_file`): FNV-1a over the address, so two catalogs never share a cache file.
+fn url_key(url: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in url.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+/// The file a catalog address is cached in, keyed on the address (see `url_key`).
+pub fn list_file_for(dir: &Path, url: &str) -> PathBuf {
+    dir.join(format!("cache/pc-catalog-{}.json", url_key(url)))
+}
+
+/// The list file as it was kept before it was keyed on its address.
+fn legacy_list_file(dir: &Path) -> PathBuf {
+    dir.join("cache/pc-catalog.json")
+}
+
+/// The cache file to read for `url`: its own keyed file, or - while that does not exist yet and
+/// `url` is one the legacy file was fetched from - the legacy file, read once as a fallback.
+/// Writes always go to the keyed file (`migrate_legacy_cache` copies the fallback there first,
+/// so a fetch that fails keeps serving it).
+pub fn list_file_for_read(dir: &Path, url: &str) -> PathBuf {
+    let keyed = list_file_for(dir, url);
+    if keyed.is_file() || !is_legacy_catalog_url(url) {
+        return keyed;
+    }
+    let legacy = legacy_list_file(dir);
+    if legacy.is_file() { legacy } else { keyed }
+}
+
+/// Copies the legacy cache into `url`'s keyed file when the keyed file does not exist yet, keeping
+/// the legacy file's time: the copy is then exactly as old as the copy it replaces, so the stale
+/// decision and the offline fallback behave as they did on the legacy file alone.
+fn migrate_legacy_cache(dir: &Path, url: &str) {
+    let keyed = list_file_for(dir, url);
+    if keyed.is_file() || !is_legacy_catalog_url(url) {
+        return;
+    }
+    let legacy = legacy_list_file(dir);
+    let Some(v) = load(&legacy).filter(list_ok) else { return };
+    save(&keyed, &v);
+    if let Ok(m) = std::fs::metadata(&legacy).and_then(|m| m.modified()) {
+        if let Ok(f) = std::fs::OpenOptions::new().append(true).open(&keyed) {
+            let _ = f.set_modified(m);
+        }
+    }
+}
+
+/// The player's catalog address from `settings.ui` (`catalog_url`): the effective address for
+/// every catalog path, through `list_url_for`.
+pub fn catalog_url_for(ui: &Value) -> String {
+    list_url_for(ui.get("catalog_url").and_then(Value::as_str).unwrap_or(""))
+}
+
+/// How many hours a downloaded catalog stays fresh (`catalog_ttl_hours` in `settings.ui`):
+/// the player's hours bounded to 1..=168, six when unset or unreadable.
+pub fn catalog_ttl_hours(ui: &Value) -> u64 {
+    let raw = ui.get("catalog_ttl_hours").and_then(Value::as_f64).unwrap_or(f64::NAN);
+    if !raw.is_finite() {
+        return DEFAULT_CATALOG_TTL_HOURS;
+    }
+    let hours = raw.round();
+    if hours < 1.0 {
+        1
+    } else if hours > 168.0 {
+        168
+    } else {
+        hours as u64
+    }
+}
+
+/// The catalog's fresh time in seconds for the stale decisions (`catalog_ttl_hours`).
+pub fn catalog_fresh_seconds(ui: &Value) -> u64 {
+    catalog_ttl_hours(ui) * 3600
+}
+
+/// `settings.ui` as last saved in `library.json`: what a caller that only has the app's folder
+/// (the older callers of `catalog`) reads the catalog address and fresh time from. The window's
+/// own paths pass the in-memory settings instead (`catalog_url_for` on `st.lib` settings).
+fn settings_ui_on_disk(dir: &Path) -> Value {
+    load(&dir.join("library.json")).and_then(|v| v.get("settings")?.get("ui").cloned()).unwrap_or(Value::Null)
+}
+
+fn http_url(s: &str) -> bool {
+    let s = s.trim().to_ascii_lowercase();
+    s.starts_with("http://") || s.starts_with("https://")
+}
+
+/// One project of the static catalog (`projects[]`) as an internal catalog entry, or None when
+/// the project has no id or no name: one such project is skipped, it does not fail the catalog.
+fn catalog_entry_from_project(p: &Value) -> Option<Value> {
+    let text = |k: &str| p.get(k).and_then(Value::as_str).map(str::trim).unwrap_or("");
+    let (id, name) = (text("id"), text("name"));
+    if id.is_empty() || name.is_empty() {
+        return None;
+    }
+    let original = text("original_game");
+    let console = text("console");
+    // Only a GitHub project can be installed from here today: its address as `owner/repo`.
+    // Another provider's project is listed as coming soon, with no repo to ask for releases.
+    let provider = text("provider").to_ascii_lowercase();
+    let repo = if provider == "github" {
+        repo_from_link(text("repository")).filter(|r| repo_ok(r) && !r.contains(':')).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let status = text("status");
+    let soon = repo.is_empty() || matches!(status, "soon" | "coming_soon" | "coming-soon" | "unavailable");
+    let tag = p.get("release").and_then(|r| r.get("tag_name")).and_then(Value::as_str).map(str::trim).unwrap_or("");
+    let version = if (tag.starts_with('v') || tag.starts_with('V')) && tag[1..].chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        &tag[1..]
+    } else {
+        tag
+    };
+    let allowed = ["windows", "linux", "macos", "android"];
+    let mut systems: Vec<Value> = vec![];
+    if let Some(list) = p.get("platforms").and_then(Value::as_array) {
+        for x in list {
+            let plat = x.as_str().unwrap_or("").trim().to_ascii_lowercase();
+            if allowed.contains(&plat.as_str()) && !systems.iter().any(|s| s.as_str() == Some(plat.as_str())) {
+                systems.push(Value::String(plat));
+            }
+        }
+    }
+    // The file for a system: the exact asset the release names for it when there is one, else
+    // the first pattern the project declares for it (`release_policy.match`).
+    let release_assets = p.get("release").and_then(|r| r.get("assets")).and_then(Value::as_array);
+    let matcher = p.get("release_policy").and_then(|r| r.get("match"));
+    let mut assets = serde_json::Map::new();
+    for plat in allowed {
+        let mut chosen = String::new();
+        if let Some(list) = release_assets {
+            for a in list {
+                let named = a.get("platform").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
+                if named != plat {
+                    continue;
+                }
+                chosen = a.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                if !chosen.is_empty() {
+                    break;
+                }
+            }
+        }
+        if chosen.is_empty() {
+            if let Some(m) = matcher.and_then(|m| m.get(plat)) {
+                chosen = match m {
+                    Value::String(s) => s.trim().to_string(),
+                    Value::Array(a) => a.iter().filter_map(Value::as_str).map(str::trim).find(|s| !s.is_empty()).unwrap_or("").to_string(),
+                    _ => String::new(),
+                };
+            }
+        }
+        if !chosen.is_empty() {
+            assets.insert(plat.into(), Value::String(chosen));
+        }
+    }
+    let cover = text("cover");
+    let mut e = serde_json::json!({
+        "id": id,
+        "name": name,
+        "game": original,
+        "repo": repo,
+        "tag": tag,
+        "version": version,
+        "systems": systems,
+        "assets": assets,
+        "author": text("developer"),
+        "blurb": text("description"),
+        "cover": if http_url(cover) { cover.to_string() } else { String::new() },
+        "origin": console,
+        "about": { "name": original, "platforms": if console.is_empty() { vec![] } else { vec![console] } },
+        "custom": false,
+    });
+    let o = e.as_object_mut()?;
+    if soon {
+        o.insert("soon".into(), Value::Bool(true));
+    }
+    if let Some(l) = p.get("launcher").filter(|l| !l.is_null()) {
+        o.insert("launcher".into(), l.clone());
+    }
+    if let Some(a) = p.get("aliases").and_then(Value::as_array) {
+        let aliases: Vec<Value> = a.iter().filter_map(Value::as_str).map(|s| s.trim()).filter(|s| !s.is_empty()).map(|s| Value::String(s.to_string())).collect();
+        o.insert("aliases".into(), Value::Array(aliases));
+    }
+    if !text("license").is_empty() {
+        o.insert("license".into(), Value::String(text("license").into()));
+    }
+    if http_url(text("homepage")) {
+        o.insert("homepage".into(), Value::String(text("homepage").into()));
+    }
+    if let Some(b) = p.get("requires_original_game").and_then(Value::as_bool) {
+        o.insert("requires_original_game".into(), Value::Bool(b));
+    }
+    // The statuses the window already reads (complete, ended, abandoned, paused); the static
+    // catalog's own words for them are its to choose, and an unknown one claims nothing here.
+    if ["complete", "ended", "abandoned", "paused"].contains(&status) {
+        o.insert("status".into(), Value::String(status.into()));
+    }
+    Some(e)
+}
+
+/// A catalog as fetched or as kept on disk, in the shape the launcher reads everywhere else:
+/// the old list (`apps[]`) unchanged, or a static catalog (`projects[]` with
+/// `schema_version` 1) converted project by project. A newer schema is an error the caller
+/// answers with the copy on disk, never a panic and never an empty list passed off as the
+/// catalog. The cache keeps the raw JSON; this conversion is at the reading boundary.
+pub fn normalize_catalog(v: &Value) -> Result<Value, Error> {
+    if v.get("apps").map(Value::is_array).unwrap_or(false) {
+        return Ok(v.clone());
+    }
+    let Some(projects) = v.get("projects").and_then(Value::as_array) else {
+        return Err(Error::Net(format!("{} sent something unexpected", host_of(DEFAULT_CATALOG_URL))));
+    };
+    let schema = v.get("schema_version");
+    let is_one = schema.is_some_and(|s| s.as_u64() == Some(1) || s.as_f64() == Some(1.0));
+    if !is_one {
+        let newer = schema.is_some_and(|s| s.as_u64().is_some_and(|n| n > 1) || s.as_f64().is_some_and(|n| n > 1.0));
+        let msg = if newer { "The catalog is newer than this launcher understands." } else { "The catalog sent something unexpected." };
+        return Err(Error::Net(msg.into()));
+    }
+    let apps: Vec<Value> = projects.iter().filter_map(catalog_entry_from_project).collect();
+    Ok(serde_json::json!({ "apps": apps }))
 }
 
 /// Whether this failure is the Android list being for testers only (signed out, or not one).
 fn is_tester_gate(e: &Error) -> bool {
     matches!(e, Error::Msg(m) if m == SIGN_IN_TESTER || m == NOT_TESTER)
+}
+
+/// Whether the public list may answer for a failed ask at `primary` (see `catalog_list_from`):
+/// the tester gate at any address, or any failure at the default catalog address. An address
+/// of one's own that simply fails is asked as chosen, and the fallback is never the primary.
+fn public_fallback_worth(primary: &str, fallback: &str, e: &Error) -> bool {
+    primary != fallback && (is_tester_gate(e) || primary == DEFAULT_CATALOG_URL)
 }
 
 /// The Android list as the launcher reads it: each game's release and version are its Android
@@ -289,28 +564,40 @@ pub fn apk_mismatch(read: &Value, pkg: &str, sig: &str) -> Option<String> {
     None
 }
 
-/// The sign-in sent with the list: only Android's needs it (testers only while Android is hidden).
-fn list_token(dir: &Path) -> Option<String> {
-    if cfg!(target_os = "android") {
+/// The sign-in sent with the list: only Android's tester list needs it, so it is sent only to
+/// that address - never to a catalog address the player (or the default) points at elsewhere.
+fn list_token_for(dir: &Path, url: &str) -> Option<String> {
+    if cfg!(target_os = "android") && url.contains(ANDROID_LIST) {
         crate::cloud::token(dir)
     } else {
         None
     }
 }
 
+/// A raw catalog as kept on disk or as fetched: the old list, or a static catalog of schema 1.
+/// Anything else (a newer schema included) is not kept, so it never replaces a good copy.
 fn list_ok(v: &Value) -> bool {
-    v.get("apps").map(Value::is_array).unwrap_or(false)
+    if v.get("apps").map(Value::is_array).unwrap_or(false) {
+        return true;
+    }
+    v.get("projects").map(Value::is_array).unwrap_or(false) && v.get("schema_version").is_some_and(|s| s.as_u64() == Some(1) || s.as_f64() == Some(1.0))
 }
 
-/// The list from `primary`, or, when that is the Android list keeping itself for testers and
-/// nobody is one here, from the public `fallback` instead — read as the Android list either
-/// way. Signed out must never mean an empty catalog in this fork: the window filters the
-/// public list down to the Android versions itself (hasAndroid in app.js).
+/// The list from `primary`, or, on Android, from the public `fallback` instead when the
+/// primary ask fails with nothing usable on disk and the primary is the tester list keeping
+/// itself for testers or the default catalog address (`list_url_for` with no address of one's
+/// own) — read as the Android list either way, and kept in `primary`'s own keyed cache file as
+/// before, so the disk paths serve it too. Signed out must never mean an empty catalog in this
+/// fork: the window filters the public list down to the Android versions itself (hasAndroid in
+/// app.js). An address of one's own is asked as chosen: its failure is the caller's to retry,
+/// not ours to answer with another catalog. `cached_as` only errors when no copy on disk could
+/// be served, so an error here is exactly "failed without a cache".
 async fn catalog_list_from(http: &reqwest::Client, dir: &Path, fresh: u64, wait: Duration, player: bool, primary: &str, fallback: &str, token: Option<&str>) -> Result<Fetched, Error> {
-    let file = list_file(dir);
+    let file = list_file_for(dir, primary);
     match cached_as(http, primary, file.clone(), fresh, wait, player, list_ok, token).await {
-        Err(e) if primary != fallback && is_tester_gate(&e) => {
-            let mut f = cached_as(http, fallback, file.clone(), fresh, wait, player, list_ok, None).await?;
+        Err(e) if public_fallback_worth(primary, fallback, &e) => {
+            migrate_legacy_cache(dir, fallback);
+            let mut f = cached_as(http, fallback, list_file_for(dir, fallback), fresh, wait, player, list_ok, None).await?;
             f.data = android_view(f.data);
             save(&file, &f.data);
             Ok(f)
@@ -319,47 +606,104 @@ async fn catalog_list_from(http: &reqwest::Client, dir: &Path, fresh: u64, wait:
     }
 }
 
-/// `catalog_list_from` for the list this build actually reads.
-async fn catalog_list(http: &reqwest::Client, dir: &Path, fresh: u64, wait: Duration, player: bool) -> Result<Fetched, Error> {
-    catalog_list_from(http, dir, fresh, wait, player, &list_url(), &pc_list_url(), list_token(dir).as_deref()).await
+/// One ask for the list at `url` (its cache file keyed on the address): on Android through
+/// `catalog_list_from` with the public list as the fallback, elsewhere exactly as the PC reads
+/// it. The one place both builds go through to fetch.
+async fn catalog_fetch(http: &reqwest::Client, dir: &Path, url: &str, fresh: u64, wait: Duration, player: bool) -> Result<Fetched, Error> {
+    let token = list_token_for(dir, url);
+    if cfg!(target_os = "android") {
+        catalog_list_from(http, dir, fresh, wait, player, url, &legacy_catalog_url(), token.as_deref()).await
+    } else {
+        cached_as(http, url, list_file_for(dir, url), fresh, wait, player, list_ok, token.as_deref()).await
+    }
 }
 
-/// The list. `force`: the player pressed Refresh. Otherwise it's asked for once per launch, and
-/// only when the copy on disk is more than an hour old; everything after that reads the disk.
-pub async fn catalog(http: &reqwest::Client, dir: &Path, force: bool) -> Result<Fetched, Error> {
+/// `Fetched.data` in the shape the launcher reads (`normalize_catalog`), the player's own
+/// recomps added (`with_mine`). A copy that cannot be read is an error, never an empty list.
+fn as_catalog(dir: &Path, f: Fetched) -> Result<Fetched, Error> {
+    let data = normalize_catalog(&f.data)?;
+    Ok(Fetched { data: with_mine(dir, data), ..f })
+}
+
+/// The list from `url`, fresh for `fresh_seconds` (`force`: the player pressed Refresh).
+/// Asked for at most once per launch otherwise, and only when the copy on disk is older than
+/// that; everything after reads the disk. The cache file is keyed on `url`; a stale copy still
+/// serves when the address cannot be reached, as before.
+pub async fn catalog_at(http: &reqwest::Client, dir: &Path, force: bool, url: &str, fresh_seconds: u64) -> Result<Fetched, Error> {
+    let file = list_file_for(dir, url);
     if !force && LIST_ASKED.load(Ordering::Relaxed) {
-        if let Some(f) = on_disk(&list_file(dir), list_ok) {
-            return Ok(Fetched { data: with_mine(dir, f.data), ..f });
+        if let Some(f) = on_disk(&list_file_for_read(dir, url), list_ok) {
+            if let Ok(f) = as_catalog(dir, f) {
+                return Ok(f);
+            }
         }
     }
     LIST_ASKED.store(true, Ordering::Relaxed);
-    let fresh = if force { 0 } else { LIST_FRESH };
-    let mut f = catalog_list(http, dir, fresh, crate::net::LONGER, force).await?;
-    f.data = with_mine(dir, f.data);
-    Ok(f)
+    migrate_legacy_cache(dir, url);
+    let fresh = if force { 0 } else { fresh_seconds };
+    let wait = list_wait(file.is_file());
+    let f = catalog_fetch(http, dir, url, fresh, wait, force).await?;
+    as_catalog(dir, f)
+}
+
+/// The list, at the player's saved address and fresh time (`settings_ui_on_disk`): the older
+/// callers that only have the app's folder go through here, so they ask the same catalog the
+/// window does.
+pub async fn catalog(http: &reqwest::Client, dir: &Path, force: bool) -> Result<Fetched, Error> {
+    let ui = settings_ui_on_disk(dir);
+    catalog_at(http, dir, force, &catalog_url_for(&ui), catalog_fresh_seconds(&ui)).await
 }
 
 /// For the window as it opens: the copy on disk straight away (None when there isn't one), and
-/// whether it's old enough to be asked for again in the background.
-pub fn catalog_now(dir: &Path) -> Option<(Fetched, bool)> {
-    let f = on_disk(&list_file(dir), list_ok)?;
-    // Decided once per launch: after this, the list is only asked for again by Refresh, a push or
-    // the half-hourly look while the launcher stays open.
-    let stale = f.age >= LIST_FRESH && !LIST_ASKED.swap(true, Ordering::Relaxed);
-    Some((Fetched { data: with_mine(dir, f.data), ..f }, stale))
+/// whether it's old enough to be asked for again in the background. `fresh_seconds` is the
+/// player's fresh time; the raw copy on disk is converted here (`normalize_catalog`).
+pub fn catalog_now(dir: &Path, url: &str, fresh_seconds: u64) -> Option<(Fetched, bool)> {
+    let f = on_disk(&list_file_for_read(dir, url), list_ok)?;
+    let f = as_catalog(dir, f).ok()?;
+    let stale = catalog_stale(dir, url, fresh_seconds);
+    Some((f, stale))
 }
 
-/// The list on disk, as it is (nothing asked, nothing marked).
+/// The stale decision, pure: a copy exists, is at least `fresh_seconds` old, and this launch
+/// has not decided it is stale before (`first_ask`, from `LIST_ASKED`).
+pub fn stale_for(age: Option<u64>, fresh_seconds: u64, first_ask: bool) -> bool {
+    age.map(|age| age >= fresh_seconds && first_ask).unwrap_or(false)
+}
+
+/// Whether the copy on disk is old enough to be asked for again in the background, decided
+/// once per launch: after this, the list is only asked for again by Refresh, a push or the
+/// half-hourly look while the launcher stays open. False when there is no copy on disk.
+pub fn catalog_stale(dir: &Path, url: &str, fresh_seconds: u64) -> bool {
+    let age = age_of(&list_file_for_read(dir, url));
+    stale_for(age, fresh_seconds, !LIST_ASKED.swap(true, Ordering::Relaxed))
+}
+
+/// The list on disk for `url`, in the shape the launcher reads (nothing asked, nothing marked).
+pub fn list_on_disk_at(dir: &Path, url: &str) -> Option<Value> {
+    let f = on_disk(&list_file_for_read(dir, url), list_ok)?;
+    normalize_catalog(&f.data).ok()
+}
+
+/// The list on disk, at the player's saved address: see `catalog`.
 pub fn list_on_disk(dir: &Path) -> Option<Value> {
-    on_disk(&list_file(dir), list_ok).map(|f| f.data)
+    let ui = settings_ui_on_disk(dir);
+    list_on_disk_at(dir, &catalog_url_for(&ui))
 }
 
-/// The list asked for again in the background (not the player's doing).
-pub async fn catalog_refresh(http: &reqwest::Client, dir: &Path) -> Result<Fetched, Error> {
+/// The list asked for again in the background (not the player's doing), from `url`.
+pub async fn catalog_refresh_at(http: &reqwest::Client, dir: &Path, url: &str) -> Result<Fetched, Error> {
     LIST_ASKED.store(true, Ordering::Relaxed);
-    let mut f = catalog_list(http, dir, 0, crate::net::LONGER, false).await?;
-    f.data = with_mine(dir, f.data);
-    Ok(f)
+    migrate_legacy_cache(dir, url);
+    let file = list_file_for(dir, url);
+    let wait = list_wait(file.is_file());
+    let f = catalog_fetch(http, dir, url, 0, wait, false).await?;
+    as_catalog(dir, f)
+}
+
+/// The list asked for again in the background, at the player's saved address: see `catalog`.
+pub async fn catalog_refresh(http: &reqwest::Client, dir: &Path) -> Result<Fetched, Error> {
+    let ui = settings_ui_on_disk(dir);
+    catalog_refresh_at(http, dir, &catalog_url_for(&ui)).await
 }
 
 // ---------- PC Discovery (Android) ----------
@@ -373,7 +717,8 @@ fn pc_list_file(dir: &Path) -> PathBuf {
 
 pub async fn pc_list(http: &reqwest::Client, dir: &Path, force: bool) -> Result<Fetched, Error> {
     let fresh = if force { 0 } else { LIST_FRESH };
-    cached(http, &format!("{}/pc-catalog.json", base()), pc_list_file(dir), fresh, crate::net::LONGER, force, list_ok).await
+    let f = cached(http, &format!("{}/pc-catalog.json", base()), pc_list_file(dir), fresh, crate::net::LONGER, force, list_ok).await?;
+    Ok(Fetched { data: normalize_catalog(&f.data)?, ..f })
 }
 
 // ---------- recomps the player added by their GitHub link ----------
@@ -419,9 +764,17 @@ pub fn with_mine(dir: &Path, mut cat: Value) -> Value {
         cat["apps"] = Value::Array(vec![]);
     }
     let apps = cat["apps"].as_array_mut().unwrap();
+    // The ids already there, held once: looking each of the player's entries up in the whole
+    // list made this as slow as the list is long, times the player's entries.
+    let mut seen: std::collections::HashSet<String> = apps.iter().filter_map(|a| a.get("id").and_then(Value::as_str).map(str::to_string)).collect();
     for e in list {
         let id = e.get("id").and_then(Value::as_str).unwrap_or("");
-        if !apps.iter().any(|a| a.get("id").and_then(Value::as_str) == Some(id)) {
+        if !seen.contains(id) {
+            // An entry with no id of its own reads as no id in the list too, so it is never
+            // held as seen: the same answer as looking it up there each time.
+            if e.get("id").and_then(Value::as_str).is_some() {
+                seen.insert(id.to_string());
+            }
             apps.push(e);
         }
     }
@@ -1152,9 +1505,11 @@ pub fn take_newer(cat: &mut Value, version: &str) {
         o.insert("apps".into(), Value::Array(vec![]));
     }
     let Some(apps) = o.get_mut("apps").and_then(Value::as_array_mut) else { return };
+    // The ids already there, held once, for the same reason as in with_mine.
+    let mut seen: std::collections::HashSet<String> = apps.iter().filter_map(|a| a.get("id").and_then(Value::as_str).map(str::to_string)).collect();
     for a in add {
         let id = a.get("id").and_then(Value::as_str).unwrap_or("");
-        if !apps.iter().any(|x| x.get("id").and_then(Value::as_str) == Some(id)) {
+        if seen.insert(id.to_string()) {
             apps.push(a);
         }
     }
@@ -1408,10 +1763,232 @@ mod tests {
     #[test]
     fn a_cold_launch_bounds_the_list_ask() {
         // Nothing on disk and no Refresh pressed: one bounded try, whatever the request retries.
+        // 60 s, not 15: the list is about 12 MB, and a slow link needs longer than that just to
+        // deliver it -- a bound shorter than the transfer threw every cold download away.
         assert_eq!(
             super::cold_budget(false, false),
-            Some(std::time::Duration::from_secs(15))
+            Some(std::time::Duration::from_secs(60))
         );
+    }
+
+    #[test]
+    fn a_first_ask_gets_the_whole_cold_budget() {
+        // Nothing saved: one ask may use the whole cold budget, or its own timeout kills the
+        // transfer first and nothing is ever saved. With a copy on disk, the usual ask length.
+        assert_eq!(super::list_wait(false), std::time::Duration::from_secs(60));
+        assert_eq!(super::list_wait(true), crate::net::LONGER);
+    }
+
+    #[test]
+    fn the_list_shape_the_site_sends_is_accepted() {
+        // The old list as served: an object whose "apps" is the array of games. The static
+        // catalog as written: "projects" with schema_version 1. Anything else - a newer
+        // schema included - is not kept as the copy on disk.
+        assert!(super::list_ok(&serde_json::json!({ "catalogVersion": 1, "platform": "pc", "apps": [{ "id": "a" }] })));
+        assert!(super::list_ok(&serde_json::json!({ "schema_version": 1, "projects": [{ "id": "a" }] })));
+        assert!(!super::list_ok(&serde_json::json!({ "schema_version": 2, "projects": [{ "id": "a" }] })));
+        assert!(!super::list_ok(&serde_json::json!({ "apps": {} })));
+        assert!(!super::list_ok(&serde_json::json!([])));
+    }
+
+    /// A static catalog (schema 1) with one complete GitHub project.
+    fn static_catalog() -> Value {
+        serde_json::json!({
+            "schema_version": 1,
+            "generated_at": "2026-12-10T00:00:00Z",
+            "projects": [{
+                "id": "hopper", "name": "Hopper", "original_game": "Super Hopper 64",
+                "aliases": ["Hopper 64"], "console": "n64", "developer": "Studio Hopper",
+                "description": "A recompilation of Super Hopper 64.", "provider": "github",
+                "repository": "https://github.com/Studio/Hopper", "homepage": "https://hopper.example/",
+                "license": "GPL-3.0", "status": "available", "requires_original_game": true,
+                "cover": "https://example.com/hopper.jpg",
+                "platforms": ["windows", "linux", "plan9"],
+                "release_policy": { "match": { "windows": ["Hopper-*-windows.zip"], "linux": ["Hopper-*-linux.zip"] } },
+                "launcher": { "format": 1, "start": { "program": ["hopper"] } },
+                "release": { "tag_name": "v1.2.3", "assets": [
+                    { "name": "Hopper-1.2.3-windows.zip", "size": 10, "digest": "sha256:aa", "browser_download_url": "https://github.com/Studio/Hopper/releases/download/v1.2.3/Hopper-1.2.3-windows.zip", "platform": "windows" },
+                    { "name": "Hopper-1.2.3-linux.tar.gz", "size": 11, "digest": "sha256:bb", "browser_download_url": "https://github.com/Studio/Hopper/releases/download/v1.2.3/Hopper-1.2.3-linux.tar.gz", "platform": "linux" }
+                ] },
+                "source_refs": [], "last_checked_at": "2026-12-10T00:00:00Z"
+            }]
+        })
+    }
+
+    #[test]
+    fn a_static_catalog_project_becomes_a_catalog_entry() {
+        let got = super::normalize_catalog(&static_catalog()).unwrap();
+        let apps = got["apps"].as_array().unwrap();
+        assert_eq!(apps.len(), 1);
+        let a = &apps[0];
+        assert_eq!(a["id"], "hopper");
+        assert_eq!(a["name"], "Hopper");
+        assert_eq!(a["game"], "Super Hopper 64");
+        assert_eq!(a["repo"], "Studio/Hopper");
+        assert_eq!(a["tag"], "v1.2.3");
+        assert_eq!(a["version"], "1.2.3");
+        assert_eq!(a["systems"], serde_json::json!(["windows", "linux"]));
+        // The release's own files, named exactly, not the patterns.
+        assert_eq!(a["assets"], serde_json::json!({ "windows": "Hopper-1.2.3-windows.zip", "linux": "Hopper-1.2.3-linux.tar.gz" }));
+        assert_eq!(a["author"], "Studio Hopper");
+        assert_eq!(a["blurb"], "A recompilation of Super Hopper 64.");
+        assert_eq!(a["cover"], "https://example.com/hopper.jpg");
+        assert_eq!(a["origin"], "n64");
+        assert_eq!(a["about"], serde_json::json!({ "name": "Super Hopper 64", "platforms": ["n64"] }));
+        assert_eq!(a["launcher"], serde_json::json!({ "format": 1, "start": { "program": ["hopper"] } }));
+        assert_eq!(a["custom"], false);
+        assert_eq!(a["soon"].as_bool().unwrap_or(false), false);
+        assert_eq!(a["aliases"], serde_json::json!(["Hopper 64"]));
+        assert_eq!(a["license"], "GPL-3.0");
+        assert_eq!(a["homepage"], "https://hopper.example/");
+        assert_eq!(a["requires_original_game"], true);
+    }
+
+    #[test]
+    fn a_non_github_project_is_coming_soon_without_a_repo() {
+        let v = serde_json::json!({ "schema_version": 1, "projects": [{
+            "id": "elsewhere", "name": "Elsewhere", "original_game": "", "console": "ps2",
+            "developer": "Someone", "description": "", "provider": "gitlab",
+            "repository": "group/elsewhere", "cover": "ftp://example.com/x.jpg",
+            "platforms": ["windows"],
+            "release_policy": { "match": { "windows": ["Elsewhere-*.zip"] } }
+        }] });
+        let got = super::normalize_catalog(&v).unwrap();
+        let a = &got["apps"][0];
+        assert_eq!(a["repo"], "");
+        assert_eq!(a["soon"], true);
+        // No release: the declared pattern, first of its list.
+        assert_eq!(a["assets"], serde_json::json!({ "windows": "Elsewhere-*.zip" }));
+        // A cover that is not an http(s) address is not shown.
+        assert_eq!(a["cover"], "");
+    }
+
+    #[test]
+    fn a_project_without_a_release_uses_its_first_declared_pattern() {
+        let v = serde_json::json!({ "schema_version": 1, "projects": [{
+            "id": "p", "name": "P", "provider": "github", "repository": "owner/p",
+            "platforms": ["linux", "macos"],
+            "release_policy": { "match": { "linux": ["P-*-linux.zip", "P-*-other.zip"], "macos": "P-*.dmg" } }
+        }] });
+        let a = &super::normalize_catalog(&v).unwrap()["apps"][0];
+        assert_eq!(a["repo"], "owner/p");
+        assert_eq!(a["assets"], serde_json::json!({ "linux": "P-*-linux.zip", "macos": "P-*.dmg" }));
+        assert_eq!(a["tag"], "");
+        assert_eq!(a["version"], "");
+    }
+
+    #[test]
+    fn a_newer_catalog_schema_is_an_error_not_an_empty_list() {
+        let v = serde_json::json!({ "schema_version": 2, "projects": [{ "id": "a", "name": "A" }] });
+        match super::normalize_catalog(&v) {
+            Err(crate::Error::Net(m)) => assert!(m.contains("newer"), "{m}"),
+            other => panic!("expected the newer-schema error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_old_apps_list_passes_normalization_unchanged() {
+        let v = serde_json::json!({ "apps": [{ "id": "a", "name": "A", "assets": { "windows": "A-*.zip" } }], "catalogVersion": 1 });
+        assert_eq!(super::normalize_catalog(&v).unwrap(), v);
+    }
+
+    #[test]
+    fn static_projects_without_id_or_name_are_skipped() {
+        let v = serde_json::json!({ "schema_version": 1, "projects": [
+            { "name": "No Id" },
+            { "id": "noname" },
+            { "id": "ok", "name": "Okay", "provider": "github", "repository": "owner/ok" }
+        ] });
+        let got = super::normalize_catalog(&v).unwrap();
+        let apps = got["apps"].as_array().unwrap();
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0]["id"], "ok");
+    }
+
+    #[test]
+    fn catalog_addresses_fall_back_to_the_default() {
+        assert_eq!(super::list_url_for("  https://example.com/cat.json  "), "https://example.com/cat.json");
+        assert_eq!(super::list_url_for("https://example.com/cat.json"), "https://example.com/cat.json");
+        // Empty or not an http(s) address: the fallback address, whatever this process's
+        // RL_API says (the default itself is checked in an isolated process below, because
+        // other tests set RL_API process-wide).
+        assert_eq!(super::list_url_for(""), super::list_url_for("ftp://example.com/cat.json"));
+        assert_eq!(super::list_url_for("  "), super::list_url_for("javascript:alert(1)"));
+        assert_eq!(super::catalog_url_for(&serde_json::json!({ "catalog_url": "https://example.com/c.json" })), "https://example.com/c.json");
+        assert_eq!(super::catalog_url_for(&serde_json::json!({})), super::list_url_for(""));
+    }
+
+    #[test]
+    fn the_default_catalog_address_is_the_static_catalog() {
+        // In a child process without RL_API: other tests set it process-wide (see
+        // update_check_tests::isolated), and the default must be checked without it.
+        if std::env::var("RL_TEST_DEFAULT_CATALOG").as_deref() == Ok("1") {
+            std::env::remove_var("RL_API");
+            assert_eq!(super::list_url_for(""), super::DEFAULT_CATALOG_URL);
+            return;
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "catalog::tests::the_default_catalog_address_is_the_static_catalog", "--nocapture"])
+            .env("RL_TEST_DEFAULT_CATALOG", "1")
+            .env_remove("RL_API")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[test]
+    fn cache_files_are_keyed_on_the_catalog_address() {
+        let dir = std::path::Path::new("d");
+        let a = super::list_file_for(dir, "https://example.com/a.json");
+        let b = super::list_file_for(dir, "https://example.com/b.json");
+        assert_ne!(a, b);
+        assert!(a.file_name().unwrap().to_str().unwrap().starts_with("pc-catalog-"));
+        assert!(b.to_string_lossy().ends_with(".json"));
+    }
+
+    #[test]
+    fn the_legacy_cache_is_read_for_the_default_address_and_migrated() {
+        let dir = std::env::temp_dir().join(format!("rl-catalog-legacy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("cache")).unwrap();
+        let legacy = dir.join("cache/pc-catalog.json");
+        std::fs::write(&legacy, br#"{"apps":[{"id":"old","name":"Old"}]}"#).unwrap();
+        // Read as a fallback for the default address, but never for another catalog's.
+        assert_eq!(super::list_file_for_read(&dir, super::DEFAULT_CATALOG_URL), legacy);
+        let custom = "https://example.com/other.json";
+        assert_eq!(super::list_file_for_read(&dir, custom), super::list_file_for(&dir, custom));
+        assert!(super::catalog_now(&dir, custom, 6 * 3600).is_none());
+        let (f, _) = super::catalog_now(&dir, super::DEFAULT_CATALOG_URL, 6 * 3600).expect("the legacy copy, read");
+        assert_eq!(f.data["apps"][0]["id"], "old");
+        // Migrating copies it to the keyed file, which is then the one read.
+        super::migrate_legacy_cache(&dir, super::DEFAULT_CATALOG_URL);
+        let keyed = super::list_file_for(&dir, super::DEFAULT_CATALOG_URL);
+        assert!(keyed.is_file());
+        assert_eq!(super::list_file_for_read(&dir, super::DEFAULT_CATALOG_URL), keyed);
+        assert_eq!(super::load(&keyed).unwrap()["apps"][0]["id"], "old");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_catalog_fresh_time_is_the_players_hours_bounded() {
+        assert_eq!(super::catalog_ttl_hours(&serde_json::json!({})), 6);
+        assert_eq!(super::catalog_ttl_hours(&serde_json::json!({ "catalog_ttl_hours": 2 })), 2);
+        assert_eq!(super::catalog_ttl_hours(&serde_json::json!({ "catalog_ttl_hours": 0 })), 1);
+        assert_eq!(super::catalog_ttl_hours(&serde_json::json!({ "catalog_ttl_hours": 999 })), 168);
+        assert_eq!(super::catalog_fresh_seconds(&serde_json::json!({ "catalog_ttl_hours": 2 })), 7200);
+    }
+
+    #[test]
+    fn the_stale_decision_uses_the_given_fresh_time() {
+        // Six hours fresh: five is not stale, six is; asked once per launch; nothing on
+        // disk is never stale.
+        assert!(!super::stale_for(Some(5 * 3600), 6 * 3600, true));
+        assert!(super::stale_for(Some(6 * 3600), 6 * 3600, true));
+        assert!(!super::stale_for(Some(600 * 3600), 6 * 3600, false));
+        assert!(!super::stale_for(None, 6 * 3600, true));
+        // And the player's own window: an hour old is stale at one hour, fresh at six.
+        assert!(super::stale_for(Some(3600), 3600, true));
+        assert!(!super::stale_for(Some(3600), 6 * 3600, true));
     }
 
     #[test]
@@ -1931,9 +2508,10 @@ mod tests {
         assert_eq!(msg(ask(Some("someone"))), NOT_TESTER);
         let ok = ask(Some("tester")).unwrap();
         assert_eq!(ok.data["apps"][0]["assets"]["android"], "a.apk");
-        // The PC launcher reads the PC list, with no sign-in sent.
-        assert!(list_url().ends_with("/pc-catalog.json"));
-        assert!(list_token(&dir).is_none());
+        // The PC launcher reads the static catalog, with no sign-in sent to it: the sign-in
+        // goes only to the Android tester list's own address.
+        assert!(list_token_for(&dir, DEFAULT_CATALOG_URL).is_none());
+        assert!(list_token_for(&dir, "https://example.com/catalog.json").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1968,9 +2546,25 @@ mod tests {
         let got = rt.block_on(catalog_list_from(&http, &dir, 0, Duration::from_secs(5), true, &primary, &fallback, None)).unwrap();
         assert_eq!(got.data["apps"][0]["assets"]["android"], "a.apk");
         assert_eq!(got.data["apps"][0]["tag"], "v1.9-android");
-        let on_disk = load(&list_file(&dir)).unwrap();
+        let on_disk = load(&list_file_for(&dir, &primary)).unwrap();
         assert_eq!(on_disk["apps"][0]["tag"], "v1.9-android");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_public_list_answers_only_for_the_tester_gate_or_the_default_address() {
+        let fallback = "https://recomplauncher.com/pc-catalog.json";
+        let down = Error::Net("down".into());
+        // The default address failing (nothing on disk could be served) falls back.
+        assert!(super::public_fallback_worth(super::DEFAULT_CATALOG_URL, fallback, &down));
+        // The tester gate at the testers' own address falls back, signed out or not a tester.
+        let tester = format!("https://recomplauncher.com{ANDROID_LIST}");
+        assert!(super::public_fallback_worth(&tester, fallback, &Error::Msg(SIGN_IN_TESTER.into())));
+        assert!(super::public_fallback_worth(&tester, fallback, &Error::Msg(NOT_TESTER.into())));
+        // An address of one's own that merely cannot be reached is asked as chosen.
+        assert!(!super::public_fallback_worth("https://example.com/my-catalog.json", fallback, &down));
+        // And the fallback never answers for itself.
+        assert!(!super::public_fallback_worth(fallback, fallback, &down));
     }
 
     #[test]
@@ -2086,6 +2680,36 @@ mod project_status_tests {
         let mine = with_mine(&dir, serde_json::json!({"apps":[]}));
         assert_eq!(mine["apps"][0]["github_archived"], true);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn with_mine_adds_each_new_id_once_and_keeps_idless_entries() {
+        let dir = dir();
+        save_mine(&dir, &[
+            serde_json::json!({"id":"game","repo":"me/game"}),
+            serde_json::json!({"id":"mine1","repo":"me/one"}),
+            serde_json::json!({"id":"mine1","repo":"me/one-again"}),
+            serde_json::json!({"name":"No Id One"}),
+            serde_json::json!({"name":"No Id Two"}),
+        ]).unwrap();
+        let cat = with_mine(&dir, serde_json::json!({"apps":[{"id":"game","repo":"owner/game"}]}));
+        let apps = cat["apps"].as_array().unwrap();
+        let ids: Vec<&str> = apps.iter().map(|a| a.get("id").and_then(Value::as_str).unwrap_or("")).collect();
+        assert_eq!(ids, ["game", "mine1", "", ""]);
+        assert_eq!(apps[2]["name"], "No Id One");
+        assert_eq!(apps[3]["name"], "No Id Two");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn take_newer_adds_each_new_id_once() {
+        let mut cat = serde_json::json!({
+            "apps": [{"id":"a"}],
+            "apps_min": [{"min": "0.90.0-beta.20", "apps": [{"id":"a"},{"id":"b"},{"id":"b"},{"id":"c"}]}]
+        });
+        take_newer(&mut cat, "0.90.0");
+        let ids: Vec<&str> = cat["apps"].as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["a", "b", "c"]);
     }
 
     #[tokio::test]

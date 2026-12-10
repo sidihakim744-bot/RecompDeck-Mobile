@@ -3930,5 +3930,22 @@
   "Use Your Downloaded Copy?": "Использовать скачанную копию?",
   "You already downloaded {name}. Use that copy for this game, or pick the files yourself.": "Вы уже скачали {name}. Используйте эту копию для этой игры или выберите файлы сами.",
   "Use the Copy You Downloaded": "Использовать скачанную копию",
-  "Pick Files Yourself": "Выбрать файлы самому"
+  "Pick Files Yourself": "Выбрать файлы самому",
+ "You can also add your own download sources later, in Settings → Download sources.": "You can also add your own download sources later, in Settings → Download sources.",
+ "Copy Support Info": "Copy Support Info",
+ "Ready to Download": "Ready to Download",
+ "Needs Debrid": "Needs Debrid",
+ "Keyboard Shortcuts": "Keyboard Shortcuts",
+ "Close a menu, or clear the search": "Close a menu, or clear the search",
+ "Bigger text": "Bigger text",
+ "Smaller text": "Smaller text",
+ "Default text size": "Default text size",
+ "Filter settings": "Filter settings",
+ "Largest First": "Largest First",
+ "Clear search": "Clear search",
+ "Open Downloads": "Open Downloads",
+ "From {source}": "From {source}",
+ "Catalog Address": "Адрес каталога",
+ "Where the game list is downloaded from. Leave empty for the default. How long it stays fresh is in hours, from 1 to 168.": "Откуда загружается список игр. Оставьте пустым для значения по умолчанию. Срок актуальности в часах, от 1 до 168.",
+ "Catalog Refresh (hours)": "Обновление каталога (часы)"
 }

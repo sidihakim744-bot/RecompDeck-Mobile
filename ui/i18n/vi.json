@@ -4049,5 +4049,22 @@
   "Use Your Downloaded Copy?": "Dùng bản sao đã tải xuống của bạn?",
   "You already downloaded {name}. Use that copy for this game, or pick the files yourself.": "Bạn đã tải {name} rồi. Dùng bản sao đó cho trò chơi này, hoặc tự chọn tệp.",
   "Use the Copy You Downloaded": "Dùng bản sao đã tải xuống",
-  "Pick Files Yourself": "Tự chọn tệp"
+  "Pick Files Yourself": "Tự chọn tệp",
+ "You can also add your own download sources later, in Settings → Download sources.": "You can also add your own download sources later, in Settings → Download sources.",
+ "Copy Support Info": "Copy Support Info",
+ "Ready to Download": "Ready to Download",
+ "Needs Debrid": "Needs Debrid",
+ "Keyboard Shortcuts": "Keyboard Shortcuts",
+ "Close a menu, or clear the search": "Close a menu, or clear the search",
+ "Bigger text": "Bigger text",
+ "Smaller text": "Smaller text",
+ "Default text size": "Default text size",
+ "Filter settings": "Filter settings",
+ "Largest First": "Largest First",
+ "Clear search": "Clear search",
+ "Open Downloads": "Open Downloads",
+ "From {source}": "From {source}",
+ "Catalog Address": "Địa chỉ danh mục",
+ "Where the game list is downloaded from. Leave empty for the default. How long it stays fresh is in hours, from 1 to 168.": "Danh sách trò chơi được tải xuống từ đâu. Để trống để dùng mặc định. Thời gian dữ liệu còn mới tính bằng giờ, từ 1 đến 168.",
+ "Catalog Refresh (hours)": "Làm mới danh mục (giờ)"
 }

@@ -3930,5 +3930,22 @@
   "Use Your Downloaded Copy?": "使用你已下載的副本？",
   "You already downloaded {name}. Use that copy for this game, or pick the files yourself.": "你已下載 {name}。將此副本用於此遊戲，或自行選擇檔案。",
   "Use the Copy You Downloaded": "使用已下載的副本",
-  "Pick Files Yourself": "自行選擇檔案"
+  "Pick Files Yourself": "自行選擇檔案",
+ "You can also add your own download sources later, in Settings → Download sources.": "You can also add your own download sources later, in Settings → Download sources.",
+ "Copy Support Info": "Copy Support Info",
+ "Ready to Download": "Ready to Download",
+ "Needs Debrid": "Needs Debrid",
+ "Keyboard Shortcuts": "Keyboard Shortcuts",
+ "Close a menu, or clear the search": "Close a menu, or clear the search",
+ "Bigger text": "Bigger text",
+ "Smaller text": "Smaller text",
+ "Default text size": "Default text size",
+ "Filter settings": "Filter settings",
+ "Largest First": "Largest First",
+ "Clear search": "Clear search",
+ "Open Downloads": "Open Downloads",
+ "From {source}": "From {source}",
+ "Catalog Address": "目錄位址",
+ "Where the game list is downloaded from. Leave empty for the default. How long it stays fresh is in hours, from 1 to 168.": "遊戲清單的下載來源。留空則使用預設值。資料保持新鮮的小時數，1 到 168。",
+ "Catalog Refresh (hours)": "目錄重新整理（小時）"
 }

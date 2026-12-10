@@ -100,7 +100,7 @@
           ${emuBtn}${romBtn
             // The Flatpak: Games/ROMs first and highlighted, the picker beside it.
             ? `<div class="oob-choice">${romBtn}<span class="oob-or">${esc(t('or'))}</span><button type="button" class="btn" data-o="add">${ICON.folder}${esc(dirs.length ? t('Add another folder') : t('Add a folder'))}</button></div>`
-            : `<button type="button" class="btn${dirs.length || emus.length ? '' : ' main'} oob-add" data-o="add">${ICON.folder}${esc(dirs.length ? t('Add another folder') : t('Add a folder'))}</button>`}</div>${status}`;
+            : `<button type="button" class="btn${dirs.length || emus.length ? '' : ' main'} oob-add" data-o="add">${ICON.folder}${esc(dirs.length ? t('Add another folder') : t('Add a folder'))}</button>`}</div>${status}<p class="oob-free">${esc(t('You can also add your own download sources later, in Settings → Download sources.'))}</p>`;
       }
       case 'library': {
         const lib = S.settings.library_dir || '';

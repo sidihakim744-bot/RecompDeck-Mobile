@@ -3929,5 +3929,22 @@
   "Use Your Downloaded Copy?": "ダウンロードしたコピーを使いますか？",
   "You already downloaded {name}. Use that copy for this game, or pick the files yourself.": "すでに {name} をダウンロードしています。そのコピーをこのゲームに使うか、ファイルを自分で選んでください。",
   "Use the Copy You Downloaded": "ダウンロードしたコピーを使う",
-  "Pick Files Yourself": "自分でファイルを選ぶ"
+  "Pick Files Yourself": "自分でファイルを選ぶ",
+ "You can also add your own download sources later, in Settings → Download sources.": "You can also add your own download sources later, in Settings → Download sources.",
+ "Copy Support Info": "Copy Support Info",
+ "Ready to Download": "Ready to Download",
+ "Needs Debrid": "Needs Debrid",
+ "Keyboard Shortcuts": "Keyboard Shortcuts",
+ "Close a menu, or clear the search": "Close a menu, or clear the search",
+ "Bigger text": "Bigger text",
+ "Smaller text": "Smaller text",
+ "Default text size": "Default text size",
+ "Filter settings": "Filter settings",
+ "Largest First": "Largest First",
+ "Clear search": "Clear search",
+ "Open Downloads": "Open Downloads",
+ "From {source}": "From {source}",
+ "Catalog Address": "カタログのアドレス",
+ "Where the game list is downloaded from. Leave empty for the default. How long it stays fresh is in hours, from 1 to 168.": "ゲーム一覧の取得元。空欄ならデフォルトです。有効期限は1〜168時間です。",
+ "Catalog Refresh (hours)": "カタログ更新（時間）"
 }

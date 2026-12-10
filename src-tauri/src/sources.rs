@@ -449,6 +449,40 @@ pub fn state_for_status(code: u16) -> &'static str {
     }
 }
 
+/// Whether an HTTP status is a passing trouble worth one more try: a rate limit or a
+/// server error. Built on `state_for_status` so the two answers can never disagree
+/// about what "dead" means — a gone file (404/410) and an answer that says nothing
+/// against it in a refusing way (401/403) are never transient.
+pub fn transient_status(code: u16) -> bool {
+    state_for_status(code) == "unknown" && (code == 429 || (500..=599).contains(&code))
+}
+
+/// The status code an error message carries in "(error NNN)" — the shape the
+/// downloaders here write (`install::answered`), so one place reads it for both
+/// the link check and an install's retry.
+fn error_code_in(msg: &str) -> Option<u16> {
+    let rest = &msg[msg.find("(error ")? + 7..];
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+/// Whether a failed download is worth exactly one more try after a short wait: the
+/// server/connection side said "busy" or never answered (429/5xx, a timeout, a
+/// connection that couldn't be made), never "gone" or "refused" — those say the
+/// same thing on a retry, and a cancelled download is the player's own stop.
+pub fn is_transient_download_error(msg: &str) -> bool {
+    let low = msg.to_lowercase();
+    if low.contains("cancel") {
+        return false;
+    }
+    if let Some(code) = error_code_in(&low) {
+        return transient_status(code);
+    }
+    ["took too long", "timed out", "timeout", "couldn't reach", "couldn't connect", "couldn't open a secure connection", "error sending request", "connection", "reset by peer"]
+        .iter()
+        .any(|t| low.contains(t))
+}
+
 /// Whether a failed resolution itself says the file is gone, in the words the resolvers
 /// here produce for their gone answers (Gofile's not-found, Real-Debrid's code 9,
 /// AllDebrid's down link, a debrid 404). Anything else — a timeout, a busy server, a
@@ -475,6 +509,12 @@ pub async fn check_link(http: &reqwest::Client, uri: &str, debrid: Option<&Debri
     // which a per-link check (one of many, just to show a colour) must never trigger.
     if is_magnet(uri) {
         return ("unknown", "torrent link: a debrid service downloads it at install time".into());
+    }
+    // A .torrent file is a magnet waiting to be read, then handed to the service:
+    // starting that wait from a colour check is the same never-do-it as the magnet
+    // above, so it answers the same way.
+    if is_torrent_url(uri) {
+        return ("unknown", "torrent file: a debrid service downloads it at install time".into());
     }
     let links = match resolve_with_debrid(http, debrid, hosters, uri).await {
         Ok(d) => d,
@@ -535,6 +575,7 @@ pub fn entry(g: &Game) -> Value {
         "custom": true,
         "source": g.source,
         "source_color": g.color,
+        "needsDebrid": game_needs_debrid(g),
     })
 }
 
@@ -618,10 +659,148 @@ pub fn is_torrent_url(uri: &str) -> bool {
     path.to_lowercase().ends_with(".torrent")
 }
 
-/// What a `.torrent` file link answers: the launcher installs files, and a torrent
-/// file is not one — it has to become a magnet link first (see `unlock_magnet`).
+/// What a `.torrent` file link answers when nobody can turn it into a magnet:
+/// the launcher installs files, and a torrent file is not one — a magnet alone
+/// is not a direct link either, so the native reading (`resolve_all`) answers
+/// with this instead of returning one. With a debrid service the file is read
+/// and converted at once (see `resolve_with_debrid_cancellable`).
 fn torrent_file_error() -> Error {
-    Error::Msg("A .torrent file needs its magnet link: open the .torrent file, copy its magnet link, and use that instead.".into())
+    Error::Msg("A .torrent file needs its magnet link or a debrid service (Settings → Download sources): with a debrid service the launcher reads the .torrent file itself; otherwise open it, copy its magnet link, and use that instead.".into())
+}
+
+/// The end (exclusive) of the bencode value starting at `pos`: just enough of the
+/// format to walk a torrent file's top-level dict — integers and strings are
+/// measured, lists and dicts are walked past. None on anything malformed, so a
+/// bad file is refused whole instead of half-read.
+fn bencode_value_end(data: &[u8], pos: usize, depth: usize) -> Option<usize> {
+    if depth > 32 || pos >= data.len() {
+        return None;
+    }
+    match data[pos] {
+        b'i' => {
+            let close = data[pos..].iter().position(|&b| b == b'e')? + pos;
+            let inner = &data[pos + 1..close];
+            let digits = if inner.first() == Some(&b'-') { &inner[1..] } else { inner };
+            if digits.is_empty() || !digits.iter().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            Some(close + 1)
+        }
+        b'l' | b'd' => {
+            let dict = data[pos] == b'd';
+            let mut p = pos + 1;
+            while p < data.len() && data[p] != b'e' {
+                if dict {
+                    // Keys are strings: a dict whose key isn't one is malformed here,
+                    // and walking it as another value would lose the key's meaning.
+                    if !data[p].is_ascii_digit() {
+                        return None;
+                    }
+                    p = bencode_value_end(data, p, depth + 1)?;
+                }
+                p = bencode_value_end(data, p, depth + 1)?;
+            }
+            if p >= data.len() {
+                return None;
+            }
+            Some(p + 1)
+        }
+        b'0'..=b'9' => {
+            let colon = data[pos..].iter().position(|&b| b == b':').map(|i| i + pos)?;
+            let len: usize = std::str::from_utf8(&data[pos..colon]).ok()?.parse().ok()?;
+            let start = colon + 1;
+            if len > data.len().saturating_sub(start) {
+                return None;
+            }
+            Some(start + len)
+        }
+        _ => None,
+    }
+}
+
+/// The bytes a bencode string node stands for, between its `len:` prefix and its
+/// end — the slice a key or a tracker address is read from.
+fn bencode_string(data: &[u8], start: usize, end: usize) -> Option<&[u8]> {
+    let node = &data[start..end];
+    let colon = node.iter().position(|&b| b == b':')?;
+    Some(&node[colon + 1..])
+}
+
+/// The raw `info` dict of a torrent file and its `announce` tracker, when it has
+/// one: the infohash is taken over the dict's exact bytes as written, which is
+/// why the slice is kept raw instead of re-encoded.
+fn torrent_info_and_announce(data: &[u8]) -> Option<(Vec<u8>, Option<String>)> {
+    if data.first() != Some(&b'd') {
+        return None;
+    }
+    let mut p = 1;
+    let mut info: Option<Vec<u8>> = None;
+    let mut announce: Option<String> = None;
+    while p < data.len() && data[p] != b'e' {
+        if !data[p].is_ascii_digit() {
+            return None;
+        }
+        let kend = bencode_value_end(data, p, 0)?;
+        let key = std::str::from_utf8(bencode_string(data, p, kend)?).ok()?;
+        let vend = bencode_value_end(data, kend, 0)?;
+        match key {
+            "info" => info = Some(data[kend..vend].to_vec()),
+            "announce" => announce = bencode_string(data, kend, vend).and_then(|b| std::str::from_utf8(b).ok()).map(str::to_string),
+            _ => {}
+        }
+        p = vend;
+    }
+    Some((info?, announce))
+}
+
+/// Percent-encode everything but the unreserved characters: a tracker address
+/// inside a magnet's `tr=` may carry any of `:/?&=+` and must arrive whole.
+fn magnet_param_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// A `.torrent` file's bytes as the magnet link for the same torrent: the SHA-1
+/// of its `info` dict exactly as written, plus its announce tracker when it has
+/// one. None when the bytes aren't a torrent file the launcher can read.
+pub fn torrent_to_magnet(data: &[u8]) -> Option<String> {
+    use sha1::{Digest, Sha1};
+    let (info, announce) = torrent_info_and_announce(data)?;
+    let mut magnet = format!("magnet:?xt=urn:btih:{}", hex::encode(Sha1::digest(&info)));
+    if let Some(tracker) = announce.filter(|a| !a.is_empty()) {
+        magnet.push_str("&tr=");
+        magnet.push_str(&magnet_param_encode(&tracker));
+    }
+    Some(magnet)
+}
+
+/// Download a `.torrent` file (bounded to 1 MiB: a torrent file is a few
+/// kilobytes of metadata, and a link answering with a whole game must not be
+/// read into memory to learn that) and read its magnet link out of it.
+async fn torrent_magnet_from_url(http: &reqwest::Client, uri: &str) -> Result<String, Error> {
+    let mut resp = http
+        .get(uri)
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|e| Error::Msg(format!("Couldn't download the .torrent file ({e})")))?;
+    if !resp.status().is_success() {
+        return Err(Error::Msg(format!("Couldn't download the .torrent file ({}).", resp.status().as_u16())));
+    }
+    let mut data: Vec<u8> = vec![];
+    while let Some(chunk) = resp.chunk().await.map_err(|e| Error::Msg(format!("Couldn't download the .torrent file ({e})")))? {
+        data.extend_from_slice(&chunk);
+        if data.len() > 1024 * 1024 {
+            return Err(Error::Msg("That .torrent file is too large to read.".into()));
+        }
+    }
+    torrent_to_magnet(&data).ok_or_else(|| Error::Msg("Couldn't read that .torrent file: no magnet link could be found in it.".into()))
 }
 
 /// Links grouped by site, in the order they were given: one group is one copy of the game
@@ -668,6 +847,130 @@ pub fn download_needs_debrid(d: &Download) -> bool {
     !d.uris.is_empty() && d.uris.iter().all(|u| needs_debrid(u))
 }
 
+/// Whether every download option of this game needs a debrid service — the same
+/// answer `source_options` gives per option (`download_needs_debrid`), lifted to
+/// the game: true when each option's every link needs one, which also means no
+/// link anywhere is native or direct. Decided from the links alone, no network.
+pub fn game_needs_debrid(g: &Game) -> bool {
+    !g.downloads.is_empty() && g.downloads.iter().all(download_needs_debrid)
+}
+
+/// One site's recent record, kept to demote (never exclude) copies on sites that
+/// keep failing: when its current failure streak started and last struck, when it
+/// last answered well, and how many failures the streak holds. A success breaks
+/// the streak (the counter and its dates go back to nothing).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HostHealth {
+    pub first_failure: u64,
+    pub last_failure: u64,
+    pub last_success: u64,
+    pub failures: usize,
+}
+
+/// Every site's record, by the host its copy grouped under (`groups`' key).
+pub type HealthMap = std::collections::HashMap<String, HostHealth>;
+
+/// How long a failure streak still counts against a site.
+const HEALTH_SICK_WINDOW: u64 = 7 * 24 * 60 * 60;
+
+/// Whether one site's record reads sick at `now`: at least two failures, the last
+/// of them inside the window and after the last success. Pure, so ranking tests
+/// can hand it any dates. No record at all is healthy — the absence of a health
+/// file must behave exactly as ranking always has.
+pub fn host_is_sick(h: Option<&HostHealth>, now: u64) -> bool {
+    let Some(h) = h else { return false };
+    h.failures >= 2 && h.last_failure > 0 && h.last_failure > h.last_success && now.saturating_sub(h.last_failure) < HEALTH_SICK_WINDOW
+}
+
+/// Note one confirmed success of a site: its last success is now, and its failure
+/// streak is over.
+pub fn record_health_success(health: &mut HealthMap, host: &str, now: u64) {
+    if host.is_empty() {
+        return;
+    }
+    let h = health.entry(host.to_string()).or_default();
+    h.last_success = now;
+    h.first_failure = 0;
+    h.last_failure = 0;
+    h.failures = 0;
+}
+
+/// Note one confirmed failure of a site (a link the server itself said is gone, or
+/// a group whose download was tried and failed): the streak grows, starting now
+/// when it was broken.
+pub fn record_health_failure(health: &mut HealthMap, host: &str, now: u64) {
+    if host.is_empty() {
+        return;
+    }
+    let h = health.entry(host.to_string()).or_default();
+    if h.failures == 0 {
+        h.first_failure = now;
+    }
+    h.last_failure = now;
+    h.failures += 1;
+}
+
+fn health_file(base: &Path) -> PathBuf {
+    dir(base).join("health.json")
+}
+
+/// Every site's record as last saved. The file is a cache of answers, not data
+/// anybody owns: absent or unreadable reads as no record (healthy everywhere),
+/// and a single malformed entry is skipped instead of losing the rest.
+pub fn load_health(base: &Path) -> HealthMap {
+    let mut out: HealthMap = Default::default();
+    let Ok(raw) = serde_json::from_str::<Value>(&std::fs::read_to_string(health_file(base)).unwrap_or_default()) else {
+        return out;
+    };
+    let Some(map) = raw.as_object() else { return out };
+    for (host, h) in map {
+        let Some(h) = h.as_object() else { continue };
+        let num = |k: &str| h.get(k).and_then(Value::as_u64).unwrap_or(0);
+        out.insert(
+            host.clone(),
+            HostHealth {
+                first_failure: num("first_failure"),
+                last_failure: num("last_failure"),
+                last_success: num("last_success"),
+                failures: num("failures") as usize,
+            },
+        );
+    }
+    out
+}
+
+/// Save every site's record, in the same owner-only way as the debrid credentials
+/// beside it. The file stays small (one line per site that ever answered), so it
+/// is rewritten whole; a failed save loses nothing but the record.
+pub fn save_health(base: &Path, health: &HealthMap) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir(base))?;
+    let mut hosts: Vec<&String> = health.keys().collect();
+    hosts.sort();
+    let mut map = serde_json::Map::new();
+    for host in hosts {
+        let h = &health[host];
+        map.insert(
+            host.clone(),
+            json!({
+                "first_failure": h.first_failure,
+                "last_failure": h.last_failure,
+                "last_success": h.last_success,
+                "failures": h.failures,
+            }),
+        );
+    }
+    let bytes = serde_json::to_vec(&Value::Object(map)).map_err(std::io::Error::other)?;
+    crate::secret::write_private(&health_file(base), &bytes)
+}
+
+/// Whether every site of one download option is sick: a copy with one healthy
+/// site left can still be had there, so only a copy with nowhere healthy to go
+/// is demoted.
+fn download_all_sick(d: &Download, health: &HealthMap, now: u64) -> bool {
+    let groups = groups(d);
+    !groups.is_empty() && groups.iter().all(|(h, _)| host_is_sick(health.get(h), now))
+}
+
 /// How usable one option is before sites or size are weighed: 0 has a group the launcher
 /// reads without a debrid key, 1 is debrid-only but a configured service takes it (the
 /// same "takes" test the installer uses), 2 is debrid-only with no service to unlock it.
@@ -688,16 +991,24 @@ fn download_tier(d: &Download, debrid_active: bool, hosters: &[String]) -> u8 {
 /// The order to try one game's download options in, best first, as indices into
 /// `downloads`. The core ranks; the window shows this order (and the first entry is the
 /// recommended one). Criteria, in order: usable without a key (or unlockable by the
-/// configured service) before debrid-only with no key; more distinct sites first; a
-/// known size before an unknown one; a newer upload date as a minor tiebreak; the
-/// source's own order last, so equal copies keep the order they arrived in.
-pub fn rank_downloads(downloads: &[Download], debrid_active: bool, hosters: &[String]) -> Vec<usize> {
+/// configured service) before debrid-only with no key; a copy with a healthy site
+/// before one whose every site is sick (`health`, when given — demoted inside its
+/// class only, never out of the list); more distinct sites first; a known size
+/// before an unknown one; a newer upload date as a minor tiebreak; the source's
+/// own order last, so equal copies keep the order they arrived in.
+pub fn rank_downloads_with_health(downloads: &[Download], debrid_active: bool, hosters: &[String], health: Option<&HealthMap>) -> Vec<usize> {
+    let now = now_secs();
     let mut order: Vec<usize> = (0..downloads.len()).collect();
     order.sort_by(|&a, &b| {
         let (x, y) = (&downloads[a], &downloads[b]);
         let tier = download_tier(x, debrid_active, hosters).cmp(&download_tier(y, debrid_active, hosters));
         if tier != std::cmp::Ordering::Equal {
             return tier;
+        }
+        let sick = |d: &Download| health.is_some_and(|h| download_all_sick(d, h, now));
+        let healthy = sick(x).cmp(&sick(y));
+        if healthy != std::cmp::Ordering::Equal {
+            return healthy;
         }
         let sites = download_sites(y).cmp(&download_sites(x));
         if sites != std::cmp::Ordering::Equal {
@@ -725,6 +1036,16 @@ pub struct Debrid {
     /// Real-Debrid's refresh token from the device sign-in, when it gave one. Files
     /// saved before it was kept read as empty here, like a missing field's default.
     pub refresh_token: String,
+    /// The app's client id and secret the sign-in carried (the id the player gave
+    /// at the device start, the secret when the token answer carried one): with
+    /// the refresh token, all three are what a renewal grant needs. Empty on
+    /// files saved before they were kept, and on a pasted API key.
+    pub client_id: String,
+    pub client_secret: String,
+    /// The data folder these credentials were read from, so a token renewed deep
+    /// inside `unlock` can be saved back by the same path that saved it first.
+    /// None for a service built by hand (tests).
+    pub dir: Option<PathBuf>,
 }
 
 fn debrid_file(base: &Path) -> PathBuf {
@@ -745,7 +1066,9 @@ pub fn debrid(base: &Path) -> Option<Debrid> {
     }
     // Kept in the same owner-only file, not sealed apart.
     let refresh_token = raw.get("refresh_token").and_then(Value::as_str).unwrap_or("").to_string();
-    Some(Debrid { service, key, refresh_token })
+    let client_id = raw.get("client_id").and_then(Value::as_str).unwrap_or("").to_string();
+    let client_secret = raw.get("client_secret").and_then(Value::as_str).unwrap_or("").to_string();
+    Some(Debrid { service, key, refresh_token, client_id, client_secret, dir: Some(base.to_path_buf()) })
 }
 
 pub fn set_debrid(base: &Path, service: &str, key: &str) -> std::io::Result<()> {
@@ -753,10 +1076,17 @@ pub fn set_debrid(base: &Path, service: &str, key: &str) -> std::io::Result<()> 
 }
 
 /// Save the service, its key, and the refresh token the sign-in gave ("" when it gave
-/// none). Clearing it (no service or no key) also forgets the sealed secret itself, so
-/// removing the file is not the only thing standing between the key and whoever reads
-/// the credential store next.
+/// none), with no client credentials kept.
 pub fn set_debrid_with_refresh(base: &Path, service: &str, key: &str, refresh_token: &str) -> std::io::Result<()> {
+    set_debrid_full(base, service, key, refresh_token, "", "")
+}
+
+/// Save the service, its key, the refresh token the sign-in gave ("" when it gave
+/// none), and the client id/secret a renewal will need ("" when the sign-in
+/// carried none). Clearing it (no service or no key) also forgets the sealed
+/// secret itself, so removing the file is not the only thing standing between
+/// the key and whoever reads the credential store next.
+pub fn set_debrid_full(base: &Path, service: &str, key: &str, refresh_token: &str, client_id: &str, client_secret: &str) -> std::io::Result<()> {
     if service.is_empty() || key.is_empty() {
         crate::secret::forget_in("debrid");
         let _ = std::fs::remove_file(debrid_file(base));
@@ -766,7 +1096,7 @@ pub fn set_debrid_with_refresh(base: &Path, service: &str, key: &str, refresh_to
     // The key goes where the project keeps its other secrets: the OS credential store when
     // there is one, else a file only its owner can read. It's never in the settings file.
     let kept = crate::secret::seal_in("debrid", key).unwrap_or_else(|| key.to_string());
-    let bytes = serde_json::to_vec(&json!({"service": service, "key": kept, "refresh_token": refresh_token})).map_err(std::io::Error::other)?;
+    let bytes = serde_json::to_vec(&json!({"service": service, "key": kept, "refresh_token": refresh_token, "client_id": client_id, "client_secret": client_secret})).map_err(std::io::Error::other)?;
     crate::secret::write_private(&debrid_file(base), &bytes)
 }
 
@@ -932,8 +1262,9 @@ pub fn rd_token(v: &Value) -> Result<Option<(String, String)>, Error> {
 }
 
 /// The client credentials a token answer also carries, when it carries any ("", "" when
-/// it doesn't). The device flow's answers are the only place the launcher ever sees them;
-/// nothing here is stored or used to renew a token yet — see `can_refresh`.
+/// it doesn't). The device flow's answers are the only place the launcher ever sees the
+/// secret; the sign-in keeps what it carried beside the refresh token (see
+/// `set_debrid_full`), which is what `can_refresh` and a renewal in `unlock` use.
 pub fn rd_client_credentials(v: &Value) -> (String, String) {
     let id = v.get("client_id").and_then(Value::as_str).unwrap_or("");
     let secret = v.get("client_secret").and_then(Value::as_str).unwrap_or("");
@@ -945,6 +1276,17 @@ pub fn rd_client_credentials(v: &Value) -> (String, String) {
 /// the token is only kept (and reported as kept), never presented anywhere.
 pub fn can_refresh(refresh_token: &str, client_id: &str, client_secret: &str) -> bool {
     !refresh_token.is_empty() && !client_id.is_empty() && !client_secret.is_empty()
+}
+
+/// A renewal's answer as the new pair to keep: the access token it gave, and the
+/// refresh token it carried — or the old one, when it carried none (a service is
+/// free not to rotate it, and losing the only refresh token over that would
+/// strand the sign-in). Read through `rd_token`, so both answers mean the same.
+pub fn rd_refreshed_token(v: &Value, old_refresh: &str) -> Result<(String, String), Error> {
+    match rd_token(v)? {
+        Some((access, refresh)) => Ok((access, if refresh.is_empty() { old_refresh.to_string() } else { refresh })),
+        None => Err(Error::Msg("Real-Debrid: no new token given.".into())),
+    }
 }
 
 /// The sites a service takes right now, from the service itself. An empty list when it can't
@@ -969,25 +1311,76 @@ pub async fn hosters(http: &reqwest::Client, d: &Debrid) -> Result<Vec<String>, 
     Ok(hosters_of(&d.service, &v))
 }
 
+/// One Real-Debrid unrestrict call with `key`: the direct link, or the HTTP code
+/// with the error said in the player's words — the code travels with it because
+/// a 401 is the one answer a renewal may fix, and the caller decides that once.
+async fn rd_unrestrict(http: &reqwest::Client, service: &str, key: &str, uri: &str) -> Result<String, (u16, Error)> {
+    let resp = http
+        .post("https://api.real-debrid.com/rest/1.0/unrestrict/link")
+        .bearer_auth(key)
+        .form(&[("link", uri)])
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(|e| (0, Error::Msg(debrid_reason(service, 0, "", &redact_apikey(&format!("couldn't connect ({e})"), key)))))?;
+    let code = resp.status().as_u16();
+    let v: Value = resp.json().await.unwrap_or(Value::Null);
+    if !(200..300).contains(&code) {
+        let msg = v.get("error").and_then(Value::as_str).unwrap_or("");
+        return Err((code, Error::Msg(debrid_reason(service, code, "", msg))));
+    }
+    rd_link(&v).map_err(|e| (code, e))
+}
+
+/// Renew Real-Debrid's access token once, with the stored refresh token and
+/// client credentials: the new pair to keep (see `rd_refreshed_token`).
+async fn rd_renew(http: &reqwest::Client, d: &Debrid) -> Result<(String, String), Error> {
+    let resp = http
+        .post("https://api.real-debrid.com/oauth/v2/token")
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", d.refresh_token.as_str()),
+            ("client_id", d.client_id.as_str()),
+            ("client_secret", d.client_secret.as_str()),
+        ])
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(|e| Error::Msg(debrid_reason(&d.service, 0, "", &redact_apikey(&format!("couldn't connect ({e})"), &d.key))))?;
+    let code = resp.status().as_u16();
+    let v: Value = resp.json().await.unwrap_or(Value::Null);
+    if !(200..300).contains(&code) {
+        let msg = v.get("error").and_then(Value::as_str).unwrap_or("");
+        return Err(Error::Msg(debrid_reason(&d.service, code, "", msg)));
+    }
+    rd_refreshed_token(&v, &d.refresh_token)
+}
+
 /// The direct link a debrid service gives for one, or why it didn't.
 pub async fn unlock(http: &reqwest::Client, d: &Debrid, uri: &str) -> Result<String, Error> {
     match d.service.as_str() {
         "realdebrid" => {
-            let resp = http
-                .post("https://api.real-debrid.com/rest/1.0/unrestrict/link")
-                .bearer_auth(&d.key)
-                .form(&[("link", uri)])
-                .timeout(Duration::from_secs(30))
-                .send()
-                .await
-                .map_err(|e| Error::Msg(debrid_reason(&d.service, 0, "", &redact_apikey(&format!("couldn't connect ({e})"), &d.key))))?;
-            let code = resp.status().as_u16();
-            let v: Value = resp.json().await.unwrap_or(Value::Null);
-            if !(200..300).contains(&code) {
-                let msg = v.get("error").and_then(Value::as_str).unwrap_or("");
-                return Err(Error::Msg(debrid_reason(&d.service, code, "", msg)));
+            match rd_unrestrict(http, &d.service, &d.key, uri).await {
+                Ok(link) => Ok(link),
+                Err((code, e)) => {
+                    // A refused key may only be an expired access token: when the
+                    // sign-in kept everything a renewal needs, try exactly one
+                    // (never a loop — a second refusal is the player's key to fix
+                    // in Settings, as the error already says), save the new pair
+                    // where the old one came from, and play the call once more.
+                    // Without all three pieces — or when the renewal itself fails
+                    // — the refusal stands as it always answered.
+                    if code == 401 && can_refresh(&d.refresh_token, &d.client_id, &d.client_secret) {
+                        if let Ok((new_key, new_refresh)) = rd_renew(http, d).await {
+                            if let Some(base) = &d.dir {
+                                let _ = set_debrid_full(base, &d.service, &new_key, &new_refresh, &d.client_id, &d.client_secret);
+                            }
+                            return rd_unrestrict(http, &d.service, &new_key, uri).await.map_err(|(_, e)| e);
+                        }
+                    }
+                    Err(e)
+                }
             }
-            rd_link(&v)
         }
         "alldebrid" => {
             let resp = http
@@ -1452,7 +1845,9 @@ pub async fn resolve_with_debrid(http: &reqwest::Client, debrid: Option<&Debrid>
 /// has it: a magnet's wait checks it between polls, so cancelling that install stops
 /// the wait too. A magnet goes to `unlock_magnet`, never to `unlock` (unrestrict/
 /// link expects a hoster page, and would only fail on a magnet). Without a debrid
-/// service a magnet keeps the error that says one is needed.
+/// service a magnet keeps the error that says one is needed. A `.torrent` file
+/// link is downloaded once (bounded) and read into its magnet first, then takes
+/// that same road; without a service it keeps the error that says so.
 pub async fn resolve_with_debrid_cancellable(http: &reqwest::Client, debrid: Option<&Debrid>, hosters: &[String], uri: &str, cancel: Option<&AtomicBool>) -> Result<Vec<String>, Error> {
     if is_magnet(uri) {
         return match debrid {
@@ -1461,7 +1856,16 @@ pub async fn resolve_with_debrid_cancellable(http: &reqwest::Client, debrid: Opt
         };
     }
     if is_torrent_url(uri) {
-        return Err(torrent_file_error());
+        // A .torrent file becomes its magnet link first, then takes the magnet's
+        // road to the service. Without a service there is no road: the error
+        // says what is needed (its magnet link, or a debrid service).
+        return match debrid {
+            Some(d) => {
+                let magnet = torrent_magnet_from_url(http, uri).await?;
+                unlock_magnet(http, d, &magnet, cancel).await
+            }
+            None => Err(torrent_file_error()),
+        };
     }
     let order = resolve_order(uri, debrid.is_some(), hosters, false);
     if order.is_empty() {
@@ -1485,6 +1889,66 @@ pub async fn resolve_with_debrid_cancellable(http: &reqwest::Client, debrid: Opt
         return Err(debrid_err.expect("debrid-only link was tried through the service"));
     }
     Err(native_err.or(debrid_err).expect("a tried method failed"))
+}
+
+/// How many files one MediaFire folder link may give: a folder shared by
+/// somebody else must not turn one install into an unbounded crawl.
+const MF_MAX_FILES: usize = 50;
+
+/// MediaFire's download link on one file page: the `href="https://download…`
+/// (or `http://download…`) the page offers. Pure, so a folder's every file page
+/// is read the same way the single-file link always was.
+fn mediafire_direct(page: &str) -> Option<String> {
+    for prefix in ["https://download", "http://download"] {
+        let needle = format!("href=\"{prefix}");
+        if let Some(i) = page.find(&needle) {
+            let rest = &page[i + 6..];
+            let url = rest[..rest.find('"').unwrap_or(0)].to_string();
+            if !url.is_empty() {
+                return Some(url);
+            }
+        }
+    }
+    None
+}
+
+/// The individual file links of a MediaFire folder page, in page order and
+/// deduplicated (a folder page names each file more than once), capped at
+/// `MF_MAX_FILES`. Links arrive absolute (`https://www.mediafire.com/file/…`)
+/// or site-relative (`/file/…`); both become absolute page links. Pure: the
+/// caller fetches each page and keeps the ones that answer.
+pub fn mediafire_folder_links(html: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let mut rest = html;
+    while let Some(i) = rest.find("href=") {
+        let after = &rest[i + 5..];
+        let quote = after.chars().next().unwrap_or('"');
+        if quote != '"' && quote != '\'' {
+            rest = after;
+            continue;
+        }
+        let Some(end) = after[1..].find(quote) else { break };
+        let val = &after[1..1 + end];
+        let link = if val.starts_with("//") && val.contains("mediafire.com/file/") {
+            Some(format!("https:{val}"))
+        } else if val.starts_with("/file/") {
+            Some(format!("https://www.mediafire.com{val}"))
+        } else if val.contains("mediafire.com/file/") {
+            Some(if val.starts_with("http") { val.to_string() } else { format!("https://{val}") })
+        } else {
+            None
+        };
+        if let Some(link) = link.map(|l| l.replace("&amp;", "&")) {
+            if !out.contains(&link) {
+                out.push(link);
+                if out.len() >= MF_MAX_FILES {
+                    break;
+                }
+            }
+        }
+        rest = &after[1 + end + 1..];
+    }
+    out
 }
 
 /// PixelDrain's list answer as one direct link per file, in the order it lists them.
@@ -1527,13 +1991,34 @@ pub async fn resolve_all(http: &reqwest::Client, uri: &str) -> Result<Vec<String
     }
     if low.contains("mediafire.com/") {
         let page = http.get(uri).timeout(Duration::from_secs(20)).send().await.map_err(|e| Error::Msg(format!("MediaFire: {e}")))?.text().await.unwrap_or_default();
-        let direct = ["https://download", "http://download"].iter().find_map(|_| {
-            page.find("href=\"https://download").map(|i| {
-                let rest = &page[i + 6..];
-                rest[..rest.find('"').unwrap_or(0)].to_string()
-            })
-        });
-        let direct = direct.ok_or_else(|| Error::Msg("MediaFire didn't give a download link (the file may be gone).".into()))?;
+        if low.contains("/folder/") {
+            // A folder page names its files but downloads none itself: read each
+            // file's page for its own download link, as a single-file link does.
+            // One file that won't answer loses only itself — the folder still
+            // gives the files that did, unless none did.
+            let files = mediafire_folder_links(&page);
+            if files.is_empty() {
+                return Err(Error::Msg("That MediaFire folder has no file the launcher can find.".into()));
+            }
+            let mut links = vec![];
+            for f in &files {
+                let Ok(fpage) = http.get(f).timeout(Duration::from_secs(20)).send().await else {
+                    continue;
+                };
+                if !fpage.status().is_success() {
+                    continue;
+                }
+                let text = fpage.text().await.unwrap_or_default();
+                if let Some(direct) = mediafire_direct(&text) {
+                    links.push(direct);
+                }
+            }
+            if links.is_empty() {
+                return Err(Error::Msg("MediaFire didn't give a download link for any file in that folder (the files may be gone).".into()));
+            }
+            return Ok(links);
+        }
+        let direct = mediafire_direct(&page).ok_or_else(|| Error::Msg("MediaFire didn't give a download link (the file may be gone).".into()))?;
         return Ok(vec![direct]);
     }
     if low.contains("gofile.io/d/") {
@@ -1945,7 +2430,7 @@ mod tests {
     async fn real_realdebrid_says_which_sites_it_takes() {
         let Ok(key) = std::env::var("RECOMPDECK_RD_KEY") else { return };
         let http = reqwest::Client::new();
-        let d = Debrid { service: "realdebrid".into(), key, refresh_token: String::new() };
+        let d = Debrid { service: "realdebrid".into(), key, refresh_token: String::new(), client_id: String::new(), client_secret: String::new(), dir: None };
         let list = hosters(&http, &d).await.unwrap();
         assert!(!list.is_empty());
     }
@@ -1955,7 +2440,7 @@ mod tests {
     async fn real_alldebrid_says_which_sites_it_takes() {
         let Ok(key) = std::env::var("RECOMPDECK_AD_KEY") else { return };
         let http = reqwest::Client::new();
-        let d = Debrid { service: "alldebrid".into(), key, refresh_token: String::new() };
+        let d = Debrid { service: "alldebrid".into(), key, refresh_token: String::new(), client_id: String::new(), client_secret: String::new(), dir: None };
         let list = hosters(&http, &d).await.unwrap();
         assert!(!list.is_empty());
     }
@@ -2068,14 +2553,14 @@ mod tests {
         let three_sites = dl("three sites", "1 GB", "2026-01-01", &[
             "https://pixeldrain.com/u/a", "https://gofile.io/d/b", "https://www.mediafire.com/file/c",
         ]);
-        assert_eq!(rank_downloads(&[ten_parts, three_sites], false, &[]), vec![1, 0]);
+        assert_eq!(rank_downloads_with_health(&[ten_parts, three_sites], false, &[], None), vec![1, 0]);
     }
 
     #[test]
     fn ranking_puts_a_native_copy_before_a_magnet_with_no_key() {
         let magnet = dl("magnet", "1 GB", "2026-01-01", &["magnet:?xt=urn:btih:abc"]);
         let native = dl("native", "1 GB", "2026-01-01", &["https://pixeldrain.com/u/a"]);
-        assert_eq!(rank_downloads(&[magnet, native], false, &[]), vec![1, 0]);
+        assert_eq!(rank_downloads_with_health(&[magnet, native], false, &[], None), vec![1, 0]);
     }
 
     #[test]
@@ -2085,28 +2570,28 @@ mod tests {
         ]);
         let native = dl("native", "1 GB", "2026-01-01", &["https://pixeldrain.com/u/a"]);
         let hosters = vec!["mega.nz".to_string(), "1fichier.com".to_string(), "rapidgator.net".to_string()];
-        assert_eq!(rank_downloads(&[debrid_only, native], true, &hosters), vec![1, 0]);
+        assert_eq!(rank_downloads_with_health(&[debrid_only, native], true, &hosters, None), vec![1, 0]);
     }
 
     #[test]
     fn ranking_keeps_the_first_copy_on_a_perfect_tie() {
         let first = dl("first", "1 GB", "2026-01-01", &["https://pixeldrain.com/u/a"]);
         let second = dl("second", "1 GB", "2026-01-01", &["https://pixeldrain.com/u/a"]);
-        assert_eq!(rank_downloads(&[first, second], false, &[]), vec![0, 1]);
+        assert_eq!(rank_downloads_with_health(&[first, second], false, &[], None), vec![0, 1]);
     }
 
     #[test]
     fn ranking_puts_a_known_size_before_an_unknown_one() {
         let unknown = dl("unknown size", "", "2026-01-01", &["https://pixeldrain.com/u/a"]);
         let known = dl("known size", "1.2 GB", "2026-01-01", &["https://pixeldrain.com/u/b"]);
-        assert_eq!(rank_downloads(&[unknown, known], false, &[]), vec![1, 0]);
+        assert_eq!(rank_downloads_with_health(&[unknown, known], false, &[], None), vec![1, 0]);
     }
 
     #[test]
     fn ranking_uses_the_upload_date_only_as_a_tiebreak() {
         let older = dl("older", "1 GB", "2024-01-01", &["https://pixeldrain.com/u/a"]);
         let newer = dl("newer", "1 GB", "2026-06-01", &["https://pixeldrain.com/u/b"]);
-        assert_eq!(rank_downloads(&[older, newer], false, &[]), vec![1, 0]);
+        assert_eq!(rank_downloads_with_health(&[older, newer], false, &[], None), vec![1, 0]);
     }
 
     #[test]
@@ -2337,10 +2822,219 @@ mod tests {
         assert!(ad_magnet_files(&json!({"data": {}})).is_empty());
     }
 
+    #[test]
+    fn a_site_with_two_recent_failures_after_its_last_success_is_sick() {
+        let h = HostHealth { first_failure: 900, last_failure: 1000, last_success: 800, failures: 2 };
+        assert!(host_is_sick(Some(&h), 1000 + 3600));
+    }
+
+    #[test]
+    fn one_failure_or_a_success_since_does_not_make_a_site_sick() {
+        let one = HostHealth { first_failure: 1000, last_failure: 1000, last_success: 0, failures: 1 };
+        assert!(!host_is_sick(Some(&one), 1000));
+        let recovered = HostHealth { first_failure: 900, last_failure: 1000, last_success: 1100, failures: 2 };
+        assert!(!host_is_sick(Some(&recovered), 1100));
+        assert!(!host_is_sick(None, 1000));
+    }
+
+    #[test]
+    fn failures_older_than_the_window_do_not_make_a_site_sick() {
+        let h = HostHealth { first_failure: 900, last_failure: 1000, last_success: 0, failures: 5 };
+        assert!(!host_is_sick(Some(&h), 1000 + 8 * 24 * 3600));
+    }
+
+    #[test]
+    fn recording_a_success_breaks_a_failure_streak() {
+        let mut health: HealthMap = Default::default();
+        record_health_failure(&mut health, "pixeldrain.com", 100);
+        record_health_failure(&mut health, "pixeldrain.com", 200);
+        assert_eq!(health["pixeldrain.com"].failures, 2);
+        assert_eq!(health["pixeldrain.com"].first_failure, 100);
+        record_health_success(&mut health, "pixeldrain.com", 300);
+        let h = &health["pixeldrain.com"];
+        assert_eq!((h.failures, h.last_success, h.last_failure), (0, 300, 0));
+        assert!(!host_is_sick(Some(h), 300));
+    }
+
+    #[test]
+    fn health_records_survive_a_save_and_read_and_a_bad_file_reads_as_none() {
+        let base = std::env::temp_dir().join(format!("recompdeck-health-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(load_health(&base).is_empty());
+        let mut health: HealthMap = Default::default();
+        record_health_failure(&mut health, "pixeldrain.com", 100);
+        record_health_failure(&mut health, "pixeldrain.com", 200);
+        record_health_success(&mut health, "gofile.io", 150);
+        save_health(&base, &health).unwrap();
+        let back = load_health(&base);
+        assert_eq!(back["pixeldrain.com"].failures, 2);
+        assert_eq!(back["pixeldrain.com"].last_failure, 200);
+        assert_eq!(back["gofile.io"].last_success, 150);
+        std::fs::write(health_file(&base), b"not json at all").unwrap();
+        assert!(load_health(&base).is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ranking_demotes_a_copy_whose_every_site_is_sick_inside_its_class() {
+        let now = now_secs();
+        let mut health: HealthMap = Default::default();
+        record_health_failure(&mut health, "pixeldrain.com", now - 100);
+        record_health_failure(&mut health, "pixeldrain.com", now - 50);
+        let sick = dl("sick", "1 GB", "2026-01-01", &["https://pixeldrain.com/u/abc"]);
+        let healthy = dl("ok", "1 GB", "2026-01-01", &["https://gofile.io/d/x"]);
+        // Same class, same sites, same size, same date: only the record differs.
+        assert_eq!(rank_downloads_with_health(&[sick.clone(), healthy.clone()], false, &[], Some(&health)), vec![1, 0]);
+        // No record given: the old order, untouched.
+        assert_eq!(rank_downloads_with_health(&[sick.clone(), healthy.clone()], false, &[], None), vec![0, 1]);
+    }
+
+    #[test]
+    fn ranking_keeps_a_sick_native_copy_before_a_debrid_only_one() {
+        let now = now_secs();
+        let mut health: HealthMap = Default::default();
+        record_health_failure(&mut health, "pixeldrain.com", now - 100);
+        record_health_failure(&mut health, "pixeldrain.com", now - 50);
+        let sick_native = dl("sick", "1 GB", "2026-01-01", &["https://pixeldrain.com/u/abc"]);
+        let magnet = dl("magnet", "1 GB", "2026-01-01", &["magnet:?xt=urn:btih:da39a3ee5e6b4b0d3255bfef95601890afd80709"]);
+        // Demotion never crosses class: sick-but-native still beats debrid-only.
+        assert_eq!(rank_downloads_with_health(&[magnet, sick_native], false, &[], Some(&health)), vec![1, 0]);
+    }
+
+    #[test]
+    fn a_copy_with_one_healthy_site_left_is_not_demoted() {
+        let now = now_secs();
+        let mut health: HealthMap = Default::default();
+        record_health_failure(&mut health, "pixeldrain.com", now - 100);
+        record_health_failure(&mut health, "pixeldrain.com", now - 50);
+        let mixed = dl("mixed", "1 GB", "2026-01-01", &["https://pixeldrain.com/u/abc", "https://gofile.io/d/x"]);
+        let healthy = dl("ok", "1 GB", "2026-01-01", &["https://gofile.io/d/y"]);
+        // Not every site is sick, so the two-site copy still wins on its sites.
+        assert_eq!(rank_downloads_with_health(&[mixed, healthy], false, &[], Some(&health)), vec![0, 1]);
+    }
+
+    #[test]
+    fn mediafire_folder_links_are_absolute_deduplicated_and_in_order() {
+        let html = r#"<a href="https://www.mediafire.com/file/abc123/game.zip/file">a</a>
+            <a href="/file/def456/part1.zip/file">b</a>
+            <a href="https://www.mediafire.com/file/abc123/game.zip/file">again</a>
+            <a href="https://www.mediafire.com/folder/xyz">the folder itself</a>
+            <a href='https://www.mediafire.com/file/ghi789/part2.zip/file'>c</a>"#;
+        assert_eq!(
+            mediafire_folder_links(html),
+            vec![
+                "https://www.mediafire.com/file/abc123/game.zip/file",
+                "https://www.mediafire.com/file/def456/part1.zip/file",
+                "https://www.mediafire.com/file/ghi789/part2.zip/file",
+            ]
+        );
+    }
+
+    #[test]
+    fn mediafire_folder_links_stop_at_the_cap() {
+        let mut html = String::new();
+        for i in 0..60 {
+            html.push_str(&format!(r#"<a href="/file/f{i}/x.zip/file">x</a>"#));
+        }
+        assert_eq!(mediafire_folder_links(&html).len(), MF_MAX_FILES);
+    }
+
+    fn torrent_info_bytes() -> Vec<u8> {
+        let mut info = b"d6:lengthi12345e4:name4:test12:piece lengthi16384e6:pieces20:".to_vec();
+        info.extend(0u8..20);
+        info.push(b'e');
+        info
+    }
+
+    #[test]
+    fn a_torrent_file_gives_its_magnet_with_the_tracker_encoded() {
+        // The info dict above, hand-built: its SHA-1 is the frozen constant python
+        // computed over those exact bytes (c5b82ced…e810739).
+        let mut data = b"d8:announce36:https://tracker.example.com/announce4:info".to_vec();
+        data.extend(torrent_info_bytes());
+        data.extend(b"7:created29:RecompDeck fixture 2026-00100e");
+        assert_eq!(
+            torrent_to_magnet(&data).as_deref(),
+            Some("magnet:?xt=urn:btih:c5b82ced7a225937d777e83161e6ad770e810739&tr=https%3A%2F%2Ftracker.example.com%2Fannounce")
+        );
+    }
+
+    #[test]
+    fn a_torrent_file_without_a_tracker_gives_a_plain_magnet() {
+        let mut data = b"d4:info".to_vec();
+        data.extend(torrent_info_bytes());
+        data.push(b'e');
+        assert_eq!(torrent_to_magnet(&data).as_deref(), Some("magnet:?xt=urn:btih:c5b82ced7a225937d777e83161e6ad770e810739"));
+    }
+
+    #[test]
+    fn something_that_is_no_torrent_file_gives_no_magnet() {
+        assert_eq!(torrent_to_magnet(b"not a torrent"), None);
+        assert_eq!(torrent_to_magnet(b"d4:spam4:eggse"), None);
+        assert_eq!(torrent_to_magnet(b"d8:announce3:foo"), None);
+    }
+
+    #[test]
+    fn a_renewed_token_pair_keeps_the_old_refresh_when_none_is_given() {
+        let rotated = json!({"access_token": "new", "refresh_token": "rotated"});
+        assert_eq!(rd_refreshed_token(&rotated, "old").unwrap(), ("new".into(), "rotated".into()));
+        let kept = json!({"access_token": "new"});
+        assert_eq!(rd_refreshed_token(&kept, "old").unwrap(), ("new".into(), "old".into()));
+        assert!(rd_refreshed_token(&json!({"error": "invalid_grant"}), "old").is_err());
+        assert!(rd_refreshed_token(&json!({}), "old").is_err());
+    }
+
+    #[test]
+    fn client_credentials_are_kept_and_an_old_file_reads_as_none() {
+        let base = std::env::temp_dir().join(format!("recompdeck-debrid-creds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        set_debrid_full(&base, "realdebrid", "a-key", "a-refresh", "an-app-id", "an-app-secret").unwrap();
+        let d = debrid(&base).unwrap();
+        assert_eq!((d.client_id.as_str(), d.client_secret.as_str()), ("an-app-id", "an-app-secret"));
+        assert!(can_refresh(&d.refresh_token, &d.client_id, &d.client_secret));
+        // A file saved before credentials were kept: refresh intact, credentials empty.
+        std::fs::write(debrid_file(&base), serde_json::to_vec(&json!({"service": "realdebrid", "key": "a-key", "refresh_token": "a-refresh"})).unwrap()).unwrap();
+        let d = debrid(&base).unwrap();
+        assert_eq!((d.refresh_token.as_str(), d.client_id.as_str(), d.client_secret.as_str()), ("a-refresh", "", ""));
+        set_debrid(&base, "", "").unwrap();
+        assert!(debrid(&base).is_none());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn entry_says_needs_debrid_only_when_every_copy_needs_one() {
+        let game = |downloads: Vec<Download>| Game {
+            id: "src-x".into(),
+            name: "Some Game".into(),
+            source: "Example".into(),
+            color: String::new(),
+            source_url: "https://example.com/list.json".into(),
+            downloads,
+        };
+        let magnet = dl("m", "", "", &["magnet:?xt=urn:btih:da39a3ee5e6b4b0d3255bfef95601890afd80709"]);
+        assert_eq!(entry(&game(vec![magnet.clone()]))["needsDebrid"], json!(true));
+        let native = dl("n", "", "", &["https://pixeldrain.com/u/abc"]);
+        assert_eq!(entry(&game(vec![magnet, native]))["needsDebrid"], json!(false));
+        let mixed = dl("x", "", "", &["https://mega.nz/file/a", "https://pixeldrain.com/u/abc"]);
+        assert_eq!(entry(&game(vec![mixed]))["needsDebrid"], json!(false));
+        assert_eq!(entry(&game(vec![]))["needsDebrid"], json!(false));
+    }
+
+    #[test]
+    fn only_a_busy_or_silent_server_is_worth_one_retry() {
+        assert!(is_transient_download_error("The site is getting too many downloads right now (error 429). Try again in a few minutes."));
+        assert!(is_transient_download_error("The site had a problem sending Pack.zip (error 503). That's on their side; try again in a bit."));
+        assert!(is_transient_download_error("example.com took too long to answer. Try again in a minute."));
+        assert!(is_transient_download_error("Couldn't reach example.com. Check your connection, or try again in a minute."));
+        assert!(!is_transient_download_error("The site doesn't have Pack.zip anymore (error 404)."));
+        assert!(!is_transient_download_error("The site won't send Pack.zip (error 403). It may need you signed in, or it isn't shared."));
+        assert!(!is_transient_download_error("Cancelled"));
+    }
+
     #[tokio::test]
     async fn a_cancelled_magnet_wait_answers_cancelled_without_asking() {
         let http = reqwest::Client::new();
-        let d = Debrid { service: "realdebrid".into(), key: "a-key".into(), refresh_token: String::new() };
+        let d = Debrid { service: "realdebrid".into(), key: "a-key".into(), refresh_token: String::new(), client_id: String::new(), client_secret: String::new(), dir: None };
         let cancel = AtomicBool::new(true);
         let err = unlock_magnet(&http, &d, "magnet:?xt=urn:btih:abc", Some(&cancel)).await.unwrap_err();
         assert!(matches!(err, Error::Cancelled));

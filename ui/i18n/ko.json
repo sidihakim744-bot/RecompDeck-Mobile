@@ -3929,5 +3929,22 @@
   "Use Your Downloaded Copy?": "다운로드한 복사본을 사용할까요?",
   "You already downloaded {name}. Use that copy for this game, or pick the files yourself.": "이미 {name}을(를) 다운로드했습니다. 이 게임에 그 복사본을 사용하거나 파일을 직접 선택하세요.",
   "Use the Copy You Downloaded": "다운로드한 복사본 사용",
-  "Pick Files Yourself": "파일 직접 선택"
+  "Pick Files Yourself": "파일 직접 선택",
+ "You can also add your own download sources later, in Settings → Download sources.": "You can also add your own download sources later, in Settings → Download sources.",
+ "Copy Support Info": "Copy Support Info",
+ "Ready to Download": "Ready to Download",
+ "Needs Debrid": "Needs Debrid",
+ "Keyboard Shortcuts": "Keyboard Shortcuts",
+ "Close a menu, or clear the search": "Close a menu, or clear the search",
+ "Bigger text": "Bigger text",
+ "Smaller text": "Smaller text",
+ "Default text size": "Default text size",
+ "Filter settings": "Filter settings",
+ "Largest First": "Largest First",
+ "Clear search": "Clear search",
+ "Open Downloads": "Open Downloads",
+ "From {source}": "From {source}",
+ "Catalog Address": "카탈로그 주소",
+ "Where the game list is downloaded from. Leave empty for the default. How long it stays fresh is in hours, from 1 to 168.": "게임 목록을 다운로드하는 위치입니다. 비워 두면 기본값을 사용합니다. 유효 기간은 1~168시간입니다.",
+ "Catalog Refresh (hours)": "카탈로그 새로고침(시간)"
 }

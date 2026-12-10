@@ -3930,5 +3930,22 @@
   "Use Your Downloaded Copy?": "استخدم نسختك المنزّلة؟",
   "You already downloaded {name}. Use that copy for this game, or pick the files yourself.": "لقد نزّلت {name} بالفعل. استخدم تلك النسخة لهذه اللعبة، أو اختر الملفات بنفسك.",
   "Use the Copy You Downloaded": "استخدم النسخة التي نزّلتها",
-  "Pick Files Yourself": "اختر الملفات بنفسك"
+  "Pick Files Yourself": "اختر الملفات بنفسك",
+ "You can also add your own download sources later, in Settings → Download sources.": "You can also add your own download sources later, in Settings → Download sources.",
+ "Copy Support Info": "Copy Support Info",
+ "Ready to Download": "Ready to Download",
+ "Needs Debrid": "Needs Debrid",
+ "Keyboard Shortcuts": "Keyboard Shortcuts",
+ "Close a menu, or clear the search": "Close a menu, or clear the search",
+ "Bigger text": "Bigger text",
+ "Smaller text": "Smaller text",
+ "Default text size": "Default text size",
+ "Filter settings": "Filter settings",
+ "Largest First": "Largest First",
+ "Clear search": "Clear search",
+ "Open Downloads": "Open Downloads",
+ "From {source}": "From {source}",
+ "Catalog Address": "عنوان الكتالوج",
+ "Where the game list is downloaded from. Leave empty for the default. How long it stays fresh is in hours, from 1 to 168.": "من أين يتم تنزيل قائمة الألعاب. اتركه فارغًا للافتراضي. كم ساعة تبقى جديدة، من 1 إلى 168.",
+ "Catalog Refresh (hours)": "تحديث الكتالوج (ساعات)"
 }

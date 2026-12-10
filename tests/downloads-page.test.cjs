@@ -133,7 +133,7 @@ function desktopPage(hist, library, more = {}) {
     updateBuildDue: (id) => (more.due || []).includes(id),
   });
   const consts = ['INFO_I', 'BUILT_I', 'BUILT_TIP', 'OPEN_I', 'CHEV_D', 'XS', 'when', 'clockOf', 'canPause'].map(topConst).join('\n');
-  const code = consts + topFn('latestPerGame') + topFn('dayOf') + topFn('withNewVer') + topFn('didWhat') + topFn('unpackStep') + topFn('progLabel') + topFn('progress') + topFn('buildsNow') + topFn('dlTitle') + topFn('checkedAgo') + topFn('checkAllState') + topBlock('CHECK_ALL_P') + topConst('checkAllIcon') + topFn('checkAllBtn') + topFn('pageDownloads');
+  const code = consts + topFn('latestPerGame') + topFn('dayOf') + topFn('withNewVer') + topFn('didWhat') + topFn('unpackStep') + topFn('progLabel') + topFn('progress') + topFn('buildsNow') + topFn('dlTitle') + topFn('dlFreeLine') + topFn('checkedAgo') + topFn('checkAllState') + topBlock('CHECK_ALL_P') + topConst('checkAllIcon') + topFn('checkAllBtn') + topFn('pageDownloads');
   vm.runInContext(code, c);
   return c.pageDownloads();
 }
@@ -417,6 +417,11 @@ test('no Built pill when the build was for another version', () => {
 
 test('no Built pill on a game that never built after an update', () => {
   assert.doesNotMatch(desktopPage(BUILT_HIST, {}), /scan-pill built/);
+});
+
+test('the Downloads header shows the free space when the core has told us', () => {
+  const html = desktopPage([], {}, { libs: [{ path: '/games', default: true, free: 12345 }] });
+  assert.match(html, /<p class="dl-free">12345 free<\/p>/);
 });
 
 test('the Downloads header has Check for Updates, with when the games were last looked at', () => {

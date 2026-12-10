@@ -3929,5 +3929,22 @@
   "Use Your Downloaded Copy?": "Użyć pobranej kopii?",
   "You already downloaded {name}. Use that copy for this game, or pick the files yourself.": "Pobrałeś już {name}. Użyj tej kopii dla tej gry albo wybierz pliki samodzielnie.",
   "Use the Copy You Downloaded": "Użyj pobranej kopii",
-  "Pick Files Yourself": "Wybierz pliki samodzielnie"
+  "Pick Files Yourself": "Wybierz pliki samodzielnie",
+ "You can also add your own download sources later, in Settings → Download sources.": "You can also add your own download sources later, in Settings → Download sources.",
+ "Copy Support Info": "Copy Support Info",
+ "Ready to Download": "Ready to Download",
+ "Needs Debrid": "Needs Debrid",
+ "Keyboard Shortcuts": "Keyboard Shortcuts",
+ "Close a menu, or clear the search": "Close a menu, or clear the search",
+ "Bigger text": "Bigger text",
+ "Smaller text": "Smaller text",
+ "Default text size": "Default text size",
+ "Filter settings": "Filter settings",
+ "Largest First": "Largest First",
+ "Clear search": "Clear search",
+ "Open Downloads": "Open Downloads",
+ "From {source}": "From {source}",
+ "Catalog Address": "Adres katalogu",
+ "Where the game list is downloaded from. Leave empty for the default. How long it stays fresh is in hours, from 1 to 168.": "Skąd pobierana jest lista gier. Pozostaw puste, aby użyć domyślnego. Jak długo lista pozostaje aktualna, w godzinach, od 1 do 168.",
+ "Catalog Refresh (hours)": "Odświeżanie katalogu (godziny)"
 }
