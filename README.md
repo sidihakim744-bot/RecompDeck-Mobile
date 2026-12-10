@@ -127,11 +127,10 @@ and lists the phone's other apps so you can add one as well.
 - **Games are their own apps.** The launcher does not set an Android game up
   from the inside — no Game Settings, no checks of the PC's parts. Play opens
   the game, and the game asks for what it needs itself.
-- **Identity in transition.** The Tauri configuration identifier is
-  `com.recompdeck.mobile`, but the generated Android project's applicationId
-  is still `com.recompdeck.app` until the coordinated regeneration is done.
-  Do not read the new identifier as a promise that the APK's identity has
-  already changed.
+- **Identity.** The APK keeps the `com.recompdeck.app` package id for now
+  (the same as the desktop Android build), so it replaces that app when
+  installed instead of sitting beside it. Renaming the mobile fork to its
+  own package id is a later, coordinated step.
 
 ## Build the APK
 
