@@ -1,6 +1,6 @@
 [package]
 name = "recompdeck"
-version = "0.95.0-beta.7"
+version = "1.0.0"
 description = "RecompDeck: recompiled and decompiled PC games"
 authors = ["Ripalda"]
 license = "GPL-3.0-or-later"
