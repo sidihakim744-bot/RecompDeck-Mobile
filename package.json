@@ -1,6 +1,6 @@
 {
   "name": "recompdeck",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "Recompiled and decompiled PC games: find, install, update and play them from each developer's own GitHub.",
   "license": "GPL-3.0-or-later",
