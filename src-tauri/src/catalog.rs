@@ -1934,6 +1934,76 @@ pub fn update_for<'a>(rels: &'a [Release], installed: &str, builds: impl Fn(&Rel
     (!older).then_some(r)
 }
 
+/// This launcher's own repo, where its releases are published: besides version.json, the
+/// place a newer RecompDeck can be found. Keep in step with SELF_REPO in ui/app.js, which
+/// reads the same repo for the changelog: the two naming different repos would let the
+/// changelog and the update check disagree about what our own releases are.
+pub(crate) const SELF_REPO: &str = "sidihakim744-bot/RecompDeck-Mobile";
+
+/// Our newest GitHub release as the flat entry the launcher's self-update reads
+/// (`version`/`url`/`sha256`/`size`/`min`, the keys a version.json platform entry carries):
+/// the release `latest_for` picks for `current`, and its asset for `os`/`arch`. None when
+/// that release has no usable file for this platform.
+///
+/// `sha256` is the bare hex digest, not the `sha256:` form an Asset carries: version.json
+/// entries hold the bare hex, and the checks that consume them (the AppImage update's
+/// 64-hex test, the Windows and Mac download checks) compare against that bare form. A
+/// digest `clean_digest` rejects is left out entirely, as on a platform entry with none.
+pub fn self_update_entry(rels: &[Release], current: &str, os: &str, arch: &str) -> Option<Value> {
+    let rel = latest_for(rels, current)?;
+    let version = rel.tag_name.trim().trim_start_matches(['v', 'V']);
+    if version.is_empty() {
+        return None;
+    }
+    let files: Vec<&Asset> = rel.assets.iter().filter(|a| github_asset_url(&a.browser_download_url)).collect();
+    let find = |pred: &dyn Fn(&Asset) -> bool| files.iter().copied().find(|a| pred(a));
+    let lower = |a: &Asset| a.name.to_ascii_lowercase();
+    let ends = |a: &Asset, suffix: &str| lower(a).ends_with(suffix);
+    let has = |a: &Asset, word: &str| lower(a).contains(word);
+    let x64_pc = matches!(arch, "x64" | "x86_64" | "amd64");
+    let arm_pc = matches!(arch, "arm64" | "aarch64");
+    let x64_file = |a: &Asset| has(a, "x64") || has(a, "x86_64") || has(a, "amd64");
+    let arm_file = |a: &Asset| has(a, "aarch64") || has(a, "arm64");
+    let asset = match os {
+        "windows" => {
+            let setup = |a: &Asset| ends(a, "-setup.exe");
+            if x64_pc {
+                find(&|a| setup(a) && x64_file(a)).or_else(|| find(&setup))
+            } else {
+                find(&setup)
+            }
+        }
+        "linux" => find(&|a| ends(a, ".appimage")).or_else(|| find(&|a| ends(a, ".deb"))),
+        "macos" => {
+            let dmg = |a: &Asset| ends(a, ".dmg");
+            let universal = |a: &Asset| dmg(a) && has(a, "universal");
+            if arm_pc {
+                find(&|a| dmg(a) && arm_file(a)).or_else(|| find(&universal))
+            } else if x64_pc {
+                find(&|a| dmg(a) && x64_file(a)).or_else(|| find(&universal))
+            } else {
+                find(&universal)
+            }
+        }
+        "android" => {
+            let apk = |a: &Asset| ends(a, ".apk");
+            find(&|a| apk(a) && arm_file(a)).or_else(|| find(&apk))
+        }
+        _ => None,
+    }?;
+    let digest = asset.digest.as_deref().map(|d| Value::String(d.to_string()));
+    let sha256 = clean_digest(digest.as_ref()).map(|d| d.strip_prefix("sha256:").unwrap_or(&d).to_string());
+    let mut entry = serde_json::Map::new();
+    entry.insert("version".into(), Value::String(version.to_string()));
+    entry.insert("url".into(), Value::String(asset.browser_download_url.clone()));
+    if let Some(sha) = sha256 {
+        entry.insert("sha256".into(), Value::String(sha));
+    }
+    entry.insert("size".into(), Value::from(asset.size));
+    entry.insert("min".into(), Value::String(String::new()));
+    Some(Value::Object(entry))
+}
+
 /// One app's entry in the catalog, by id.
 pub fn app<'a>(cat: &'a Value, id: &str) -> Option<&'a Value> {
     cat.get("apps")?.as_array()?.iter().find(|a| a.get("id").and_then(Value::as_str) == Some(id))
@@ -2861,6 +2931,101 @@ mod tests {
         assert_eq!(latest(&[r("v3", false, true), r("v2", true, false), r("v1", false, false)]).unwrap().tag_name, "v1");
         assert_eq!(latest(&[r("v2", true, false)]).unwrap().tag_name, "v2");
         assert!(latest(&[r("v2", false, true)]).is_none());
+    }
+
+    fn update_asset(name: &str, size: u64, digest: Option<String>) -> Asset {
+        let url = format!("https://github.com/sidihakim744-bot/RecompDeck-Mobile/releases/download/v9.9.9/{name}");
+        Asset { name: name.into(), size, digest, browser_download_url: url, url: None }
+    }
+
+    fn update_rels(assets: Vec<Asset>) -> Vec<Release> {
+        vec![Release { tag_name: "v9.9.9".into(), name: None, published_at: None, prerelease: false, draft: false, body: None, html_url: None, assets, project_id: None }]
+    }
+
+    #[test]
+    fn a_windows_self_update_prefers_the_x64_setup_exe() {
+        let rels = update_rels(vec![
+            update_asset("RecompDeck_9.9.9-setup.exe", 10, None),
+            update_asset("RecompDeck_9.9.9_x64-setup.exe", 20, None),
+        ]);
+        for arch in ["x64", "x86_64"] {
+            let entry = self_update_entry(&rels, "1.0.9", "windows", arch).unwrap();
+            assert!(entry["url"].as_str().unwrap().ends_with("_x64-setup.exe"), "{arch}: {entry}");
+            assert_eq!(entry["version"], "9.9.9");
+            assert_eq!(entry["size"], 20);
+            assert_eq!(entry["min"], "");
+        }
+    }
+
+    #[test]
+    fn a_linux_self_update_prefers_the_appimage_over_the_deb() {
+        let rels = update_rels(vec![
+            update_asset("RecompDeck_9.9.9_amd64.deb", 10, None),
+            update_asset("RecompDeck_9.9.9_amd64.AppImage", 20, None),
+        ]);
+        let entry = self_update_entry(&rels, "1.0.9", "linux", "x64").unwrap();
+        assert!(entry["url"].as_str().unwrap().ends_with(".AppImage"), "{entry}");
+    }
+
+    #[test]
+    fn a_macos_self_update_takes_its_own_dmg_or_a_universal_one() {
+        let rels = update_rels(vec![
+            update_asset("RecompDeck_9.9.9_x64.dmg", 10, None),
+            update_asset("RecompDeck_9.9.9_universal.dmg", 15, None),
+            update_asset("RecompDeck_9.9.9_aarch64.dmg", 20, None),
+        ]);
+        let arm = self_update_entry(&rels, "1.0.9", "macos", "arm64").unwrap();
+        assert!(arm["url"].as_str().unwrap().ends_with("_aarch64.dmg"), "{arm}");
+        let uni = update_rels(vec![
+            update_asset("RecompDeck_9.9.9_aarch64.dmg", 20, None),
+            update_asset("RecompDeck_9.9.9_universal.dmg", 15, None),
+        ]);
+        let x64 = self_update_entry(&uni, "1.0.9", "macos", "x64").unwrap();
+        assert!(x64["url"].as_str().unwrap().ends_with("_universal.dmg"), "{x64}");
+    }
+
+    #[test]
+    fn an_android_self_update_prefers_the_arm64_apk() {
+        let rels = update_rels(vec![
+            update_asset("RecompDeck_9.9.9_x86.apk", 10, None),
+            update_asset("RecompDeck_9.9.9_arm64.apk", 20, None),
+        ]);
+        let entry = self_update_entry(&rels, "1.0.9", "android", "arm64").unwrap();
+        assert!(entry["url"].as_str().unwrap().ends_with("_arm64.apk"), "{entry}");
+    }
+
+    #[test]
+    fn a_self_update_with_no_asset_for_this_platform_is_none() {
+        let rels = update_rels(vec![
+            update_asset("RecompDeck_9.9.9_x64-setup.exe", 10, None),
+            update_asset("RecompDeck_9.9.9_aarch64.dmg", 10, None),
+        ]);
+        // No Linux file in the release, an x86_64 Mac has no dmg of its own, unknown OS.
+        assert!(self_update_entry(&rels, "1.0.9", "linux", "x64").is_none());
+        assert!(self_update_entry(&rels, "1.0.9", "macos", "x64").is_none());
+        assert!(self_update_entry(&rels, "1.0.9", "plan9", "x64").is_none());
+    }
+
+    #[test]
+    fn a_self_update_asset_over_plain_http_is_rejected() {
+        let mut plain = update_asset("RecompDeck_9.9.9_x64-setup.exe", 10, None);
+        plain.browser_download_url = "http://github.com/sidihakim744-bot/RecompDeck-Mobile/releases/download/v9.9.9/RecompDeck_9.9.9_x64-setup.exe".into();
+        let rels = update_rels(vec![plain]);
+        assert!(self_update_entry(&rels, "1.0.9", "windows", "x64").is_none());
+    }
+
+    #[test]
+    fn a_malformed_digest_leaves_the_sha256_out_of_the_self_update_entry() {
+        let rels = update_rels(vec![update_asset("RecompDeck_9.9.9_x64-setup.exe", 10, Some("sha256:not-a-digest".into()))]);
+        let entry = self_update_entry(&rels, "1.0.9", "windows", "x64").unwrap();
+        assert!(entry.get("sha256").is_none(), "{entry}");
+    }
+
+    #[test]
+    fn a_valid_digest_enters_the_self_update_entry_as_bare_hex() {
+        let rels = update_rels(vec![update_asset("RecompDeck_9.9.9_x64-setup.exe", 10, Some(format!("sha256:{}", "A".repeat(64))))]);
+        let entry = self_update_entry(&rels, "1.0.9", "windows", "x64").unwrap();
+        assert_eq!(entry["sha256"], "a".repeat(64));
     }
 
     #[test]

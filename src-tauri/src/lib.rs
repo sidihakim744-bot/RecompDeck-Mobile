@@ -10641,17 +10641,48 @@ async fn launcher_notes(st: State<'_, App>) -> Res<Value> {
     Ok(version_json(&st, LAUNCHER_CHECK_EVERY, false).await.unwrap_or(Value::Null))
 }
 
-/// A newer RecompDeck, if there is one. Read from the copy on disk when it's younger than
-/// `max_age` seconds.
+/// Which of the two offers stands: the one with the higher version. On a tie the
+/// version.json entry stays, as it is the established offer (its `min` can make an update
+/// required, which a GitHub entry never carries).
+fn newer_launcher_candidate(site: Option<Value>, github: Option<Value>) -> Option<Value> {
+    match (site, github) {
+        (Some(site), Some(github)) => {
+            let site_newer_or_tied = version_key(str_of(&site, "version")) >= version_key(str_of(&github, "version"));
+            if site_newer_or_tied {
+                Some(site)
+            } else {
+                Some(github)
+            }
+        }
+        (site, github) => site.or(github),
+    }
+}
+
+/// Our newest GitHub release for this platform, as a flat entry, or None when it can't be
+/// read: our releases come through the per-project cache (`releases_within`, the site's
+/// gh.php then GitHub itself), and a failure there (offline, rate-limited) leaves the
+/// version.json offer standing alone, exactly as before this check existed.
+async fn github_launcher_entry(st: &App, max_age: u64) -> Option<Value> {
+    let fetched = catalog::releases_within(&st.http, &st.dir, catalog::SELF_REPO, max_age).await.ok()?;
+    let rels: Vec<Release> = serde_json::from_value(fetched.data).ok()?;
+    catalog::self_update_entry(&rels, env!("CARGO_PKG_VERSION"), assets::os_now(), assets::arch_now())
+}
+
+/// A newer RecompDeck, if there is one: the newer of the version.json offer for this
+/// platform and our newest GitHub release for it. version.json alone would only ever offer
+/// the upstream project's builds, never ours. Read from the copies on disk when they're
+/// younger than `max_age` seconds.
 pub(crate) async fn newer_launcher(st: &App, max_age: u64, player: bool) -> Option<Value> {
     // A Flatpak is updated by Flatpak (from wherever it was installed), and a Nix install by Nix,
     // never by the launcher itself.
     if flatpak::sandboxed() || nix_managed() {
         return None;
     }
-    let v = version_json(st, max_age, player).await?;
+    let (os, arch) = (assets::os_now(), assets::arch_now());
     // Each non-Windows platform needs its own published build; never offer another OS's update.
-    let v = launcher_platform_entry(&v, assets::os_now(), assets::arch_now()).unwrap_or(Value::Null);
+    let site = version_json(st, max_age, player).await.and_then(|v| launcher_platform_entry(&v, os, arch));
+    let github = github_launcher_entry(st, max_age).await;
+    let v = newer_launcher_candidate(site, github)?;
     let newest = str_of(&v, "version").to_string();
     let mut v = v;
     // Older than the list's "min": the update isn't optional any more.
@@ -11599,10 +11630,11 @@ async fn update_launcher_inner(app: &AppHandle, st: &App, _big_picture: Option<b
     if nix_managed() {
         return Err(Error::Msg("RecompDeck updates through Nix. Update the flake input (nix flake update) or nixpkgs, then rebuild.".into()));
     }
-    let v = version_json(&st, 600, true).await.ok_or_else(|| Error::Net("Can't reach recomplauncher.com right now. Try again in a bit.".into()))?;
+    // The same candidate the offer was made from (site manifest or this repository's releases,
+    // whichever is newer): downloading from the manifest alone would miss our own releases.
+    let v = newer_launcher(st, 600, true).await.ok_or_else(|| Error::Net("Can't check for updates right now. Try again in a bit.".into()))?;
     let page = format!("{}/download", net::SITE);
     // On Linux an AppImage replaces itself; anything else (a .deb) opens the download page.
-    let v = launcher_platform_entry(&v, assets::os_now(), assets::arch_now()).unwrap_or(Value::Null);
     #[cfg(target_os = "linux")]
     if let Some(target) = std::env::var_os("APPIMAGE") {
         // An AppImage reports missing/invalid metadata in the launcher and can be retried there.
@@ -16085,6 +16117,35 @@ mod tests {
         assert_eq!(launcher_platform_entry(&universal, "macos", "x64").unwrap()["min"], "1.0");
         assert_eq!(launcher_platform_entry(&universal, "macos", "arm64").unwrap()["version"], "2.1");
         assert!(launcher_platform_entry(&json!({"macos":{"arch":"arm64"}}), "macos", "arm64").is_none());
+    }
+
+    #[test]
+    fn a_newer_github_launcher_offer_wins_over_the_site_one() {
+        let site = json!({"version": "9.9.8", "url": "https://example.com/site.exe"});
+        let github = json!({"version": "9.9.9", "url": "https://github.com/o/r/a.exe"});
+        assert_eq!(newer_launcher_candidate(Some(site), Some(github)).unwrap()["url"], "https://github.com/o/r/a.exe");
+    }
+
+    #[test]
+    fn a_newer_site_launcher_offer_wins_over_the_github_one() {
+        let site = json!({"version": "9.9.9", "url": "https://example.com/site.exe"});
+        let github = json!({"version": "9.9.8", "url": "https://github.com/o/r/a.exe"});
+        assert_eq!(newer_launcher_candidate(Some(site), Some(github)).unwrap()["url"], "https://example.com/site.exe");
+    }
+
+    #[test]
+    fn equal_launcher_offers_keep_the_site_one() {
+        let site = json!({"version": "9.9.9", "url": "https://example.com/site.exe"});
+        let github = json!({"version": "9.9.9", "url": "https://github.com/o/r/a.exe"});
+        assert_eq!(newer_launcher_candidate(Some(site), Some(github)).unwrap()["url"], "https://example.com/site.exe");
+    }
+
+    #[test]
+    fn a_lone_launcher_offer_is_the_candidate() {
+        let github = json!({"version": "9.9.9", "url": "https://github.com/o/r/a.exe"});
+        assert_eq!(newer_launcher_candidate(None, Some(github.clone())).unwrap()["url"], "https://github.com/o/r/a.exe");
+        assert_eq!(newer_launcher_candidate(Some(github), None).unwrap()["url"], "https://github.com/o/r/a.exe");
+        assert!(newer_launcher_candidate(None, None).is_none());
     }
 
     #[test]
