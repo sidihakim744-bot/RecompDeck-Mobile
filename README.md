@@ -127,10 +127,11 @@ and lists the phone's other apps so you can add one as well.
 - **Games are their own apps.** The launcher does not set an Android game up
   from the inside — no Game Settings, no checks of the PC's parts. Play opens
   the game, and the game asks for what it needs itself.
-- **Identity.** The APK keeps the `com.recompdeck.app` package id for now
-  (the same as the desktop Android build), so it replaces that app when
-  installed instead of sitting beside it. Renaming the mobile fork to its
-  own package id is a later, coordinated step.
+- **Identity.** The APK uses its own package id, `com.recompdeck.mobile`,
+  so it installs beside the desktop Android build instead of replacing it.
+  The two apps keep separate data (sign-in, downloads, local saves), and
+  save doors built for the old package refuse this launcher until the
+  games are rebuilt with the updated template.
 
 ## Build the APK
 
