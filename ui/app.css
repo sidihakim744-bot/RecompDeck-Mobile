@@ -2145,6 +2145,18 @@ body.nonames .tile .t,body.nonames .tile .s,body.nonames .tile .trow{display:non
 /* Settings → Big Picture mode: the sidebar's own button hidden (the settings page keeps its button). */
 body.no-tv-btn .side-foot .nav[data-act="tv"]{display:none}
 
+/* Data Saver (Settings, Appearance): cover and banner pictures hidden, their placeholders showing.
+   The pictures still load in the background; only showing them stops. */
+body.no-art .poster img,body.no-art .gp-hero>img,body.no-art .gp-cover img,body.no-art .gp-amb img,body.no-art .sl-cover,body.no-art .news img{visibility:hidden}
+
+/* Big Picture's FPS counter (Settings → Big Picture mode), in a corner, monospace like a readout. */
+.fps-overlay{position:fixed;top:14px;right:16px;z-index:9999;padding:4px 10px;border-radius:8px;background:rgba(0,0,0,.55);color:#fff;font:600 15px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;pointer-events:none}
+
+/* Your Tags (a game's Manage tab): the labels under the add row, and Verify Files' missing list. */
+.gt-list{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.verify-missing{margin:0 0 10px;padding-left:20px}
+.verify-missing li{margin:4px 0;overflow-wrap:anywhere}
+
 /* A cover placeholder shimmers only while its picture is on its way (or the row is still loading).
    A game with no picture, or one whose picture couldn't be had, shows its name standing still:
    a shimmer that never ends redraws the window all the time and keeps the PC busy for nothing.

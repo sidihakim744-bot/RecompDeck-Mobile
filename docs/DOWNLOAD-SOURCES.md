@@ -173,6 +173,25 @@ Nothing is matched silently. Choosing a recomp fills its input with your file an
 setup, including its prepare step (shown before you agree). A recomp without checksums is
 never dropped: it stays available for manual setup.
 
+## Steam, Epic and GOG (optional)
+
+Settings → Download sources has a "Game accounts (optional)" card under the sources. Everything
+in it is optional and off until the player fills it in; the classic sources above it work exactly
+as before with nothing set here.
+
+- **Steam** connects with the player's own Steam Web API key and SteamID64, never with a Steam
+  password — the launcher has no field for one. The key is the player's to create at
+  <https://steamcommunity.com/dev/apikey> (signed in to Steam there); the SteamID64 is the
+  numeric id on a Steam profile. With those saved, the card lists the games the Steam Web API
+  reports as owned, most-played first, with a local text filter. Play and Install open the game
+  in the player's own Steam client (`steam://run/<appid>` / `steam://install/<appid>`); trailers
+  come from the game's Steam store page; the achievements view shows how many of the game's
+  achievements are unlocked out of the total, from the same Web API. There are no Steam cloud
+  saves through the public API: the launcher's saves stay the recomp installs' own saves.
+- **Epic Games Store** and **GOG** are store links only. The player connects in the store and
+  downloads in that store's own launcher; this launcher collects no identifier, password or
+  session token for either store, and makes no direct connection to them.
+
 ## What the Launcher Never Does
 
 - It never ships, hosts or commits a source list or a game file.

@@ -6,7 +6,7 @@
 use crate::assets::{kind, Asset};
 use crate::Error;
 use futures_util::StreamExt;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io;
@@ -295,6 +295,30 @@ pub fn set_limits(bytes_per_sec: u64, slow_while_playing: bool) {
     LIMIT.store(bytes_per_sec, Ordering::Relaxed);
     SLOW_PLAYING.store(slow_while_playing, Ordering::Relaxed);
 }
+/// The limit alone, leaving the while-playing behaviour as it was: what
+/// settings.ui.dl_limit_kbps sets when a download starts (see `limit_from_kbps`).
+pub fn set_limit_bps(bytes_per_sec: u64) {
+    LIMIT.store(bytes_per_sec, Ordering::Relaxed);
+}
+/// The player's download limit as settings.ui.dl_limit_kbps holds it: 0 for none, else
+/// kilobytes a second, bounded so a stray value can't ask for a trickle or an absurd rate.
+pub fn limit_from_kbps(kbps: i64) -> u64 {
+    if kbps <= 0 {
+        0
+    } else {
+        kbps.clamp(10, 100_000) as u64 * 1024
+    }
+}
+/// How long to wait so `bytes` delivered over `elapsed` stays within `rate` bytes a second:
+/// nothing when there's no limit or the pace is already within it. The download loop sleeps
+/// in short pieces of this, so pausing and cancelling still answer at once.
+pub fn throttle_pause(bytes: u64, elapsed: Duration, rate: u64) -> Duration {
+    if rate == 0 {
+        return Duration::ZERO;
+    }
+    let due = Duration::from_secs_f64(bytes as f64 / rate as f64);
+    due.saturating_sub(elapsed)
+}
 /// How the launcher tells whether a game is running (set once when it starts).
 pub fn playing_probe(f: impl Fn() -> bool + Send + Sync + 'static) {
     let _ = PLAYING.set(Box::new(f));
@@ -314,6 +338,92 @@ fn rate_for(limit: u64, playing: bool) -> u64 {
     }
 }
 
+/// One download in flight, kept in journal.json in the downloads folder of the library, so a
+/// launcher that closed (or a PC that went off) part way through leaves enough to carry on
+/// after a restart: which install it was, and where its part file is. The entry is rewritten
+/// at the start and every few seconds while it downloads, and removed when it finishes, fails
+/// or is cancelled; a paused download keeps its entry, like its part file. Only library
+/// installs go through `download_journaled`: the rest (the Proton build, a plugin) have no
+/// install to ask for again.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DlEntry {
+    pub id: String,
+    /// "release" (the lib.rs release install) or "source" (a download-source copy).
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+    pub asset_name: String,
+    pub part_path: PathBuf,
+    pub total_bytes: u64,
+    pub dest: PathBuf,
+}
+
+/// What lib.rs knows about a download that the asset alone doesn't say: where its install
+/// came from, so a restart can ask for it again the same way.
+#[derive(Debug, Clone)]
+pub struct DlMeta {
+    pub kind: &'static str,
+    pub source_id: Option<String>,
+    pub option: Option<usize>,
+    pub repo: Option<String>,
+}
+
+pub fn dl_journal_path(dir: &Path) -> PathBuf {
+    dir.join("journal.json")
+}
+
+pub fn dl_journal_load(dir: &Path) -> Vec<DlEntry> {
+    std::fs::read(dl_journal_path(dir))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+pub fn dl_journal_save(dir: &Path, entries: &[DlEntry]) -> io::Result<()> {
+    let path = dl_journal_path(dir);
+    if entries.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        return Ok(());
+    }
+    crate::secret::write_private(&path, &serde_json::to_vec_pretty(entries).unwrap_or_default())
+}
+
+fn dl_journal_upsert(dir: &Path, entry: &DlEntry) {
+    let mut entries = dl_journal_load(dir);
+    entries.retain(|x| x.id != entry.id);
+    entries.push(entry.clone());
+    let _ = dl_journal_save(dir, &entries);
+}
+
+fn dl_journal_remove(dir: &Path, id: &str) {
+    let mut entries = dl_journal_load(dir);
+    let n = entries.len();
+    entries.retain(|x| x.id != id);
+    if entries.len() != n {
+        let _ = dl_journal_save(dir, &entries);
+    }
+}
+
+/// What a journal left behind still needs, against the part files on disk: an entry whose
+/// part is there and short of the whole file is resumed; the rest (part gone, empty, or
+/// already whole) are cleaned away silently. `size_of` is the part sizes, so the decision
+/// itself needs no disk.
+pub fn dl_journal_plan(entries: &[DlEntry], size_of: &dyn Fn(&Path) -> Option<u64>) -> (Vec<DlEntry>, Vec<DlEntry>) {
+    let mut resume = vec![];
+    let mut clean = vec![];
+    for e in entries {
+        match size_of(&e.part_path) {
+            Some(n) if n > 0 && (e.total_bytes == 0 || n < e.total_bytes) => resume.push(e.clone()),
+            _ => clean.push(e.clone()),
+        }
+    }
+    (resume, clean)
+}
+
 pub async fn download(
     http: &reqwest::Client,
     asset: &Asset,
@@ -323,7 +433,27 @@ pub async fn download(
     report: &(dyn Fn(Progress) + Send + Sync),
 ) -> Result<Downloaded, Error> {
     let api = asset.url.as_deref().filter(|u| u.starts_with("https://api.github.com/"));
-    download_with_api(http, asset, dir, id, cancel, report, api).await
+    download_with_api(http, asset, dir, id, cancel, report, api, None).await
+}
+
+/// `download`, with its progress kept in the library's download journal (see `DlEntry`):
+/// the entry goes when the download ends any way but paused, and stays when the launcher
+/// itself stops mid-download, for the next start to resume from.
+pub async fn download_journaled(
+    http: &reqwest::Client,
+    asset: &Asset,
+    dir: &Path,
+    id: &str,
+    cancel: Arc<AtomicBool>,
+    report: &(dyn Fn(Progress) + Send + Sync),
+    meta: DlMeta,
+) -> Result<Downloaded, Error> {
+    let api = asset.url.as_deref().filter(|u| u.starts_with("https://api.github.com/"));
+    let r = download_with_api(http, asset, dir, id, cancel, report, api, Some(&meta)).await;
+    if !paused(id) {
+        dl_journal_remove(dir, id);
+    }
+    r
 }
 
 /// A download that couldn't connect, as the player sees it: named for the server that really
@@ -349,6 +479,7 @@ async fn download_with_api(
     cancel: Arc<AtomicBool>,
     report: &(dyn Fn(Progress) + Send + Sync),
     api: Option<&str>,
+    meta: Option<&DlMeta>,
 ) -> Result<Downloaded, Error> {
     fs::create_dir_all(dir)?;
     let safe: String = asset.name.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.+".contains(c) { c } else { '_' }).collect();
@@ -357,6 +488,13 @@ async fn download_with_api(
     // download of another release with the same file name is never carried on from.
     let tag = &hex::encode(Sha256::digest(format!("{}|{}", asset.size, asset.browser_download_url).as_bytes()))[..10];
     let part = dir.join(format!("{safe}.{tag}.part"));
+    // In the download journal from the start, rewritten every few seconds below: if this
+    // process stops now, the next start resumes from this entry and its part file.
+    let entry = meta.map(|m| DlEntry { id: id.to_string(), kind: m.kind.to_string(), source_id: m.source_id.clone(), option: m.option, repo: m.repo.clone(), asset_name: asset.name.clone(), part_path: part.clone(), total_bytes: asset.size, dest: file.clone() });
+    if let Some(e) = &entry {
+        dl_journal_upsert(dir, e);
+    }
+    let mut journal_at = Instant::now();
     // A download that stopped part way carries on from where it got to.
     let mut hash = Sha256::new();
     let mut have = 0u64;
@@ -523,15 +661,22 @@ async fn download_with_api(
             hash.update(&chunk);
             f.write_all(&chunk).await?;
             done += chunk.len() as u64;
+            // The journal refreshed every few seconds, so a stop leaves it current (the part
+            // file's size on disk is the progress; the entry says where it belongs).
+            if entry.is_some() && journal_at.elapsed() >= Duration::from_secs(5) {
+                journal_at = Instant::now();
+                dl_journal_upsert(dir, entry.as_ref().unwrap());
+            }
             // Kept to the player's limit (and slower while a game is running): ahead of it, it waits
             // the difference, a little at a time so pausing and cancelling still answer at once.
             let rate = rate_now();
             if rate > 0 {
                 if pace_rate != rate { pace_rate = rate; pace_at = Instant::now(); pace_bytes = 0; }
                 pace_bytes += chunk.len() as u64;
-                let due = Duration::from_secs_f64(pace_bytes as f64 / rate as f64);
-                while pace_at.elapsed() < due && !cancelled() {
-                    tokio::time::sleep(due.saturating_sub(pace_at.elapsed()).clamp(Duration::from_millis(1), Duration::from_millis(200))).await;
+                let mut pause = throttle_pause(pace_bytes, pace_at.elapsed(), rate);
+                while pause > Duration::ZERO && !cancelled() {
+                    tokio::time::sleep(pause.min(Duration::from_millis(200))).await;
+                    pause = throttle_pause(pace_bytes, pace_at.elapsed(), rate);
                 }
                 quiet = Instant::now();
                 // A fresh window now and then, so a short burst after a pause isn't held against it.
@@ -1886,6 +2031,66 @@ mod tests {
         assert!(paused("x") && !paused("y"));
         unpause("x");
         assert!(!paused("x"));
+    }
+
+    #[test]
+    fn throttle_pause_waits_only_past_the_limit() {
+        // No limit: never waits, however much arrived however fast.
+        assert_eq!(throttle_pause(1 << 30, Duration::ZERO, 0), Duration::ZERO);
+        // Within the pace (a megabyte in two seconds at a megabyte a second): no wait.
+        assert_eq!(throttle_pause(1 << 20, Duration::from_secs(2), 1 << 20), Duration::ZERO);
+        // Ahead of it: what's left of the second the megabyte was due in.
+        assert_eq!(throttle_pause(1 << 20, Duration::from_millis(250), 1 << 20), Duration::from_millis(750));
+    }
+
+    #[test]
+    fn a_kbps_limit_is_bounded() {
+        assert_eq!(limit_from_kbps(0), 0);
+        assert_eq!(limit_from_kbps(-5), 0);
+        assert_eq!(limit_from_kbps(5), 10 * 1024);
+        assert_eq!(limit_from_kbps(100), 100 * 1024);
+        assert_eq!(limit_from_kbps(200_000), 100_000 * 1024);
+    }
+
+    fn dl_entry(id: &str, asset: &str, total: u64) -> DlEntry {
+        DlEntry { id: id.into(), kind: "release".into(), source_id: None, option: None, repo: Some("o/r".into()), asset_name: asset.into(), part_path: PathBuf::from(format!("/lib/.downloads/{asset}.part")), total_bytes: total, dest: PathBuf::from(format!("/lib/.downloads/{asset}")) }
+    }
+
+    #[test]
+    fn the_download_journal_round_trips() {
+        let dir = tmp("dl-journal");
+        let _ = std::fs::create_dir_all(&dir);
+        let a = dl_entry("game-a", "a.zip", 100);
+        let b = DlEntry { kind: "source".into(), source_id: Some("src-1".into()), option: Some(2), ..dl_entry("src-1", "b.zip", 0) };
+        dl_journal_upsert(&dir, &a);
+        dl_journal_upsert(&dir, &b);
+        assert_eq!(dl_journal_load(&dir), vec![a.clone(), b]);
+        dl_journal_remove(&dir, "game-a");
+        assert_eq!(dl_journal_load(&dir).len(), 1);
+        dl_journal_remove(&dir, "src-1");
+        assert!(dl_journal_load(&dir).is_empty());
+        assert!(!dl_journal_path(&dir).exists());
+    }
+
+    #[test]
+    fn the_journal_plan_resumes_only_parts_still_short() {
+        let entries = vec![
+            dl_entry("short", "short.zip", 100),
+            dl_entry("gone", "gone.zip", 100),
+            dl_entry("whole", "whole.zip", 100),
+            dl_entry("unknown-size", "u.zip", 0),
+        ];
+        let sizes: std::collections::HashMap<PathBuf, u64> = [
+            (entries[0].part_path.clone(), 40),
+            (entries[2].part_path.clone(), 100),
+            (entries[3].part_path.clone(), 7),
+        ]
+        .into_iter()
+        .collect();
+        let (resume, clean) = dl_journal_plan(&entries, &|p| sizes.get(p).copied());
+        let ids = |v: &[DlEntry]| v.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&resume), ["short", "unknown-size"]);
+        assert_eq!(ids(&clean), ["gone", "whole"]);
     }
 
     #[test]
@@ -3389,7 +3594,7 @@ mod connection_fallback_tests {
         let stop = Arc::new(AtomicBool::new(false));
         let (original, primary) = download_site_until(vec![broken; 6], stop.clone());
         let (api, server) = download_site(vec!["HTTP/1.1 206 Partial Content\r\nContent-Length: 4\r\nContent-Range: bytes 2-5/6\r\nConnection: close\r\n\r\ncdef"]);
-        let result = download_with_api(&reqwest::Client::new(), &asset(original), &dir.0, "body-test", Arc::new(AtomicBool::new(false)), &|_| {}, Some(&api)).await;
+        let result = download_with_api(&reqwest::Client::new(), &asset(original), &dir.0, "body-test", Arc::new(AtomicBool::new(false)), &|_| {}, Some(&api), None).await;
         stop.store(true, Ordering::Relaxed);
         let got = result.unwrap_or_else(|e| panic!("the asset API should resume an interrupted body: {e}"));
         assert_eq!(fs::read(&got.file).unwrap(), b"abcdef");
@@ -3407,7 +3612,7 @@ mod connection_fallback_tests {
         let original = format!("http://{}/download", stalled.local_addr().unwrap());
         let (api, server) = download_site(vec![COMPLETE]);
         let http = reqwest::Client::builder().read_timeout(Duration::from_millis(100)).build().unwrap();
-        let result = download_with_api(&http, &asset(original), &dir.0, "timeout-test", Arc::new(AtomicBool::new(false)), &|_| {}, Some(&api)).await;
+        let result = download_with_api(&http, &asset(original), &dir.0, "timeout-test", Arc::new(AtomicBool::new(false)), &|_| {}, Some(&api), None).await;
         let got = result.unwrap_or_else(|e| panic!("a reachable asset API should recover a stalled download: {e}"));
         assert_eq!(fs::read(&got.file).unwrap(), b"abcdef");
         assert!(got.verified);
@@ -3422,7 +3627,7 @@ mod connection_fallback_tests {
         release.digest = Some(format!("sha256:{}", "0".repeat(64)));
         let (api, server) = download_site(vec![COMPLETE]);
         let http = reqwest::Client::builder().read_timeout(Duration::from_millis(100)).build().unwrap();
-        let result = download_with_api(&http, &release, &dir.0, "checksum-test", Arc::new(AtomicBool::new(false)), &|_| {}, Some(&api)).await;
+        let result = download_with_api(&http, &release, &dir.0, "checksum-test", Arc::new(AtomicBool::new(false)), &|_| {}, Some(&api), None).await;
         let error = match result { Ok(_) => panic!("the wrong bytes must not be accepted"), Err(e) => e.to_string() };
         assert!(error.contains("checksum doesn't match"), "{error}");
         assert!(!dir.0.join("game.zip").exists());
@@ -3441,7 +3646,7 @@ mod connection_fallback_tests {
         // that partial hash instead of appending the file twice.
         let tag = &hex::encode(Sha256::digest(format!("6|{original}").as_bytes()))[..10];
         fs::write(dir.0.join(format!("game.zip.{tag}.part")), b"ab").unwrap();
-        let result = download_with_api(&reqwest::Client::new(), &asset(original), &dir.0, "connection-test", Arc::new(AtomicBool::new(false)), &|_| {}, Some(&api)).await;
+        let result = download_with_api(&reqwest::Client::new(), &asset(original), &dir.0, "connection-test", Arc::new(AtomicBool::new(false)), &|_| {}, Some(&api), None).await;
         let got = result.unwrap_or_else(|e| panic!("a reachable asset API should recover the download: {e}"));
         assert_eq!(fs::read(&got.file).unwrap(), b"abcdef");
         assert!(got.verified);
@@ -3456,7 +3661,7 @@ mod connection_fallback_tests {
         let dir = TempDir::new();
         let dated = "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nLast-Modified: Wed, 27 Aug 2025 00:55:54 GMT\r\nConnection: close\r\n\r\nabcdef";
         let (url, server) = download_site(vec![dated]);
-        let result = download_with_api(&reqwest::Client::new(), &asset(url), &dir.0, "date-test", Arc::new(AtomicBool::new(false)), &|_| {}, None).await;
+        let result = download_with_api(&reqwest::Client::new(), &asset(url), &dir.0, "date-test", Arc::new(AtomicBool::new(false)), &|_| {}, None, None).await;
         let got = result.unwrap_or_else(|e| panic!("the download should finish: {e}"));
         let modified = fs::metadata(&got.file).unwrap().modified().unwrap();
         assert_eq!(modified, std::time::UNIX_EPOCH + Duration::from_secs(1_756_256_154));

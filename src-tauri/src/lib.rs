@@ -89,6 +89,7 @@ pub mod phone_copies;
 pub mod saves;
 pub mod setup_temp;
 pub mod shortcuts;
+pub mod steam;
 pub mod steam_sync;
 pub mod swap;
 pub mod trail;
@@ -447,6 +448,7 @@ async fn do_install(app: &AppHandle, st: &App, id: &str, dir: Option<PathBuf>, t
     #[cfg(target_os = "android")]
     return android::install(app, st, id, tag, cancel).await;
     let picked_tag = tag.is_some();
+    apply_dl_limit(st);
     let report = |p: Progress| tell_install(app, p);
     report(Progress::new(id, "prepare", 0, 0));
     trail::note(format!("Install {id}: getting ready{}", tag.as_deref().map(|t| format!(" ({t})")).unwrap_or_default()));
@@ -663,7 +665,7 @@ async fn do_install(app: &AppHandle, st: &App, id: &str, dir: Option<PathBuf>, t
     }
     // The release it ends up from: the one picked, or a newer one when that was taken down.
     let mut tag_got = rel.tag_name.clone();
-    let first = install::download(&st.http, &asset, &home.join(".downloads"), id, cancel.clone(), &report).await;
+    let first = install::download_journaled(&st.http, &asset, &home.join(".downloads"), id, cancel.clone(), &report, dl_meta(&repo)).await;
     // The file didn't match the checksum in the release list: its developer may have swapped it
     // for a new one under the same name after the list was read (the site keeps its copy for a
     // while). GitHub's own list is asked once, and only a file there with a different checksum is
@@ -676,7 +678,7 @@ async fn do_install(app: &AppHandle, st: &App, id: &str, dir: Option<PathBuf>, t
                 Some(a) => {
                     trail::note(format!("Install {id}: {} was replaced on GitHub, downloading the new one", a.name));
                     asset = a;
-                    install::download(&st.http, &asset, &home.join(".downloads"), id, cancel.clone(), &report).await
+                    install::download_journaled(&st.http, &asset, &home.join(".downloads"), id, cancel.clone(), &report, dl_meta(&repo)).await
                 }
                 None => Err(Error::Msg(m)),
             }
@@ -724,7 +726,7 @@ async fn do_install(app: &AppHandle, st: &App, id: &str, dir: Option<PathBuf>, t
             match again {
                 Some(a) => {
                     asset = a;
-                    install::download(&st.http, &asset, &home.join(".downloads"), id, cancel.clone(), &report).await.map_err(|e| match e {
+                    install::download_journaled(&st.http, &asset, &home.join(".downloads"), id, cancel.clone(), &report, dl_meta(&repo)).await.map_err(|e| match e {
                         Error::Msg(m) if m.contains("anymore (error 404)") || m.contains("anymore (error 410)") => Error::Msg(format!("{m} Its developer took that file down or renamed it. Try again in a few minutes, or pick another version on the game's page.")),
                         e => e,
                     })?
@@ -747,7 +749,7 @@ async fn do_install(app: &AppHandle, st: &App, id: &str, dir: Option<PathBuf>, t
             asset = a;
             tag_got = bk.tag_name.clone();
             from_backup = true;
-            install::download(&st.http, &asset, &home.join(".downloads"), id, cancel.clone(), &report).await?
+            install::download_journaled(&st.http, &asset, &home.join(".downloads"), id, cancel.clone(), &report, dl_meta(&repo)).await?
         }
         Err(e) => return Err(e),
     };
@@ -788,7 +790,7 @@ async fn do_install(app: &AppHandle, st: &App, id: &str, dir: Option<PathBuf>, t
             trail::note(format!("Install {id}: its AppImage didn't unpack, so {} instead", tarball.name));
             let _ = std::fs::remove_file(&got.file);
             asset = tarball;
-            got = install::download(&st.http, &asset, &home.join(".downloads"), id, cancel.clone(), &report).await?;
+            got = install::download_journaled(&st.http, &asset, &home.join(".downloads"), id, cancel.clone(), &report, dl_meta(&repo)).await?;
             report(Progress::step(id, "unpack"));
             stage_release(&got.file, &staging, &asset.name).await?
         }
@@ -1355,6 +1357,59 @@ fn pause(st: State<'_, App>, id: String) {
 #[tauri::command(async)]
 fn download_limits(mb: f64, slow_playing: bool) {
     install::set_limits((mb.max(0.0) * 1048576.0) as u64, slow_playing);
+}
+
+/// settings.ui.dl_limit_kbps (kilobytes a second, 0 for none, bounded in
+/// `install::limit_from_kbps`), read when a download starts: applied before its first chunk,
+/// never changed mid-download. Absent: the limit `download_limits` set stands.
+fn apply_dl_limit(st: &App) {
+    let ui = st.lib.lock().unwrap().settings.ui.clone();
+    if let Some(kbps) = ui.get("dl_limit_kbps").and_then(Value::as_i64) {
+        install::set_limit_bps(install::limit_from_kbps(kbps));
+    }
+}
+
+/// The journal entry's other half for a release download: its project, so a restart knows
+/// which install to ask for again (see install::DlEntry).
+fn dl_meta(repo: &str) -> install::DlMeta {
+    install::DlMeta { kind: "release", source_id: None, option: None, repo: Some(repo.to_string()) }
+}
+
+/// Downloads the download journal (library/.downloads/journal.json) says were in flight when
+/// the launcher last stopped — closed, crashed, or the PC went off — asked for again the
+/// usual way, so each carries on from its part file (Range, as the downloader always did
+/// within a run). Entries whose part is gone or already whole are cleaned away silently
+/// (`install::dl_journal_plan` decides), and one whose install can't even be asked for (its
+/// source is gone, it's installed already) loses its entry, so it isn't asked for at every
+/// start. A download paused on purpose is asked for too: resuming it is what its Resume
+/// button would do, one start later.
+async fn resume_journal_downloads(app: &AppHandle) {
+    let libs = app.state::<App>().lib.lock().unwrap().settings.all_libraries();
+    for lib in libs {
+        let dir = lib.join(".downloads");
+        let entries = install::dl_journal_load(&dir);
+        if entries.is_empty() {
+            continue;
+        }
+        let (resume, _clean) = install::dl_journal_plan(&entries, &|p: &Path| std::fs::metadata(p).ok().map(|m| m.len()));
+        let _ = install::dl_journal_save(&dir, &resume);
+        for e in resume {
+            let st = app.state::<App>();
+            let asked = match e.kind.as_str() {
+                "source" => match e.source_id.as_deref() {
+                    Some(sid) => install_source(app.clone(), st, sid.to_string(), e.option).await,
+                    None => continue,
+                },
+                _ => install(app.clone(), st, e.id.clone(), None, None, Some(e.asset_name.clone())).await,
+            };
+            if let Err(err) = asked {
+                trail::note(format!("Resume {}: {err}", e.id));
+                let mut left = install::dl_journal_load(&dir);
+                left.retain(|x| x.part_path != e.part_path);
+                let _ = install::dl_journal_save(&dir, &left);
+            }
+        }
+    }
 }
 
 /// Holds a game in `App::uninstalling` while `uninstall` runs. Dropped on every way out of it,
@@ -2594,6 +2649,7 @@ pub(crate) fn note_new_apps(app: &AppHandle, st: &App, cat: &Value) {
         let saved: Vec<String> = l.settings.ui.get("saved").and_then(Value::as_object).map(|o| o.keys().cloned().collect()).unwrap_or_default();
         let out_now = saved_out_now(cat, &saved, &l.seen_soon);
         l.seen_soon = soon_ids(cat);
+        note_new_for_you(&mut l, cat, &ids);
         (first, new_ids, l.settings.notify, l.settings.notify_owned, l.roms.clone(), news, out_now)
     };
     st.save();
@@ -2631,6 +2687,129 @@ fn owned_news(fresh: &[&Value]) -> Option<(String, String)> {
         [a] => Some(("New recomp for a game you own".into(), format!("{} is out, and you already have {}.", str_of(a, "name"), str_of(a, "game")))),
         [a, rest @ ..] => Some((format!("{} new recomps for games you own", fresh.len()), format!("{} and {} more are out.", str_of(a, "name"), rest.len()))),
     }
+}
+
+/// Caps for the "new recomp for a game you have" lists in settings.ui: ids seen kept at
+/// most this many (oldest dropped first, the order they were first seen in), and new-for-you
+/// alerts kept at most this many, newest first.
+const CATALOG_SEEN_CAP: usize = 5000;
+const NEW_FOR_YOU_CAP: usize = 50;
+
+/// The next (seen, new-for-you) from one fresh catalog, decided in one place:
+/// `current_ids` is every id in it now (the caller's, custom listings aside), `fresh` the
+/// projects not in `seen` yet with their recomp name queries (`matching`, prepared by the
+/// caller), and `titles` the original-game titles of what's installed. A fresh project is
+/// news when one of its names matches an installed title at the strong bar
+/// (`matching::NAME_STRONG_MIN`): it goes to the front of `new_for_you`, deduplicated.
+/// First passage (`seen` empty): everything current is only remembered, nothing is news.
+fn new_for_you_update(seen: &[String], new_for_you: &[String], current_ids: &[String], fresh: &[(String, Vec<(String, String)>)], titles: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut ids: Vec<String> = vec![];
+    let mut listed: HashSet<&str> = HashSet::new();
+    for id in current_ids {
+        if !id.is_empty() && listed.insert(id.as_str()) {
+            ids.push(id.clone());
+        }
+    }
+    let cap_seen = |mut v: Vec<String>| {
+        if v.len() > CATALOG_SEEN_CAP {
+            v.drain(..v.len() - CATALOG_SEEN_CAP);
+        }
+        v
+    };
+    if seen.is_empty() {
+        return (cap_seen(ids), vec![]);
+    }
+    let names: Vec<matching::Name> = titles.iter().map(|t| matching::Name::new(t)).collect();
+    let mut news: Vec<String> = vec![];
+    for (id, queries) in fresh {
+        if id.is_empty() || news.contains(id) {
+            continue;
+        }
+        let ready = matching::Queries::new(queries);
+        let alike = names.iter().filter_map(|t| ready.match_title(t)).map(|m| m.points).max().unwrap_or(0);
+        if alike >= matching::NAME_STRONG_MIN {
+            news.push(id.clone());
+        }
+    }
+    for id in new_for_you {
+        if !id.is_empty() && !news.contains(id) {
+            news.push(id.clone());
+        }
+    }
+    news.truncate(NEW_FOR_YOU_CAP);
+    let mut have: HashSet<&str> = seen.iter().map(String::as_str).collect();
+    let mut seen2: Vec<String> = seen.to_vec();
+    for id in &ids {
+        if have.insert(id.as_str()) {
+            seen2.push(id.clone());
+        }
+    }
+    (cap_seen(seen2), news)
+}
+
+/// settings.ui.catalog_seen_ids / new_for_you after a fresh catalog: the ids just seen, and
+/// the new projects whose recomp is for a game already installed (`new_for_you_update`
+/// decides). Best effort by design: anything unreadable in ui leaves both as they were, and
+/// nothing here may stop the catalog from being told about.
+fn note_new_for_you(l: &mut Library, cat: &Value, ids: &[String]) {
+    let ui = &l.settings.ui;
+    let strings = |key: &str| ui.get(key).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    let seen: Vec<String> = strings("catalog_seen_ids");
+    let already: Vec<String> = strings("new_for_you");
+    // Only the projects not seen yet need their names taken apart, and only once anything
+    // has been seen: the first passage remembers without matching.
+    let fresh: Vec<(String, Vec<(String, String)>)> = if seen.is_empty() {
+        vec![]
+    } else {
+        let known: HashSet<&str> = seen.iter().map(String::as_str).collect();
+        cat.get("apps")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|a| !a.get("custom").and_then(Value::as_bool).unwrap_or(false))
+            .filter_map(|a| {
+                let id = a.get("id")?.as_str()?;
+                (!known.contains(id)).then(|| (id.to_string(), matching::recomp_name_queries(a, str_of(a, "name"))))
+            })
+            .collect()
+    };
+    // The original titles of what's installed, from the catalog entries they were installed
+    // from (already in hand: no further ask), plus what the install itself recorded.
+    let titles: Vec<String> = if seen.is_empty() {
+        vec![]
+    } else {
+        let by_id: HashMap<&str, &Value> = cat
+            .get("apps")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|a| Some((a.get("id")?.as_str()?, a)))
+            .collect();
+        let mut out = vec![];
+        for g in l.installed.values() {
+            for t in [g.game.as_str(), g.name.as_str()] {
+                if !t.is_empty() {
+                    out.push(t.to_string());
+                }
+            }
+            if let Some(e) = by_id.get(g.id.as_str()) {
+                for t in [str_of(e, "name"), str_of(e, "game")] {
+                    if !t.is_empty() {
+                        out.push(t.to_string());
+                    }
+                }
+            }
+        }
+        out
+    };
+    let (seen2, news) = new_for_you_update(&seen, &already, ids, &fresh, &titles);
+    let ui = &mut l.settings.ui;
+    if ui.is_null() {
+        *ui = json!({});
+    }
+    let Some(obj) = ui.as_object_mut() else { return };
+    obj.insert("catalog_seen_ids".into(), json!(seen2));
+    obj.insert("new_for_you".into(), json!(news));
 }
 
 /// The catalog's Coming Soon recomps (not the player's own, added by link).
@@ -3446,6 +3625,52 @@ fn spawn_game(cmd: &mut tokio::process::Command, host: Option<&play_host::Host>,
     cmd.spawn().map(play_host::Game::Own)
 }
 
+/// One game's settings.ui.launch_opts entry, as read and checked: its arguments and its
+/// environment. Absent or unreadable: no options, and the launch is exactly as before.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct LaunchOpts {
+    args: Vec<String>,
+    env: Vec<(String, String)>,
+}
+
+/// settings.ui.launch_opts[game_id] (`{args, env}`), validated as it's read: the arguments
+/// are split on whitespace (no quote parsing — what is typed is passed word by word) and
+/// truncated, and an environment entry stands only with a name of the usual shape
+/// (`profile::env_name_shape`) and a short string value. Anything else is ignored, so a
+/// hand-edited ui can't put surprises on a command line.
+fn launch_opts_for(ui: &Value, game_id: &str) -> LaunchOpts {
+    let Some(o) = ui.get("launch_opts").and_then(|v| v.get(game_id)) else { return LaunchOpts::default() };
+    let text: String = o.get("args").and_then(Value::as_str).unwrap_or_default().chars().take(500).collect();
+    let args: Vec<String> = text.split_whitespace().map(str::to_string).collect();
+    let mut env = vec![];
+    if let Some(map) = o.get("env").and_then(Value::as_object) {
+        for (k, v) in map {
+            if profile::env_name_shape(k) {
+                if let Some(v) = v.as_str() {
+                    if v.chars().count() <= 500 {
+                        env.push((k.clone(), v.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    LaunchOpts { args, env }
+}
+
+/// The profile's start arguments and environment with the player's launch_opts merged in:
+/// the player's arguments go after the profile's, and their variables replace the profile's
+/// of the same name. With no launch_opts both come back unchanged.
+fn merge_launch_opts(args: &[String], env: &[(String, String)], user: &LaunchOpts) -> (Vec<String>, Vec<(String, String)>) {
+    if user.args.is_empty() && user.env.is_empty() {
+        return (args.to_vec(), env.to_vec());
+    }
+    let mut out_args = args.to_vec();
+    out_args.extend(user.args.iter().cloned());
+    let mut out_env: Vec<(String, String)> = env.iter().filter(|(k, _)| !user.env.iter().any(|(uk, _)| uk == k)).cloned().collect();
+    out_env.extend(user.env.iter().cloned());
+    (out_args, out_env)
+}
+
 fn start_game_with_monitor_context(
     app: &AppHandle,
     id: &str,
@@ -3647,6 +3872,15 @@ fn start_game_with_monitor_context(
         // A Windows program under Proton is given its files as Windows paths, as start.args are.
         let wine = !cfg!(windows) && exe.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe"));
         games::add_args(&mut args, &pk.game, paths, wine);
+    }
+    // settings.ui.launch_opts for this game, merged into the profile's start arguments and
+    // environment (arguments appended, variables replacing theirs): only the `start`
+    // assembly, never a profile command. A Clean Start passes on it like the options below.
+    if !clean {
+        let user_opts = launch_opts_for(&st.lib.lock().unwrap().settings.ui.clone(), id);
+        let (next_args, next_env) = merge_launch_opts(&args, &game_env, &user_opts);
+        args = next_args;
+        game_env = next_env;
     }
     // The player's launch options: their arguments go last, their variables are set after everyone
     // else's below, so what they typed wins.
@@ -6709,6 +6943,144 @@ fn source_copy_json(st: &App, ui: &Value, g: &Installed, level: &str) -> Value {
     json!({"id": g.id, "name": g.name, "level": level, "source": source})
 }
 
+/// What verifying an installed source copy found (`verify_source_copy`): whether all its
+/// files are there for its recomp, which recomp that is and how well it was matched
+/// ("verified", "metadata", or "none"), how many expected files (and manifest checks) were
+/// checked, and the expected files that are missing, by relative name.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SourceVerify {
+    pub ok: bool,
+    pub recomp: String,
+    pub level: String,
+    pub checked: usize,
+    pub missing: Vec<String>,
+}
+
+fn source_verify_none() -> SourceVerify {
+    SourceVerify { ok: false, recomp: String::new(), level: "none".into(), checked: 0, missing: vec![] }
+}
+
+/// The files a recomp's copy of the game is expected to hold, by relative name: the manifest
+/// check's file, the names the folder it reads must hold (`contains`, patterns aside as in
+/// `profile::missing_in`), and the name a single-file copy goes in under.
+fn expected_copy_files(copy: &profile::GameCopy) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let mut add = |n: &str| {
+        let n = n.trim();
+        if !n.is_empty() && !n.contains('*') && !out.iter().any(|x| x.eq_ignore_ascii_case(n)) {
+            out.push(n.to_string());
+        }
+    };
+    add(&copy.check.file);
+    for c in &copy.contains {
+        if !c.contains(['/', '\\']) {
+            add(c);
+        }
+    }
+    if copy.name.contains('.') {
+        add(&copy.name);
+    }
+    out
+}
+
+/// The expected files (`expected_copy_files`) not among the present ones (relative paths, as
+/// a scan of the copy's folder gives them): a name counts as there at its relative path or
+/// by its file name alone, however deep in the copy it sits.
+fn missing_copy_files(expected: &[String], present: &[String]) -> Vec<String> {
+    let norm = |s: &str| s.replace('\\', "/").to_lowercase();
+    let have: Vec<String> = present.iter().map(|p| norm(p)).collect();
+    expected
+        .iter()
+        .filter(|e| {
+            let n = norm(e);
+            !have.iter().any(|h| h == &n || h.rsplit('/').next() == Some(n.as_str()))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Every relative path in a folder (files and folders alike, breadth first, at most
+/// `matching::MAX_FILES`): the present side of a verification, where a folder a copy must
+/// hold counts as the file it is.
+fn rel_paths(root: &Path, index: &matching::FileIndex) -> Vec<String> {
+    let mut out: Vec<String> = index
+        .files
+        .iter()
+        .filter_map(|f| f.path.strip_prefix(root).ok())
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .collect();
+    let mut queue = vec![root.to_path_buf()];
+    while let Some(d) = queue.first().cloned() {
+        queue.remove(0);
+        let Ok(read) = std::fs::read_dir(&d) else { continue };
+        for entry in read.flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else { continue };
+            if !(kind.is_dir() || kind.is_file()) || out.len() >= matching::MAX_FILES {
+                continue;
+            }
+            if kind.is_dir() {
+                queue.push(path.clone());
+            }
+            if let Ok(rel) = path.strip_prefix(root) {
+                let rel = rel.to_string_lossy().replace('\\', "/");
+                if !out.contains(&rel) {
+                    out.push(rel);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// (ok, missing, checked) for one copy against its recomp's manifest: every expected file
+/// there, and — when the manifest checks anything — that check passing on what's there
+/// (`matching::best_for`, the same answer setup got), so a copy with the right names on the
+/// wrong disc still isn't called whole.
+fn verify_copy_files(copy: &profile::GameCopy, index: &matching::FileIndex, root: &Path) -> (bool, Vec<String>, usize) {
+    let expected = expected_copy_files(copy);
+    let missing = missing_copy_files(&expected, &rel_paths(root, index));
+    let check_copy = profile::GameCopy { check: copy.check.clone(), dumps: copy.dumps.clone(), ..Default::default() };
+    let checkable = matching::checkable(&check_copy);
+    let hit = !checkable || matching::best_for(&check_copy, index).is_some();
+    let checked = expected.len() + usize::from(checkable);
+    (missing.is_empty() && hit, missing, checked)
+}
+
+/// Is everything an installed source copy needs of its recomp actually there? No network:
+/// the recomp is the one recorded when the copy was installed (`match_recomp`), or decided
+/// again from its folder the way `source_match` decides, and the files are checked against
+/// that recomp's manifest. Not installed, or no recomp identifiable: ok false, level "none".
+#[tauri::command]
+async fn verify_source_copy(st: State<'_, App>, id: String) -> Res<SourceVerify> {
+    let Some(g) = st.lib.lock().unwrap().installed.get(&id).cloned() else {
+        return Ok(source_verify_none());
+    };
+    let recorded = (!g.match_recomp.is_empty() && matches!(g.match_level.as_str(), "verified" | "metadata")).then(|| (g.match_recomp.clone(), g.match_level.clone()));
+    let candidates = recomp_candidates(&st, Some(&id), recorded.as_ref().map(|(r, _)| r.as_str()));
+    if candidates.is_empty() {
+        return Ok(source_verify_none());
+    }
+    let (folder, name) = (g.path.clone(), g.name.clone());
+    let v = tokio::task::spawn_blocking(move || {
+        let index = matching::FileIndex::scan(&folder, matching::MAX_FILES);
+        let (found, recomp, level) = match &recorded {
+            Some((r, l)) => (candidates.iter().find(|c| &c.recomp == r), r.clone(), l.clone()),
+            None => match decide_copy_matches(&candidates, &index, &name).iter().find(|m| matches!(m.level, "verified" | "metadata")) {
+                Some(m) => (candidates.iter().find(|c| c.recomp == m.recomp), m.recomp.clone(), m.level.to_string()),
+                None => (None, String::new(), "none".to_string()),
+            },
+        };
+        let Some(found) = found else { return source_verify_none() };
+        let Some(copy) = found.profile.main_copy() else { return source_verify_none() };
+        let (ok, missing, checked) = verify_copy_files(&copy, &index, &folder);
+        SourceVerify { ok, recomp, level, checked, missing }
+    })
+    .await
+    .map_err(|e| Error::Msg(e.to_string()))?;
+    Ok(v)
+}
+
 /// Take a matched file as the recomp's input and run its setup (its prepare step included), so
 /// the game is configured and ready to play. The player picked the match: that's the go-ahead.
 #[tauri::command]
@@ -7013,6 +7385,7 @@ async fn install_from_source(
     cancel: Arc<AtomicBool>,
 ) -> Res<()> {
     let id = g.id.as_str();
+    apply_dl_limit(st);
     let (lib_dir, keep) = {
         let l = st.lib.lock().unwrap();
         (l.settings.library_dir.clone(), l.settings.keep_downloads)
@@ -7133,7 +7506,8 @@ async fn install_from_source(
                     let asset_size = if uris.len() == 1 && !several { sources::size_bytes_of(dl).unwrap_or(0) } else { 0 };
                     let asset = assets::Asset { name, size: asset_size, digest: None, browser_download_url: direct, url: None };
                     download_attempted = true;
-                    let mut got = install::download(&st.http, &asset, &downloads, id, cancel.clone(), report).await;
+                    let meta = || install::DlMeta { kind: "source", source_id: Some(id.to_string()), option: Some(option), repo: None };
+                    let mut got = install::download_journaled(&st.http, &asset, &downloads, id, cancel.clone(), report, meta()).await;
                     // One more try after a short wait when the failure reads as a
                     // passing trouble (a busy server, a timeout, a connection
                     // that couldn't be made — `sources::is_transient_download_error`,
@@ -7146,7 +7520,7 @@ async fn install_from_source(
                             if cancel.load(Ordering::Relaxed) {
                                 return Err(Error::Cancelled);
                             }
-                            got = install::download(&st.http, &asset, &downloads, id, cancel.clone(), report).await;
+                            got = install::download_journaled(&st.http, &asset, &downloads, id, cancel.clone(), report, meta()).await;
                         }
                     }
                     match got {
@@ -12956,6 +13330,12 @@ pub fn run() {
                 looked: Mutex::new(HashSet::new()),
                 headless: AtomicBool::new(play.is_some()),
             });
+            // Downloads interrupted last time (the launcher closed, the PC went off) are
+            // asked for again, through the install paths that journal them.
+            {
+                let a = app.handle().clone();
+                tauri::async_runtime::spawn(async move { resume_journal_downloads(&a).await });
+            }
             // Achievements: what the website said about this account last time.
             ach::init(&app.state::<App>().dir);
             // ...and whatever an earlier run couldn't send goes now.
@@ -13195,7 +13575,7 @@ pub fn run() {
             android_cloud_saves,
             android_log,
             add_github,
-            source_list, source_add, source_add_file, source_remove, source_refresh, source_options, install_source, source_candidates, source_match, source_copy_for, source_setup, debrid_state, debrid_set, debrid_device_start, debrid_device_poll,
+            source_list, source_add, source_add_file, source_remove, source_refresh, source_options, install_source, source_candidates, source_match, source_copy_for, verify_source_copy, source_setup, debrid_state, debrid_set, debrid_device_start, debrid_device_poll,
             source_meta_set, source_games, source_check, source_export, source_import,
             github_lookup,
             github_art,
@@ -13229,7 +13609,7 @@ pub fn run() {
             desktop_shortcut, refresh_shortcut_art, open_app_control, fs_paste, portable_info, make_portable, add_to_steam, launcher_to_steam, steam_sync::steam_sync_now, steam_sync::steam_sync_state, steam_sync::steam_remove_all, recent_log, screenshots, open_shots, overlay_action, overlay_state, is_handheld, skip_backup, set_cover, art::art_source, art::art_open, art::art_save, art::art_search, art::art_for, launchbox::launchbox_find, launchbox::launchbox_search, launchbox::launchbox_pictures, all_screenshots, delete_screenshot,
             copy_screenshot, show_screenshot, controllers, pads_window_off, pad_right_stick, prefetch_images, versions, build_check, news, game_info, mods_state, mods_online,
             mod_install, mod_remove, open_mods, send_report, beta_feedback, logs_zip::export_logs, game_programs, start_with_programs, game_root, update_launcher, resume_game, game_setup, set_game_copy, free_up_space, set_update_copy, set_game_setting, set_game_slider, set_game_binding, reset_game_bindings, usage::report_preview, usage::profile_report, usage::my_reports, usage::report_reply, usage::review_delete,
-            recomp_games, adopt::move_listing, update_info, set_proxy, umu_repair, dlss_fetch, dlss_set, dlss_state, dlss_remove, cloud::library_pull, cloud::library_push, cloud::playtime_push, cloud::playtime_pull, cloud::playtime_reset, cloud::spons_mine, cloud::spons_seen, cloud::home_layout, cloud::announce, cloud::saves_open_backups, game_action, setup_copy, setup_cancel, setup_status, setup_begin, setup_end, setup_window_copy, setup_input_set, setup_key_remove, setup_inputs_run, game_support, set_game_options,
+            recomp_games, adopt::move_listing, update_info, set_proxy, umu_repair, dlss_fetch, dlss_set, dlss_state, dlss_remove, steam::steam_set, steam::steam_status, steam::steam_owned, steam::steam_achievements, steam::steam_store, cloud::library_pull, cloud::library_push, cloud::playtime_push, cloud::playtime_pull, cloud::playtime_reset, cloud::spons_mine, cloud::spons_seen, cloud::home_layout, cloud::announce, cloud::saves_open_backups, game_action, setup_copy, setup_cancel, setup_status, setup_begin, setup_end, setup_window_copy, setup_input_set, setup_key_remove, setup_inputs_run, game_support, set_game_options,
             set_prepare_opts,
             convert_plan,
             convert_copy,
@@ -14865,6 +15245,79 @@ mod tests {
         let plain = decide_copy_matches(&[cand], &index, "Def Jam Vendetta");
         assert_eq!(plain.first().map(|m| m.level), Some("metadata"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn verify_copy_files_names_what_is_missing() {
+        let d = std::env::temp_dir().join(format!("rl-verify-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let copy_dir = d.join("copy");
+        std::fs::create_dir_all(&copy_dir).unwrap();
+        std::fs::write(copy_dir.join("default.xex"), b"x").unwrap();
+        let copy = profile::GameCopy { check: profile::Check { file: "default.xex".into(), ..Default::default() }, contains: vec!["Media".into()], ..Default::default() };
+        let index = matching::FileIndex::scan(&copy_dir, 100);
+        let (ok, missing, checked) = verify_copy_files(&copy, &index, &copy_dir);
+        assert!(!ok);
+        assert_eq!(missing, ["Media"]);
+        assert_eq!(checked, 3);
+        std::fs::create_dir_all(copy_dir.join("Media")).unwrap();
+        let index = matching::FileIndex::scan(&copy_dir, 100);
+        let (ok, missing, _) = verify_copy_files(&copy, &index, &copy_dir);
+        assert!(ok && missing.is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn new_for_you_first_passage_only_remembers() {
+        let current = ["a".to_string(), "b".to_string()];
+        let (seen, news) = new_for_you_update(&[], &["stale".to_string()], &current, &[], &[]);
+        assert_eq!(seen, current);
+        assert!(news.is_empty());
+    }
+
+    #[test]
+    fn new_for_you_adds_only_strong_matches_for_installed_games() {
+        let entry = serde_json::json!({"id": "vendetta-recomp", "name": "Vendetta Recomp", "game": "Def Jam Vendetta"});
+        let other = serde_json::json!({"id": "other", "name": "Other Recomp", "game": "Resident Evil 4"});
+        let fresh = vec![
+            ("vendetta-recomp".to_string(), matching::recomp_name_queries(&entry, "Vendetta Recomp")),
+            ("other".to_string(), matching::recomp_name_queries(&other, "Other Recomp")),
+        ];
+        let seen = vec!["installed-one".to_string()];
+        let already = vec!["vendetta-recomp".to_string(), "older-news".to_string()];
+        let current = vec!["installed-one".to_string(), "vendetta-recomp".to_string(), "other".to_string()];
+        let (seen2, news) = new_for_you_update(&seen, &already, &current, &fresh, &["Def Jam Vendetta".to_string()]);
+        assert_eq!(news, ["vendetta-recomp", "older-news"]);
+        assert_eq!(seen2, ["installed-one", "vendetta-recomp", "other"]);
+    }
+
+    #[test]
+    fn catalog_seen_is_capped_oldest_first() {
+        let current: Vec<String> = (0..=CATALOG_SEEN_CAP).map(|i| format!("id-{i}")).collect();
+        let (seen, _) = new_for_you_update(&[], &[], &current, &[], &[]);
+        assert_eq!(seen.len(), CATALOG_SEEN_CAP);
+        assert_eq!(seen.first().map(String::as_str), Some("id-1"));
+    }
+
+    #[test]
+    fn launch_opts_are_read_checked_and_merged() {
+        let ui = serde_json::json!({"launch_opts": {"game-1": {"args": "-windowed -foo=bar", "env": {"GOOD_ONE": "1", "1BAD": "no", "A B": "no", "LONG_ONE": "x".repeat(501), "_OK": "yes"}}}});
+        let got = launch_opts_for(&ui, "game-1");
+        assert_eq!(got.args, ["-windowed", "-foo=bar"]);
+        assert_eq!(got.env.len(), 2);
+        assert!(got.env.contains(&("GOOD_ONE".to_string(), "1".to_string())));
+        assert!(got.env.contains(&("_OK".to_string(), "yes".to_string())));
+        assert_eq!(launch_opts_for(&serde_json::json!({}), "game-1"), LaunchOpts::default());
+        let profile_env = vec![("GOOD_ONE".to_string(), "old".to_string()), ("KEEP".to_string(), "k".to_string())];
+        let (args, env) = merge_launch_opts(&["-profile".to_string()], &profile_env, &got);
+        assert_eq!(args, ["-profile", "-windowed", "-foo=bar"]);
+        assert_eq!(env.len(), 3);
+        assert!(!env.contains(&("GOOD_ONE".to_string(), "old".to_string())));
+        assert!(env.contains(&("GOOD_ONE".to_string(), "1".to_string())));
+        assert!(env.contains(&("KEEP".to_string(), "k".to_string())));
+        let plain: Vec<String> = vec!["-profile".into()];
+        let plain_env: Vec<(String, String)> = vec![("KEEP".into(), "k".into())];
+        assert_eq!(merge_launch_opts(&plain, &plain_env, &LaunchOpts::default()), (plain.clone(), plain_env.clone()));
     }
 
     #[test]
