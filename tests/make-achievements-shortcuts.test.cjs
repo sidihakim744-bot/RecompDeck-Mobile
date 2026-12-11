@@ -21,7 +21,7 @@ test('the Achievements tab has a Make Achievements button that opens the makers\
 // A function out of a source file, by name.
 const fn = (src, name) => src.match(new RegExp(`^(?:async )?function ${name}\\([^]*?^}`, 'm'))[0];
 
-test('Settings > General has a Make Achievements row under Community, with or without a Discord link', () => {
+test('Settings > About has a Make Achievements row under Community, and no Discord link any more', () => {
   for (const discord of ['', 'https://discord.gg/example']) {
     const settings = { setup_done: true, library_dir: 'C:\\Recomp Library', ui: {} };
     const c = vm.createContext({
@@ -45,7 +45,7 @@ test('Settings > General has a Make Achievements row under Community, with or wi
     const group = html.slice(at, end);
     assert.ok(group.includes(`<b>Make Achievements</b>`), 'the row');
     assert.ok(group.includes(`data-act="url" data-url="${MAKE}">On recomplauncher.com</button>`), 'its button');
-    assert.equal(group.includes('Join the Discord'), !!discord);
+    assert.equal(group.includes('Join the Discord'), false);
   }
 });
 

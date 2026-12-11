@@ -505,6 +505,11 @@ body #phone.ph-solid .ph-glassy{-webkit-backdrop-filter:none !important;backdrop
 .ph-devin .ph-btn{height:44px;padding:0 18px}
 .ph-devin input:disabled{opacity:.55}
 .ph-picacts .ph-btn{flex:1}
+/* A Steam game's Play/Install/Trailers/Achievements under its row (Settings, game accounts). */
+.ph-steamacts{flex-wrap:wrap;gap:8px;padding:0 0 12px 57px}
+/* Data Saver (Settings, Covers and Names): the phone's covers and banner pictures hidden, their
+   names showing, as on the desktop (app.css). */
+body.no-art #phone .ph-cover img,body.no-art #phone .ph-hero img,body.no-art #phone .ph-gph img{visibility:hidden}
 /* Their gamer card on the phone: the desktop's card (.pf-hero), at phone sizes. */
 .ph-avatar.ph-ring{background:none;overflow:visible}
 .ph-pf{width:100%;border-radius:16px;overflow:hidden;border:1px solid var(--edge);text-align:left}

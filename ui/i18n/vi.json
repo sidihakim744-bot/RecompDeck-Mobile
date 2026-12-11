@@ -182,6 +182,7 @@
  "Optional. You can change them later in Setup Options.": "Không bắt buộc. Bạn có thể đổi sau trong Tùy chọn thiết lập.",
  "Backups of {name}": "Bản sao lưu của {name}",
  "Based on {game}": "Dựa trên {game}",
+ "Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0": "Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0",
  "Be the first: after you play, say how it ran on your PC.": "Hãy là người đầu tiên: sau khi chơi, cho biết game chạy thế nào trên máy bạn.",
  "Before every update the launcher keeps a copy of the saves in the game's folder. Saves elsewhere stay as they are through an update. The newest five are kept.": "Trước mỗi lần cập nhật, trình khởi chạy giữ một bản sao dữ liệu lưu trong thư mục của trò chơi. Dữ liệu lưu ở nơi khác vẫn giữ nguyên khi cập nhật. Năm bản mới nhất được giữ lại.",
  "Before every update, so you can always go back.": "Trước mỗi lần cập nhật, để bạn luôn có thể quay lại.",

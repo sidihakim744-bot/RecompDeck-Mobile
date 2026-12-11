@@ -182,6 +182,7 @@
  "Optional. You can change them later in Setup Options.": "اختياري. يمكنك تغييرها لاحقًا من خيارات الإعداد.",
  "Backups of {name}": "النسخ الاحتياطية لـ{name}",
  "Based on {game}": "مبنية على {game}",
+ "Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0": "Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0",
  "Be the first: after you play, say how it ran on your PC.": "كن الأول: بعد أن تلعب، قل كيف عملت على حاسوبك.",
  "Before every update the launcher keeps a copy of the saves in the game's folder. Saves elsewhere stay as they are through an update. The newest five are kept.": "قبل كل تحديث يحتفظ المشغّل بنسخة من الحفظات الموجودة في مجلد اللعبة. الحفظات الموجودة في مكان آخر تبقى كما هي خلال التحديث. يُحتفظ بأحدث خمس نسخ.",
  "Before every update, so you can always go back.": "قبل كل تحديث، لتتمكن دائمًا من الرجوع.",

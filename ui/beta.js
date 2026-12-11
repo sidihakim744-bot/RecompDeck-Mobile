@@ -49,10 +49,10 @@
   window.betaSection = (group, row) => {
     const hero = `<div class="beta-hero"><div class="bh-t"><span class="bh-tag">${esc(t('Beta'))}</span><h2>${esc(tf('RecompDeck {version}', { version: verName(S.version) }))}</h2>
       <p>${esc(t('Thanks for testing. Tell us what breaks, what feels off and what you\'d change. Every report is read, and it decides what gets fixed first.'))}</p></div>
-      <div class="bh-acts"><button type="button" class="btn" data-b="notes">${esc(t('What\'s new in this beta'))}</button><button type="button" class="btn" data-url="${esc(link('discord_beta'))}">${DISCORD}${esc(t('Beta on Discord'))}</button></div></div>`;
+      <div class="bh-acts"><button type="button" class="btn" data-b="notes">${esc(t('What\'s new in this beta'))}</button>${link('discord_beta') ? '<button type="button" class="btn" data-url="' + esc(link('discord_beta')) + '">' + DISCORD + esc(t('Beta on Discord')) + '</button>' : ''}</div></div>`;
     return hero
       + group(t('Send feedback'), row(t('Report a Problem'), t('Something broke, an idea, or what you think so far. It goes straight to the developer.'), `<button type="button" class="btn main" data-b="toreport">${esc(t('Report a Problem'))}</button>`))
-      + group(t('On Discord'), CHANNELS.map(([k, n, d]) => row(t(n), t(d), `<button type="button" class="btn" data-url="${esc(link(k))}">${DISCORD}${esc(t('Open'))}</button>`)).join(''));
+      + group(t('On Discord'), CHANNELS.map(([k, n, d]) => row(t(n), t(d), `${link(k) ? '<button type="button" class="btn" data-url="' + esc(link(k)) + '">' + DISCORD + esc(t('Open')) + '</button>' : ''}`)).join(''));
   };
 
   const redraw = () => { const box = document.querySelector('[data-fb]'); if (box) box.innerHTML = form(); };

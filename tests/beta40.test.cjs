@@ -32,7 +32,7 @@ const crash = (lines, extra = {}) => ({
 test('a crash report on GitHub has the versions, the PC, the game and the last 60 log lines', () => {
   const lines = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`);
   const { base, title, body } = parts(ghCrashUrl(crash(lines)));
-  assert.equal(base, 'https://github.com/elripalda/RecompLauncher/issues/new');
+  assert.equal(base, 'https://github.com/sidihakim744-bot/RecompDeck-Mobile/issues/new');
   assert.match(title, /^Crash: A Game closed with code/);
   for (const s of ['0.90.0-beta.40', 'Windows 11', 'Some Graphics Card', 'A Game v1.0 (a-game)', 'after 12 s']) assert.ok(body.includes(s), s);
   assert.match(body, /Last 60 lines of ~\\Games\\a-game\\log\.txt:\n```text\nline 41\n/);

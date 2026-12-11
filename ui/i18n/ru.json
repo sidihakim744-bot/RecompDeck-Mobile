@@ -182,6 +182,7 @@
  "Optional. You can change them later in Setup Options.": "Необязательно. Их можно изменить позже в параметрах настройки.",
  "Backups of {name}": "Резервные копии: {name}",
  "Based on {game}": "Оригинал: {game}",
+ "Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0": "Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0",
  "Be the first: after you play, say how it ran on your PC.": "Будьте первым: после игры расскажите, как она шла на вашем ПК.",
  "Before every update the launcher keeps a copy of the saves in the game's folder. Saves elsewhere stay as they are through an update. The newest five are kept.": "Перед каждым обновлением лаунчер сохраняет копию сохранений из папки игры. Сохранения в других местах при обновлении не меняются. Хранятся пять последних.",
  "Before every update, so you can always go back.": "Перед каждым обновлением, чтобы всегда можно было вернуться.",

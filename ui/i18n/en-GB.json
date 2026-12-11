@@ -399,5 +399,6 @@
   "Use Your Downloaded Copy?": "Use Your Downloaded Copy?",
   "You already downloaded {name}. Use that copy for this game, or pick the files yourself.": "You already downloaded {name}. Use that copy for this game, or pick the files yourself.",
   "Use the Copy You Downloaded": "Use the Copy You Downloaded",
-  "Pick Files Yourself": "Pick Files Yourself"
+  "Pick Files Yourself": "Pick Files Yourself",
+ "Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0": "Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0"
 }

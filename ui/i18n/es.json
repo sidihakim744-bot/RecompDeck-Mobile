@@ -182,6 +182,7 @@
  "Optional. You can change them later in Setup Options.": "Opcional. Puedes cambiarlas más tarde en Opciones de configuración.",
  "Backups of {name}": "Copias de seguridad de {name}",
  "Based on {game}": "Basado en {game}",
+ "Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0": "Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0",
  "Be the first: after you play, say how it ran on your PC.": "Sé el primero: cuando juegues, di cómo fue en tu PC.",
  "Before every update the launcher keeps a copy of the saves in the game's folder. Saves elsewhere stay as they are through an update. The newest five are kept.": "Antes de cada actualización, el lanzador guarda una copia de las partidas de la carpeta del juego. Las partidas que están en otro sitio no cambian con una actualización. Se guardan las cinco más recientes.",
  "Before every update, so you can always go back.": "Antes de cada actualización, para que siempre puedas volver atrás.",

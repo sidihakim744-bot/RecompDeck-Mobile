@@ -1,0 +1,259 @@
+// The fork's About screens and the phone Settings sections it was missing: Download sources
+// (list, add by URL, on/off, remove), Game accounts (Steam by API key, Epic/GOG store links),
+// and the catalog address / refresh, download limit, Data Saver and FPS Overlay fields.
+// Everything here draws or taps the real functions out of app.js and phone.js in a vm, with the
+// core answers as fixtures, like tests/game-accounts.test.cjs draws the desktop card.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'ui', f), 'utf8');
+const app = read('app.js'), phone = read('phone.js');
+const OUR_REPO = 'https://github.com/sidihakim744-bot/RecompDeck-Mobile';
+const GPL_CREDIT = 'Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0';
+assert.equal(app.match(/const OUR_REPO = '([^']+)';/)[1], OUR_REPO);
+const fn = (src, name) => src.match(new RegExp(`^function ${name}\\([^]*?^}`, 'm'))[0];
+// Objects made inside the vm carry its realm's prototypes; compare them as plain data.
+const plain = (v) => JSON.parse(JSON.stringify(v));
+const span = (src, a, b) => {
+  const s = src.indexOf(a), e = src.indexOf(b, s);
+  assert.ok(s >= 0 && e > s, `${a} … ${b}`);
+  return src.slice(s, e);
+};
+
+// ---------- the desktop About window, rendered for real ----------
+test('the About window links this fork\'s repository, credits upstream in plain text, and nothing upstream is clickable', async () => {
+  const start = app.indexOf('function aboutModal() {');
+  const end = app.indexOf('async function loadPads() {', start);
+  assert.ok(start >= 0 && end > start);
+  const opened = [];
+  let win = {};
+  const c = vm.createContext({
+    S: { version: '0.95.0-beta.9', os: 'android', arch: 'aarch64' },
+    OS_NAME: { android: 'Android' },
+    OUR_REPO,
+    t: (s) => s,
+    tf: (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => v[k]),
+    esc: String,
+    verName: String,
+    modal: (html, onClick) => { win = { html, onClick }; return {}; },
+    invoke: async (cmd, args) => { opened.push([cmd, args]); },
+    fail: (e) => { throw e; },
+    checkLauncher: () => {},
+  });
+  vm.runInContext(app.slice(start, end), c);
+  c.aboutModal();
+  assert.doesNotMatch(win.html, /recomplauncher\.com|discord|Support Us|elripalda\.com|Made by Ripalda/i);
+  assert.match(win.html, /data-x="repo"/);
+  assert.match(win.html, /On GitHub/);
+  assert.match(win.html, /data-x="update"/);
+  assert.match(win.html, new RegExp(GPL_CREDIT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  await win.onClick({ dataset: { x: 'repo' } });
+  assert.deepEqual(plain(opened), [['open_url', { url: OUR_REPO }]]);
+});
+
+// ---------- the phone Settings page, sources page and Steam card, rendered for real ----------
+function phoneCtx() {
+  const calls = { invoke: [], savedUi: [], toasts: [], sheet: null, failed: [] };
+  const inputs = {};
+  const S = {
+    os: 'android', version: '0.95.0-beta.9', libs: [], account: {}, library: {},
+    settings: { ui: { catalog_url: 'https://example.com/cat.json', dl_limit_kbps: 512 }, start_in_tv: false, hide_ai: false, share_usage: false, share_stats: false },
+    sources: [
+      { url: 'https://example.com/list.json', label: 'Example', games: 3, age: 120, enabled: true },
+      { url: 'https://example.com/off.json', label: '', games: 1, age: null, enabled: false },
+    ],
+    steamAccount: {}, steamGames: null, steamGamesQ: '',
+  };
+  let next = {};
+  const c = vm.createContext({
+    S, OUR_REPO, GPL_CREDIT,
+    t: (s) => s,
+    tc: (s) => s,
+    tf: (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => v[k]),
+    tn: (n, one, many) => (n === 1 ? one : many.replace('{n}', n)),
+    esc: String,
+    ui: () => S.settings.ui || {},
+    img: (u) => `<img src="${u}">`,
+    ic: () => '<ic>',
+    seg: () => '<seg>',
+    sw: (key, on) => `<sw data-sw="${key}" data-on="${!!on}">`,
+    appOf: () => null,
+    parseSize: () => 0,
+    freeLine: () => '',
+    updatesList: () => [],
+    copiesLine: () => 'copies line',
+    liteLine: () => 'lite line',
+    engine: () => '',
+    fmtB: String,
+    conColor: () => '#fff',
+    subHead: (title, sub) => `<h1>${title}</h1><small>${sub}</small>`,
+    coverUrl: () => '',
+    soon: () => {},
+    refresh: () => {},
+    buzz: () => {},
+    fail: (e) => { calls.failed.push(String(e && e.message || e)); },
+    toast: (msg, err) => calls.toasts.push([msg, !!err]),
+    saveUi: async (patch) => { calls.savedUi.push(patch); S.settings.ui = Object.assign({}, S.settings.ui, patch); },
+    loadCatalog: async () => {},
+    srcTwinReset: () => { calls.twinReset = (calls.twinReset || 0) + 1; },
+    sheet: (html) => { calls.sheet = html; },
+    root: { querySelector: (sel) => inputs[sel] || null },
+    invoke: async (cmd, args) => { calls.invoke.push([cmd, args]); return next[cmd]; },
+    LANGS: [], THEMES: ['dark', 'oled', 'light'], SIZE_LABELS: ['90%', '100%', '110%'], SIZE_KEYS: ['s', 'm', 'l'],
+    PC_DISCOVERY: false, pcOn: () => false,
+    TABS: { home: 'Home', settings: 'Settings' }, TABS_FIXED: ['home', 'settings'], PAD_MODES: ['ask', 'bp', 'phone'],
+    pref: {
+      tabs: () => ['home', 'settings'], theme: () => 'dark', size: () => 'm', labels: () => true,
+      haptics: () => true, bpStyle: () => 'phone', bpSize: () => 'm', padMode: () => 'ask',
+      bold: () => false, contrast: () => false, solid: () => false, lite: () => false, still: () => false,
+    },
+    window: { reviewAskOn: () => true },
+  });
+  c.window = c;
+  // The desktop's own helpers the phone reuses, out of app.js for real.
+  vm.runInContext(app.match(/^const DEFAULT_CATALOG_URL = '[^']+';/m)[0], c);
+  vm.runInContext(['catalogTtlFromUi', 'steamGamesFiltered', 'steamAchievementsHtml', 'steamTrailersHtml'].map((n) => fn(app, n)).join('\n'), c);
+  // The phone's sources and game-account pieces, then its Settings page and tap handler.
+  vm.runInContext(span(phone, '  function sourcesWant() {', '  function viewSettings() {'), c);
+  vm.runInContext(span(phone, '  function viewSettings() {', '  // Achievements as a tab of its own'), c);
+  vm.runInContext(span(phone, '  async function act(b) {', '  // A switch flips at once'), c);
+  return { c, S, calls, inputs, setNext: (n) => { next = n; } };
+}
+
+const owned = [
+  { appid: 570, name: 'Dota 2', playtime_hours: 3, icon: 'dota.png' },
+  { appid: 220, name: 'Half-Life 2', playtime_hours: 12.4, icon: '' },
+];
+
+test('phone Settings carries Download sources, game accounts, catalog fields, download limit, Data Saver and FPS Overlay', () => {
+  const { c } = phoneCtx();
+  const html = c.viewSettings();
+  // Sources entry and its switch.
+  assert.match(html, /data-key="srcs"/);
+  assert.match(html, /data-sub="sources"/);
+  assert.match(html, /data-sw="srcdl"/);
+  assert.match(html, /4 games/);
+  // Game accounts (optional): Steam fields and the Epic/GOG store links, no game actions yet.
+  assert.match(html, /data-key="gacc"/);
+  assert.match(html, /<h3>Game accounts \(optional\)<\/h3>/);
+  assert.match(html, /id="ph-steam-key" type="password"/);
+  assert.match(html, /id="ph-steam-id"[^>]*placeholder="SteamID64"/);
+  assert.match(html, /data-act="ph-steam-save"/);
+  assert.match(html, /data-act="ph-steam-apikey"/);
+  assert.match(html, /data-act="ph-epic-open"/);
+  assert.match(html, /data-act="ph-gog-open"/);
+  assert.doesNotMatch(html, /ph-steam-play|ph-steam-games|ph-steam-disconnect/);
+  // Catalog address + refresh hours (the desktop's settings, its default as placeholder), and
+  // the download limit, both saved by their own buttons.
+  assert.match(html, /id="ph-cat-url"[^>]*value="https:\/\/example\.com\/cat\.json"/);
+  assert.match(html, /sidihakim744-bot\.github\.io\/RecompDeck-Catalog\/data\/catalog\.json/);
+  assert.match(html, /id="ph-cat-ttl"[^>]*value="6"/);
+  assert.match(html, /data-act="ph-cat-save"/);
+  assert.match(html, /id="ph-dl-limit"[^>]*value="512"/);
+  assert.match(html, /data-act="ph-dl-save"/);
+  // Data Saver and the FPS overlay ride the shared ui settings.
+  assert.match(html, /data-sw="datasaver" data-on="false"/);
+  assert.match(html, /data-sw="fpsovl" data-on="false"/);
+  // About: this fork's repository and the plain-text GPL credit, nothing upstream clickable.
+  assert.match(html, /data-act="repo"/);
+  assert.match(html, new RegExp(GPL_CREDIT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.doesNotMatch(html, /data-act="(discord|support|site)"|Support Us|recomplauncher\.com/i);
+  // Rendering Settings asks for no source or Steam answer (the list was already in hand here).
+  assert.match(html, />Download sources<\/h3>/);
+});
+
+test('with Steam connected and its games loaded, each phone row carries Play, Install, Trailers and Achievements', () => {
+  const { c, S } = phoneCtx();
+  S.steamAccount = { connected: true, steam_id: '76561198000000001' };
+  S.steamGames = owned;
+  const html = c.viewSettings();
+  assert.match(html, /Connected as 76561198000000001\./);
+  assert.match(html, /data-act="ph-steam-disconnect"/);
+  assert.match(html, /id="ph-steam-q"/);
+  // Most-played first, as the desktop's filter sorts them.
+  assert.ok(html.indexOf('Half-Life 2') < html.indexOf('Dota 2'));
+  assert.match(html, /12 hours played/);
+  for (const act of ['ph-steam-play', 'ph-steam-install', 'ph-steam-trailers', 'ph-steam-achievements']) {
+    assert.match(html, new RegExp(`data-act="${act}" data-appid="220"`));
+  }
+});
+
+test('the phone sources page lists its sources, adds by URL, and carries each source\'s on/off and remove', () => {
+  const { c } = phoneCtx();
+  const html = c.sourcesHTML();
+  assert.match(html, /<h1>Download sources<\/h1>/);
+  assert.match(html, /id="ph-src-url"/);
+  assert.match(html, /data-act="ph-src-add">Add<\/button>/);
+  assert.match(html, /data-key="src:https:\/\/example\.com\/list\.json"/);
+  assert.match(html, /3 games · 2 min ago/);
+  assert.match(html, /data-sw="srctoggle" data-url="https:\/\/example\.com\/off\.json"/);
+  assert.match(html, /· Off/);
+  assert.match(html, /data-act="ph-src-remove" data-url="https:\/\/example\.com\/list\.json"/);
+  assert.match(html, /data-act="ph-src-refresh"/);
+});
+
+test('tapping Add on the phone calls source_add, reloads the list and says how many games came', async () => {
+  const { c, S, calls, inputs, setNext } = phoneCtx();
+  inputs['#ph-src-url'] = { value: 'https://example.com/new.json' };
+  setNext({
+    source_add: { sources: ['https://example.com/new.json'], games: 7 },
+    source_list: [{ url: 'https://example.com/new.json', label: '', games: 7, age: 0, enabled: true }],
+  });
+  await c.act({ dataset: { act: 'ph-src-add' } });
+  assert.deepEqual(plain(calls.invoke[0]), ['source_add', { url: 'https://example.com/new.json' }]);
+  assert.equal(calls.invoke[1][0], 'source_list');
+  assert.deepEqual(plain(S.settings.ui.sources), ['https://example.com/new.json']);
+  assert.equal(S.sources.length, 1);
+  assert.equal(calls.twinReset, 1);
+  assert.deepEqual(plain(calls.toasts), [['7 games added from the source.', false]]);
+  assert.deepEqual(calls.failed, []);
+});
+
+test('tapping Save on the phone\'s Steam fields calls steam_set and keeps the connected state it answered', async () => {
+  const { c, S, calls, inputs, setNext } = phoneCtx();
+  inputs['#ph-steam-key'] = { value: 'the-key' };
+  inputs['#ph-steam-id'] = { value: '76561198000000001' };
+  setNext({ steam_set: { connected: true, steam_id: '76561198000000001' } });
+  await c.act({ dataset: { act: 'ph-steam-save' } });
+  assert.deepEqual(plain(calls.invoke), [['steam_set', { key: 'the-key', steamId: '76561198000000001' }]]);
+  assert.deepEqual(plain(S.steamAccount), { connected: true, steam_id: '76561198000000001' });
+  assert.equal(S.steamGames, null);
+  assert.deepEqual(plain(calls.toasts), [['Connected to Steam as 76561198000000001.', false]]);
+});
+
+test('the phone\'s catalog Save writes the desktop\'s two settings, empty meaning the default address', async () => {
+  const { c, calls, inputs } = phoneCtx();
+  inputs['#ph-cat-url'] = { value: 'https://example.com/other.json' };
+  inputs['#ph-cat-ttl'] = { value: '24' };
+  await c.act({ dataset: { act: 'ph-cat-save' } });
+  assert.deepEqual(plain(calls.savedUi), [{ catalog_url: 'https://example.com/other.json', catalog_ttl_hours: 24 }]);
+  inputs['#ph-cat-url'] = { value: 'not a url' };
+  inputs['#ph-cat-ttl'] = { value: '' };
+  await c.act({ dataset: { act: 'ph-cat-save' } });
+  assert.deepEqual(plain(calls.savedUi[1]), { catalog_url: '', catalog_ttl_hours: 6 });
+});
+
+test('the phone\'s About repository row opens this fork\'s repository, and a Steam trailer sheet plays through the desktop view', async () => {
+  const { c, calls, setNext } = phoneCtx();
+  await c.act({ dataset: { act: 'repo' } });
+  assert.deepEqual(plain(calls.invoke), [['open_url', { url: OUR_REPO }]]);
+  setNext({ steam_store: { name: 'Portal', movies: [{ name: 'Launch', mp4: 'https://example.com/a.mp4', poster: 'https://example.com/a.jpg' }] } });
+  await c.act({ dataset: { act: 'ph-steam-trailers', appid: '400' } });
+  assert.deepEqual(plain(calls.invoke[1]), ['steam_store', { appid: 400 }]);
+  assert.match(calls.sheet, /<video controls[^>]*src="https:\/\/example\.com\/a\.mp4"/);
+  assert.match(calls.sheet, /data-close="1"/);
+  assert.doesNotMatch(calls.sheet, /data-x="no"/);
+});
+
+test('the GPL credit text is in every language file', () => {
+  const dir = path.join(__dirname, '..', 'ui', 'i18n');
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
+  assert.equal(files.length, 22);
+  for (const f of files) {
+    const data = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+    assert.equal(data[GPL_CREDIT], GPL_CREDIT, `${f} is missing the GPL credit`);
+  }
+});

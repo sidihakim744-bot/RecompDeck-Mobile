@@ -182,6 +182,7 @@
  "Optional. You can change them later in Setup Options.": "選用。之後可以在「設定選項」中變更。",
  "Backups of {name}": "{name} 的備份",
  "Based on {game}": "以 {game} 為基礎",
+ "Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0": "Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0",
  "Be the first: after you play, say how it ran on your PC.": "搶先回報：玩過之後，說說它在你電腦上的執行狀況。",
  "Before every update the launcher keeps a copy of the saves in the game's folder. Saves elsewhere stay as they are through an update. The newest five are kept.": "每次更新前，啟動器會保留遊戲資料夾中存檔的一份副本。其他位置的存檔在更新時保持不變。保留最新的五份。",
  "Before every update, so you can always go back.": "每次更新前都會備份，隨時都能回復。",

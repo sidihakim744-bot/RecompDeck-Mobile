@@ -5,20 +5,21 @@ const path = require('node:path');
 const read = (f) => fs.readFileSync(path.join(__dirname, '../ui', f), 'utf8');
 const app = read('app.js'), phone = read('phone.js'), tv = read('tv.js');
 
-// Support Us opens one address on our website, which sends people on to wherever we take support.
-// That way it can change for everyone from the website, without a launcher update.
-test('every Support Us button opens recomplauncher.com/support', () => {
-  assert.match(app, /const SUPPORT = 'https:\/\/recomplauncher\.com\/support';/);
-  // Desktop Settings and About.
-  assert.match(app, /data-act="url" data-url="\$\{SUPPORT\}">\$\{HEART\}\$\{esc\(t\('Support Us'\)\)\}/);
-  assert.equal((app.match(/data-x="support"/g) || []).length, 2);
-  assert.match(app, /x\.dataset\.x === 'support'\) invoke\('open_url', \{ url: SUPPORT \}\)/);
-  // The phone's Settings and side menu.
-  assert.equal((phone.match(/data-act="support"/g) || []).length, 2);
-  assert.match(phone, /case 'support': return invoke\('open_url', \{ url: SUPPORT \}\)/);
-  // Big Picture: the Settings row, and the QR code's caption on About.
-  assert.match(tv, /case 'support': sfx\('select'\); return invoke\('open_url', \{ url: SUPPORT \}\)/);
-  assert.match(tv, /<img src="img\/qr-support\.svg" alt="">.*<span>recomplauncher\.com\/support<\/span>/);
+// This fork is separate from upstream RecompLauncher: the About screens (the desktop modal and
+// Settings → About, the phone's Settings About panel and its Big Picture twin) no longer carry
+// upstream support, site or Discord links. They link this fork's own repository instead, with
+// the GPL credit as plain text (see mobile-about-settings.test.cjs, which renders them).
+// Big Picture on a PC (tv.js) is unchanged and still uses SUPPORT, so the address stays defined.
+test('no upstream support, site or Discord button remains on an About screen of app.js or phone.js', () => {
+  assert.doesNotMatch(app, /data-x="(support|discord|site)"/);
+  assert.doesNotMatch(app, /data-act="url" data-url="\$\{SUPPORT\}"/);
+  assert.doesNotMatch(app, /data-act="url" data-url="\$\{esc\(discordUrl\(\)\)\}"/);
+  assert.doesNotMatch(phone, /data-act="(discord|support|site)"/);
+  assert.doesNotMatch(phone, /case '(discord|site|support)':/);
+  // Big Picture's About lost its upstream support row and QR codes too: no SUPPORT address remains.
+  assert.doesNotMatch(app, /const SUPPORT = /);
+  assert.doesNotMatch(tv, /case 'support':/);
+  assert.doesNotMatch(tv, /qr-(support|discord|site)\.svg/);
 });
 
 test('no button names or links Ko-fi itself any more', () => {
@@ -32,8 +33,8 @@ test('no button names or links Ko-fi itself any more', () => {
   }
 });
 
-test('the QR code on Big Picture\'s About points at the same address', () => {
-  // Version 3 (29 modules) with a 2-module white border: the address is too long for version 2.
-  const svg = read('img/qr-support.svg');
-  assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 33 33" shape-rendering="crispEdges">/);
+test('no upstream QR codes remain in the UI assets', () => {
+  for (const f of ['qr-support.svg', 'qr-discord.svg', 'qr-site.svg']) {
+    assert.equal(fs.existsSync(path.join(__dirname, '../ui/img', f)), false, f);
+  }
 });

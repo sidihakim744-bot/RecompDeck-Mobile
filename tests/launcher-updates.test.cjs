@@ -119,7 +119,7 @@ test('updating the launcher by itself starts off', () => {
 function changelogContext(count) {
   const list = Array.from({ length: count }, (_, i) => ({ tag_name: `v0.90.0-beta.${66 - i}`, name: `RecompDeck 0.90 Beta ${66 - i}`, body: '- **A change.**', published_at: '2026-11-20T10:00:00Z' }));
   const c = vm.createContext({
-    S: { version: '0.90.0-beta.65', rels: { 'elripalda/RecompLauncher': { list } } },
+    S: { version: '0.90.0-beta.65', rels: { 'sidihakim744-bot/RecompDeck-Mobile': { list } } },
     t: (s) => s, esc: String, md: (s) => s, date: () => 'Nov 20, 2026', verName: (v) => v,
     CHEV_D: '', loadRels: () => assert.fail('the list is already loaded'),
   });

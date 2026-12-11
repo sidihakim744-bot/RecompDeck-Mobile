@@ -182,6 +182,7 @@
  "Optional. You can change them later in Setup Options.": "ไม่บังคับ เปลี่ยนภายหลังได้ในตัวเลือกการตั้งค่า",
  "Backups of {name}": "ข้อมูลสำรองของ {name}",
  "Based on {game}": "สร้างจาก {game}",
+ "Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0": "Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0",
  "Be the first: after you play, say how it ran on your PC.": "เป็นคนแรก: หลังเล่นแล้ว บอกว่าเกมทำงานบนพีซีของคุณเป็นอย่างไร",
  "Before every update the launcher keeps a copy of the saves in the game's folder. Saves elsewhere stay as they are through an update. The newest five are kept.": "ก่อนอัปเดตทุกครั้ง ตัวเปิดเกมจะเก็บสำเนาเซฟที่อยู่ในโฟลเดอร์ของเกมไว้ เซฟที่อยู่ที่อื่นจะไม่เปลี่ยนเมื่ออัปเดต เก็บไว้ห้าชุดล่าสุด",
  "Before every update, so you can always go back.": "ก่อนอัปเดตทุกครั้ง เพื่อให้ย้อนกลับได้เสมอ",

@@ -1638,5 +1638,6 @@
   "Use Your Downloaded Copy?": "Utiliser votre copie téléchargée ?",
   "You already downloaded {name}. Use that copy for this game, or pick the files yourself.": "Vous avez déjà téléchargé {name}. Utilisez cette copie pour ce jeu, ou choisissez les fichiers vous-même.",
   "Use the Copy You Downloaded": "Utiliser la copie téléchargée",
-  "Pick Files Yourself": "Choisir les fichiers soi-même"
+  "Pick Files Yourself": "Choisir les fichiers soi-même",
+ "Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0": "Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0"
 }

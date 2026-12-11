@@ -798,6 +798,81 @@
   // Optimization Mode's line says when it came on by itself, so a player who wonders why it's flat
   // knows; turning it off (or on) is theirs from then on.
   const liteLine = () => t('Flat and still: no blurs, glows or moving extras. Smoother on older phones.') + (typeof ui().phone_lite !== 'boolean' && weakPhone() ? ' ' + t('On by itself on this phone.') : '');
+  // Download sources and game accounts, as on the desktop (Settings → Download sources): the same
+  // core commands and the same words, in rows and switches. Rendering asks the core for nothing
+  // (the Steam state is this session's steam_set answer, as on the desktop); opening the sources
+  // page reads the list once, then it is kept in S.sources like the desktop keeps it.
+  function sourcesWant() {
+    if (S.sources !== undefined) return;
+    S.sources = null;
+    invoke('source_list').then((v) => { S.sources = v; soon(); }).catch(() => { S.sources = []; soon(); });
+  }
+  function sourcesLine() {
+    const list = S.sources;
+    if (list === null || list === undefined) return t('Reading your sources…');
+    if (!list.length) return t('Add a list of games by its link, and its games show in the Catalog ready to install.');
+    return tf('{n} games', { n: list.reduce((n, s) => n + (Number(s.games) || 0), 0) });
+  }
+  function sourcesHTML() {
+    sourcesWant();
+    const list = S.sources;
+    const age = (a) => a == null ? t('not read yet') : a < 3600 ? tf('{n} min ago', { n: Math.max(1, Math.floor(a / 60)) }) : tf('{n} h ago', { n: Math.floor(a / 3600) });
+    const total = (list || []).reduce((n, s) => n + (Number(s.games) || 0), 0);
+    const row = (s) => `<div class="ph-srow" data-key="src:${esc(s.url)}">${ic('layers', 's')}<div class="t"><b dir="auto">${esc(s.label || s.url)}</b><span>${esc(`${tf('{n} games', { n: s.games })} · ${age(s.age)}${s.enabled ? '' : ' · ' + t('Off')}`)}</span></div><button type="button" class="ph-sw" role="switch" aria-checked="${s.enabled ? 'true' : 'false'}" data-sw="srctoggle" data-url="${esc(s.url)}" aria-label="${esc(s.label || s.url)}"><i></i></button><button type="button" class="ph-ibtn ph-press ph-mut" data-act="ph-src-remove" data-url="${esc(s.url)}" aria-label="${esc(t('Remove'))}">${ic('trash', 's')}</button></div>`;
+    const body = list === null || list === undefined
+      ? `<div class="ph-row ph-padx" style="gap:12px;padding-top:26px"><span class="ph-spin"></span><span class="ph-mut">${esc(t('Reading your sources…'))}</span></div>`
+      : list.length
+        ? `<div class="ph-panel ph-set" data-key="srclist">${list.map(row).join('')}</div>`
+        : `<p class="ph-mut ph-padx" data-key="srcnone">${esc(t('No source yet'))} ${esc(t('Add a list of games by its link, and its games show in the Catalog ready to install.'))}</p>`;
+    return subHead(t('Download sources'), list && list.length ? tf('{n} games', { n: total }) : t('Add a list of games by its link, and its games show in the Catalog ready to install.'))
+      + `<div class="ph-in" style="padding-bottom:40px"><div class="ph-padx">
+        <div class="ph-srow ph-devname"><div class="t"><b>${esc(t('Add a source'))}</b></div></div>
+        <div class="ph-devin"><input id="ph-src-url" type="url" placeholder="https://..." spellcheck="false" autocomplete="off" maxlength="300" aria-label="${esc(t('Add a source'))}"><button type="button" class="ph-btn sec ph-press" data-act="ph-src-add">${esc(t('Add'))}</button></div>
+        </div>${body}<div class="ph-padx" style="margin-top:14px"><button type="button" class="ph-btn sec wide ph-press" data-act="ph-src-refresh"${list ? '' : ' disabled'}>${esc(t('Refresh all'))}</button></div></div>`;
+  }
+  function steamPhoneRows() {
+    const games = typeof steamGamesFiltered === 'function' ? steamGamesFiltered(S.steamGames, S.steamGamesQ) : (S.steamGames || []);
+    const st = (sub) => `<div class="ph-srow"><div class="t"><b>${esc(t('My Steam Games'))}</b><span>${esc(sub)}</span></div></div>`;
+    if (!(S.steamGames || []).length) return st(t('No games in your Steam library came back.'));
+    if (!games.length) return st(t('No game matches your filter.'));
+    const busy = S.steamBusy || {};
+    const btn = (act, label, appid, name) => `<button type="button" class="ph-btn sec sm ph-press" data-act="${act}" data-appid="${esc(appid)}"${name ? ` data-name="${esc(name)}"` : ''}>${esc(label)}</button>`;
+    return games.map((g) => {
+      const appid = String(g.appid);
+      const wait = busy[appid] === 'trailers' ? ' · ' + t('Loading trailers…') : busy[appid] === 'achievements' ? ' · ' + t('Loading achievements…') : '';
+      return `<div class="ph-srow" data-key="stg:${esc(appid)}"><span class="thumb">${g.icon ? img(g.icon) : ''}</span><div class="t"><b dir="auto">${esc(g.name || appid)}</b><span>${esc(tf('{n} hours played', { n: Math.round(Number(g.playtime_hours) || 0) }) + wait)}</span></div></div>`
+        + `<div class="ph-row ph-steamacts">${btn('ph-steam-play', t('Play'), appid)}${btn('ph-steam-install', t('Install via Steam'), appid)}${btn('ph-steam-trailers', t('Trailers'), appid, g.name)}${btn('ph-steam-achievements', t('Achievements'), appid, g.name)}</div>`;
+    }).join('');
+  }
+  function steamPanelHTML() {
+    const acc = S.steamAccount || {}, connected = !!acc.connected;
+    const row = (title, sub, right) => `<div class="ph-srow"><div class="t"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div>${right || ''}</div>`;
+    const btn = (act, label) => `<button type="button" class="ph-btn sec sm ph-press" data-act="${act}">${esc(label)}</button>`;
+    let h = row(t('Steam'), t('Optional. With your own Steam API key and SteamID64, your Steam games show here: play, install, trailers and achievements through Steam itself.'), btn('ph-steam-apikey', t('Get a Steam API Key')))
+      + row(t('Steam API Key'), t('Your Steam password is never asked for.'), '')
+      + `<div class="ph-devin"><input id="ph-steam-key" type="password" autocomplete="off" spellcheck="false" placeholder="${esc(t('Steam API Key'))}" aria-label="${esc(t('Steam API Key'))}"><input id="ph-steam-id" type="text" autocomplete="off" spellcheck="false" inputmode="numeric" placeholder="SteamID64" aria-label="${esc(t('SteamID64'))}" value="${esc(connected ? acc.steam_id || '' : '')}"><button type="button" class="ph-btn sec ph-press" data-act="ph-steam-save">${esc(t('Save'))}</button></div>`;
+    if (connected) {
+      const show = Array.isArray(S.steamGames) ? '' : btn('ph-steam-games', S.steamGamesBusy ? t('Loading your Steam games…') : t('Show My Steam Games'));
+      h += row(t('Steam Account'), tf('Connected as {id}.', { id: acc.steam_id || '' }), `<span class="ph-row" style="gap:8px">${show}${btn('ph-steam-disconnect', t('Disconnect'))}</span>`);
+    }
+    if (connected && Array.isArray(S.steamGames)) {
+      h += row(t('My Steam Games'), tf('{n} games', { n: S.steamGames.length }), '')
+        + `<div class="ph-devin"><input id="ph-steam-q" type="search" autocomplete="off" spellcheck="false" placeholder="${esc(t('Filter Your Steam Games'))}" aria-label="${esc(t('Filter Your Steam Games'))}" value="${esc(S.steamGamesQ || '')}"></div>`
+        + `<div id="ph-steamlist">${steamPhoneRows()}</div>`;
+    }
+    // Epic and GOG: a store link only, as on the desktop. No sign-in is asked for here.
+    const store = t('Connect in the store to download your games in their launcher. No password or sign-in token is asked for here.');
+    h += row(t('Epic Games Store'), store, btn('ph-epic-open', t('Open Epic Games Store')))
+      + row(t('GOG'), store, btn('ph-gog-open', t('Open GOG')));
+    return h;
+  }
+  // A Steam game's achievements in a sheet, through the desktop's own view (app.js): its Close
+  // button closes the sheet instead of the desktop window.
+  function steamAchSheetHTML() {
+    const o = P.steamAch || {};
+    const html = typeof steamAchievementsHtml === 'function' ? steamAchievementsHtml(o.r, o.q || '') : `<p>${esc(t('No Achievements Listed.'))}</p>`;
+    return `<h2 class="ph-disp">${esc(o.name || t('Achievements'))}</h2>` + html.replaceAll('data-x="no"', 'data-close="1"');
+  }
   function viewSettings() {
     if (!S.libs && typeof loadLibs === 'function') loadLibs();
     const acc = S.account || {}, user = acc.signedIn && acc.user ? acc.user : null;
@@ -807,6 +882,10 @@
     const total = bytes.reduce((x, y) => x + y, 0);
     const freeTxt = freeLine();
     const lang = (LANGS.find((l) => l[0] === ui().lang) || [])[1] || t('Same as Your Phone');
+    // The catalog fields read the desktop's own helpers when they are there (app.js loads first).
+    const catDef = typeof DEFAULT_CATALOG_URL === 'string' ? DEFAULT_CATALOG_URL : '';
+    const catTtl = typeof catalogTtlFromUi === 'function' ? catalogTtlFromUi(ui()) : 6;
+    sourcesWant();
     const srow = (title, sub, right) => `<div class="ph-srow"><div class="t"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div>${right || ''}</div>`;
     const link = (icon, title, sub, attr) => `<button type="button" class="ph-srow ph-press" ${attr}>${ic(icon, 's')}<div class="t"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div><span class="ph-mut">${ic('chev', 's')}</span></button>`;
     const tabs = pref.tabs();
@@ -824,7 +903,8 @@
         ${srow(t('Covers Only'), t('Hide the names under game covers.'), sw('bare', !!ui().hide_names))}
         ${srow(t('Console Labels on Covers'), t('A strip across the top of each cover with its console, like the band on a real game box.'), sw('cvl', !!ui().cover_labels))}
         ${srow(t('Show Game Names'), t('Name every recomp after its game, like Tears of the Kingdom instead of TotK Recomp. Names you gave games yourself stay.'), sw('gnames', !!ui().game_names))}
-        ${srow(t('Show Game Media'), t('Every version of a game shows the same cover, background and logo: the recommended version\'s.'), sw('gmedia', !!ui().game_media))}</div>
+        ${srow(t('Show Game Media'), t('Every version of a game shows the same cover, background and logo: the recommended version\'s.'), sw('gmedia', !!ui().game_media))}
+        ${srow(t('Data Saver'), t('Cover and banner pictures are hidden, so Home and Library stay light. The pictures still load in the background, as before.'), sw('datasaver', !!ui().no_art))}</div>
       <div class="ph-panel ph-set" data-key="menu"><h3>${esc(t('Menu Bar'))}</h3>
         <div class="ph-srow" style="min-height:0;padding:8px 0 4px"><span class="ph-mut" style="font-size:12.5px">${esc(tf('Pick 3 to 5 tabs. {n} chosen.', { n: tabs.length }))}</span></div>
         ${Object.keys(TABS).map(tabRow).join('')}</div>
@@ -833,6 +913,7 @@
         ${pref.bpStyle() === 'phone' ? srow(t('Big Picture Size'), t('Bigger or smaller text, buttons and covers in Big Picture'), `<div class="ph-pick" style="width:204px">${seg('bpsize', SIZE_LABELS, SIZE_KEYS.indexOf(pref.bpSize()))}</div>`) : ''}
         ${srow(t('Start in Big Picture Mode'), t('Opens full screen, ready for a controller. Good for a TV or a handheld.'), sw('bpstart', !!S.settings.start_in_tv))}
         ${srow(t('When a Controller Connects'), t('Ask each time, switch to the controller view, or keep the phone view and use the controller in it.'), `<div class="ph-pick" style="width:230px">${seg('padmode', [esc(t('Ask')), esc(t('Controller')), esc(t('Phone'))], PAD_MODES.indexOf(pref.padMode()))}</div>`)}
+        ${srow(t('FPS Overlay'), t('A small frames-per-second counter in a corner of Big Picture mode. It costs nothing while it\'s off.'), sw('fpsovl', !!ui().fps_overlay))}
         <div class="ph-srow"><button type="button" class="ph-btn sec wide ph-press" data-act="tv">${ic('tv', 's')}${esc(t('Open Big Picture Now'))}</button></div></div>
       <div class="ph-panel ph-set" data-key="cat"><h3>${esc(t('Catalog and Updates'))}</h3>
         ${srow(t('Hide AI-assisted Recomps'), t('Recomps whose developers used AI tools for code, art, writing or voice won\'t show in the Catalog.'), sw('hideai', !!S.settings.hide_ai))}
@@ -840,7 +921,16 @@
         ${link('refresh', t('Refresh Catalog'), t('Get the newest list of recomps, their releases and their art now'), 'data-act="refresh-cat"')}
         ${link('downloads', t('Check for Game Updates'), updatesList().length ? tn(updatesList().length, '1 update ready', '{n} updates ready') : t('Looks for new releases of your games now'), 'data-act="check-upd"')}
         ${link('phone', t('Check for Launcher Updates'), tf('You have {v}', { v: S.version || '' }), 'data-act="self-upd"')}
-        ${link('box', t('Bring Your Own Recomps'), t('Adds recomps and other games on this phone to your Library'), 'data-act="find-recomps"')}</div>
+        ${link('box', t('Bring Your Own Recomps'), t('Adds recomps and other games on this phone to your Library'), 'data-act="find-recomps"')}
+        <div class="ph-srow ph-devname"><div class="t"><b>${esc(t('Catalog Address'))}</b><span>${esc(t('Where the game list is downloaded from. Leave empty for the default. How long it stays fresh is in hours, from 1 to 168.'))}</span></div></div>
+        <div class="ph-devin"><input id="ph-cat-url" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(catDef)}" value="${esc(ui().catalog_url || '')}" aria-label="${esc(t('Catalog Address'))}"><input id="ph-cat-ttl" style="flex:none;width:76px" type="number" min="1" max="168" step="1" value="${esc(catTtl)}" aria-label="${esc(t('Catalog Refresh (hours)'))}"><button type="button" class="ph-btn sec ph-press" data-act="ph-cat-save">${esc(t('Save'))}</button></div>
+        <div class="ph-srow ph-devname"><div class="t"><b>${esc(t('Download Limit (KB/s)'))}</b><span>${esc(t('Keeps downloads under this many kilobytes a second. 0 means no limit. The core reads it when downloads start.'))}</span></div></div>
+        <div class="ph-devin"><input id="ph-dl-limit" type="number" min="0" step="1" inputmode="numeric" placeholder="0" value="${esc(Number(ui().dl_limit_kbps) || 0)}" aria-label="${esc(t('Download Limit (KB/s)'))}"><button type="button" class="ph-btn sec ph-press" data-act="ph-dl-save">${esc(t('Save'))}</button></div></div>
+      <div class="ph-panel ph-set" data-key="srcs"><h3>${esc(t('Download sources'))}</h3>
+        ${link('layers', t('Download sources'), sourcesLine(), 'data-sub="sources"')}
+        ${srow(t('Download the game too'), t('When you install a recomp, its original game is downloaded from your sources at the same time (only when a source has exactly its name).'), sw('srcdl', ui().auto_game_dl !== false))}</div>
+      <div class="ph-panel ph-set" data-key="gacc"><h3>${esc(t('Game accounts (optional)'))}</h3>
+        ${steamPanelHTML()}</div>
       <div class="ph-panel ph-set" data-key="rev"><h3>${esc(t('Reviews'))}</h3>
         ${srow(t('Ask After Playing'), t('After you play a game for a while, the launcher asks how it ran. Never again for a game you\'ve reviewed.'), sw('revask', window.reviewAskOn ? window.reviewAskOn() : true))}
         ${link('star', t('Your Reviews'), t('Every review you wrote, with any answer from its developer'), 'data-act="my-revs"')}</div>
@@ -864,10 +954,9 @@
         ${link('spark', t('Run First-Time Setup Again'), t('Nothing is deleted.'), 'data-act="reset-setup"')}</div>
       <div class="ph-panel ph-set" data-key="about"><h3>${esc(t('About'))}</h3>
         ${link('lang', t('Language'), lang, 'data-act="lang"')}
-        ${link('discord', 'Discord', t('Help, news and other players'), 'data-act="discord"')}
-        ${link('heart', t('Support Us'), t('Help keep it running and growing'), 'data-act="support"')}
-        ${link('globe', 'recomplauncher.com', '', 'data-act="site"')}
-        ${srow(tf('RecompDeck {v}', { v: S.version || '' }), engine(), '')}</div></div>`;
+        ${link('globe', t('On GitHub'), t('A star on GitHub helps more players find RecompDeck.'), 'data-act="repo"')}
+        ${srow(tf('RecompDeck {v}', { v: S.version || '' }), engine(), '')}
+        <div class="ph-srow"><div class="t"><span>${esc(t('Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0'))}</span></div></div></div></div>`;
   }
 
   // Achievements as a tab of its own, when it's picked for the menu (Settings, Menu Bar).
@@ -1210,6 +1299,7 @@
     }
     if (s.t === 'account') return accountHTML();
     if (s.t === 'copies') return copiesHTML();
+    if (s.t === 'sources') return sourcesHTML();
     if (s.t === 'ach') return subHead(t('Achievements'), '') + `<div class="ph-in">${achHTML()}</div>`;
     if (s.t === 'player') return playerHTML(s.k);
     if (s.t === 'saves') return subHead(t('Saves'), savesLine()) + `<div class="ph-in" style="padding-bottom:40px">${viewSaves(true)}</div>`;
@@ -2330,9 +2420,118 @@
         buzz('ok');
         return toast(v ? t('Saved. New saves from this phone carry that name.') : t('Back to the phone\'s own name.'));
       }
-      case 'discord': return invoke('open_url', { url: discordUrl() }).catch(fail);
-      case 'site': return invoke('open_url', { url: SITE }).catch(fail);
-      case 'support': return invoke('open_url', { url: SUPPORT }).catch(fail);
+      case 'repo': return invoke('open_url', { url: OUR_REPO }).catch(fail);
+      // Catalog address, refresh hours and download limit: the desktop's own settings and words.
+      case 'ph-cat-save': {
+        const url = ((root.querySelector('#ph-cat-url') || {}).value || '').trim();
+        const raw = (root.querySelector('#ph-cat-ttl') || {}).value;
+        const ttl = typeof catalogTtlFromUi === 'function' ? catalogTtlFromUi({ catalog_ttl_hours: raw === '' || raw == null ? undefined : raw }) : 6;
+        try { await saveUi({ catalog_url: /^https?:\/\//i.test(url) ? url : '', catalog_ttl_hours: ttl }, true); buzz('ok'); toast(t('Saved.')); } catch (err) { fail(err); }
+        return;
+      }
+      case 'ph-dl-save': {
+        const n = Math.max(0, Math.floor(Number((root.querySelector('#ph-dl-limit') || {}).value) || 0));
+        try { await saveUi({ dl_limit_kbps: n }, true); buzz('ok'); toast(t('Saved.')); } catch (err) { fail(err); }
+        return;
+      }
+      // Download sources: the desktop's own commands (source_add, source_remove, source_refresh,
+      // source_meta_set), its kept list in S.sources, and its catalog reload after a change.
+      case 'ph-src-add': {
+        const url = ((root.querySelector('#ph-src-url') || {}).value || '').trim();
+        if (!url) return;
+        try {
+          const r = await invoke('source_add', { url });
+          S.settings.ui = Object.assign({}, S.settings.ui, { sources: r.sources });
+          S.sources = await invoke('source_list');
+          if (typeof srcTwinReset === 'function') srcTwinReset();
+          await loadCatalog(true);
+          toast(tf('{n} games added from the source.', { n: r.games }));
+        } catch (err) { return fail(err); }
+        return refresh();
+      }
+      case 'ph-src-remove': {
+        try {
+          const left = await invoke('source_remove', { url: b.dataset.url });
+          S.settings.ui = Object.assign({}, S.settings.ui, { sources: left });
+          S.sources = await invoke('source_list');
+          if (typeof srcTwinReset === 'function') srcTwinReset();
+          await loadCatalog(true);
+        } catch (err) { return fail(err); }
+        return refresh();
+      }
+      case 'ph-src-refresh': {
+        try {
+          await invoke('source_refresh', { url: b.dataset.url || null });
+          S.sources = await invoke('source_list');
+          if (typeof srcTwinReset === 'function') srcTwinReset();
+          await loadCatalog(true);
+          toast(t('Sources read again.'));
+        } catch (err) { return fail(err); }
+        return refresh();
+      }
+      // Game accounts (optional): Steam by the player's own key, Epic and GOG as store links.
+      case 'ph-steam-apikey': return invoke('open_url', { url: 'https://steamcommunity.com/dev/apikey' }).catch(fail);
+      case 'ph-epic-open': return invoke('open_url', { url: 'https://store.epicgames.com/' }).catch(fail);
+      case 'ph-gog-open': return invoke('open_url', { url: 'https://www.gog.com' }).catch(fail);
+      case 'ph-steam-save': {
+        const key = ((root.querySelector('#ph-steam-key') || {}).value || '').trim();
+        const sid = ((root.querySelector('#ph-steam-id') || {}).value || '').trim();
+        try {
+          const r = await invoke('steam_set', { key, steamId: sid }) || {};
+          S.steamAccount = { connected: !!r.connected, steam_id: r.steam_id || '' };
+          S.steamGames = null; S.steamGamesQ = '';
+          toast(r.connected ? tf('Connected to Steam as {id}.', { id: r.steam_id || '' }) : t("Steam isn't connected. Check your API key and SteamID64."), !r.connected);
+        } catch (err) { return fail(err); }
+        return refresh();
+      }
+      case 'ph-steam-disconnect': {
+        try {
+          await invoke('steam_set', { key: '', steamId: '' });
+          S.steamAccount = { connected: false, steam_id: '' };
+          S.steamGames = null; S.steamGamesQ = '';
+          toast(t('Steam disconnected.'));
+        } catch (err) { return fail(err); }
+        return refresh();
+      }
+      case 'ph-steam-games': {
+        if (S.steamGamesBusy) return;
+        S.steamGamesBusy = true;
+        refresh();
+        try { const r = await invoke('steam_owned'); S.steamGames = Array.isArray(r) ? r : []; } catch (err) { fail(err); }
+        S.steamGamesBusy = false;
+        return refresh();
+      }
+      case 'ph-steam-play': case 'ph-steam-install': {
+        const appid = String(b.dataset.appid || '');
+        if (!/^\d+$/.test(appid)) return;
+        return invoke('open_url', { url: b.dataset.act === 'ph-steam-play' ? `steam://run/${appid}` : `steam://install/${appid}` }).catch(fail);
+      }
+      case 'ph-steam-trailers': {
+        const appid = String(b.dataset.appid || '');
+        if (!/^\d+$/.test(appid)) return;
+        S.steamBusy = Object.assign({}, S.steamBusy, { [appid]: 'trailers' });
+        refresh();
+        try {
+          const r = await invoke('steam_store', { appid: Number(appid) }) || {};
+          const html = typeof steamTrailersHtml === 'function' ? steamTrailersHtml(r).replaceAll('data-x="no"', 'data-close="1"') : `<p class="ph-mut">${esc(t('No Trailers Available.'))}</p>`;
+          sheet(html);
+        } catch (err) { fail(err); }
+        S.steamBusy = Object.assign({}, S.steamBusy, { [appid]: null });
+        return refresh();
+      }
+      case 'ph-steam-achievements': {
+        const appid = String(b.dataset.appid || '');
+        if (!/^\d+$/.test(appid)) return;
+        S.steamBusy = Object.assign({}, S.steamBusy, { [appid]: 'achievements' });
+        refresh();
+        try {
+          const r = await invoke('steam_achievements', { appid: Number(appid) }) || {};
+          P.steamAch = { r, q: '', name: b.dataset.name || '' };
+          sheet(steamAchSheetHTML());
+        } catch (err) { fail(err); }
+        S.steamBusy = Object.assign({}, S.steamBusy, { [appid]: null });
+        return refresh();
+      }
       case 'copy-logs': {
         let log = '';
         try { log = await invoke('android_log'); } catch (e) { return fail(e); }
@@ -2476,6 +2675,19 @@
       for (const k of pref.tabs()) stale.add(k);
       return refresh();
     }
+    // The desktop's own settings, saved the same way: Data Saver (ui.no_art), the Big Picture FPS
+    // overlay (ui.fps_overlay), and a source's on/off with its download-the-game-too switch.
+    if (key === 'datasaver') { await saveUi({ no_art: on }, true); document.body.classList.toggle('no-art', on); return refresh(); }
+    if (key === 'fpsovl') { await saveUi({ fps_overlay: on }, true); if (typeof paintFpsOverlay === 'function') paintFpsOverlay(); return; }
+    if (key === 'srcdl') return saveUi({ auto_game_dl: on }, true);
+    if (key === 'srctoggle') {
+      try {
+        S.sources = await invoke('source_meta_set', { url: b.dataset.url, patch: { enabled: on } });
+        if (typeof srcTwinReset === 'function') srcTwinReset();
+        await loadCatalog(true);
+      } catch (err) { b.setAttribute('aria-checked', String(!on)); return fail(err); }
+      return refresh();
+    }
     if (key === 'revask') return window.setReviewAsk && window.setReviewAsk(on);
     if (key === 'revnever') return window.setReviewAsk && window.setReviewAsk(!on);
     if (key === 'cloudall') { await setCloudAll(on); return refresh(); }
@@ -2530,6 +2742,8 @@
     if (d.bp) return bpAct(b);
     // A row of Big Picture's game menu closes it as it does its thing.
     if (d.bpm && bp) { Object.assign(bp, { menu: '', f: bp.mback || '' }); bpDraw(); }
+    // A trailer thumbnail in a Steam sheet (steamTrailersHtml, app.js): the video takes its place.
+    if (d.x === 'trailer') { const v = $('video', el.sheet); if (v) { v.src = d.src; if (d.poster) v.poster = d.poster; else v.removeAttribute('poster'); if (v.play) v.play().catch(() => {}); } return; }
     if (d.act) return act(b);
     if (d.sw) return flip(b);
     if (d.sgi !== undefined) return pick(b);
@@ -2556,6 +2770,9 @@
   });
   root.addEventListener('input', (e) => {
     if (e.target.id === 'ph-q') $('#ph-sores', el.so).innerHTML = searchResults(e.target.value);
+    // The Steam games filter narrows only their list, so the field keeps the finger's focus.
+    if (e.target.id === 'ph-steam-q') { S.steamGamesQ = e.target.value; const box = $('#ph-steamlist', root); if (box) paint(box, steamPhoneRows()); }
+    if (e.target.id === 'steam-ach-q' && P.steamAch) { P.steamAch.q = e.target.value; const y = el.sheet.scrollTop; paint(el.sheet, '<div class="ph-grab"></div>' + steamAchSheetHTML()); el.sheet.scrollTop = y; }
     if (e.target.classList.contains('ph-rvta')) rvCheck();
     // Big Picture's Catalog narrows as the player types.
     if (bp && e.target.closest('.ph-bpq')) { bp.q = e.target.value; bp.n = BP_STEP; bpDraw(); }
@@ -3160,6 +3377,7 @@
       ${go('pad', t('When a Controller Connects'), t('In the phone view: ask, switch to this view, or keep the phone view.'), 'data-act="padmode-roll" data-key="s-pad"', t(PAD_NAMES[pref.padMode()]))}
       ${go('pad', t('Button Icons'), t('Which controller\'s buttons are shown. Automatic follows the one you use.'), 'data-bp="glyphs" data-key="s-gl"', t(g[1]))}
       ${row(t('Move with the left stick'), t('Turn it off if your stick drifts. The d-pad still works.'), 'padstick', S.settings.pad_stick !== false)}
+      ${row(t('FPS Overlay'), t('A small frames-per-second counter in a corner of Big Picture mode. It costs nothing while it\'s off.'), 'fpsovl', !!ui().fps_overlay)}
       ${row(t('Vibrate on Taps'), '', 'haptics', pref.haptics())}
       ${head('covers', t('Covers and Names'))}
       ${go('library', t('Library View'), t('How your games are laid out in the Library'), 'data-bp="libview" data-key="s-lv"', flowOn() ? t('Cover Flow') : t('Grid'))}
@@ -3191,9 +3409,8 @@
       ${go('spark', t('Run First-Time Setup Again'), t('Nothing is deleted.'), 'data-act="reset-setup" data-key="s-setup"')}
       ${head('about', t('About'))}
       ${go('lang', t('Language'), '', 'data-act="lang" data-key="s-lang"', lang)}
-      ${go('discord', 'Discord', t('Help, news and other players'), 'data-act="discord" data-key="s-dc"')}
-      ${go('heart', t('Support Us'), t('Help keep it running and growing'), 'data-act="support" data-key="s-support"')}
-      ${go('globe', 'recomplauncher.com', '', 'data-act="site" data-key="s-site"')}
+      ${go('globe', t('On GitHub'), t('A star on GitHub helps more players find RecompDeck.'), 'data-act="repo" data-key="s-repo"')}
+      <div class="ph-bprow set" data-f data-key="s-gpl"><span class="ph-col ph-grow"><small>${esc(t('Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0'))}</small></span></div>
       <div class="ph-bprow set" data-f data-key="s-ver"><span class="ph-col ph-grow"><span>${esc(tf('RecompDeck {v}', { v: S.version || '' }))}</span><small>${esc(engine())}</small></span></div>
       <button type="button" class="ph-bprow ph-press" data-bp="exit" data-key="exitrow">${ic('phone', 's')}<span>${esc(t('Leave Big Picture Mode'))}</span></button></div></div>`;
   }

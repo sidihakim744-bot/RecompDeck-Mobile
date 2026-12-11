@@ -182,6 +182,7 @@
  "Optional. You can change them later in Setup Options.": "İsteğe bağlı. Bunları daha sonra Kurulum seçeneklerinden değiştirebilirsiniz.",
  "Backups of {name}": "Yedekler: {name}",
  "Based on {game}": "Temel aldığı oyun: {game}",
+ "Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0": "Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0",
  "Be the first: after you play, say how it ran on your PC.": "İlk sen ol: oynadıktan sonra PC'nde nasıl çalıştığını söyle.",
  "Before every update the launcher keeps a copy of the saves in the game's folder. Saves elsewhere stay as they are through an update. The newest five are kept.": "Başlatıcı her güncellemeden önce oyunun klasöründeki kayıtların bir kopyasını tutar. Başka yerlerdeki kayıtlar güncelleme sırasında olduğu gibi kalır. En yeni beşi tutulur.",
  "Before every update, so you can always go back.": "Her güncellemeden önce, böylece her zaman geri dönebilirsiniz.",
