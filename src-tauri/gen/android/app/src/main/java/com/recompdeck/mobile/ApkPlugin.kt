@@ -1,4 +1,4 @@
-package com.recompdeck.app
+package com.recompdeck.mobile
 
 import android.app.Activity
 import android.app.PendingIntent

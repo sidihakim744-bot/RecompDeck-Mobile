@@ -21,7 +21,7 @@ static SCREEN: OnceLock<Handle> = OnceLock::new();
 pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("apk")
         .setup(|_app, api| {
-            let h = api.register_android_plugin("com.recompdeck.app", "ApkPlugin")?;
+            let h = api.register_android_plugin("com.recompdeck.mobile", "ApkPlugin")?;
             let _ = APK.set(h);
             Ok(())
         })
@@ -32,7 +32,7 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 pub fn screen_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("screen")
         .setup(|_app, api| {
-            let h = api.register_android_plugin("com.recompdeck.app", "ScreenPlugin")?;
+            let h = api.register_android_plugin("com.recompdeck.mobile", "ScreenPlugin")?;
             let _ = SCREEN.set(h);
             Ok(())
         })

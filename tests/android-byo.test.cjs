@@ -10,7 +10,7 @@ const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8').repla
 const phone = read('ui/phone.js');
 const rs = read('src-tauri/src/android.rs');
 const lib = read('src-tauri/src/lib.rs');
-const kt = read('src-tauri/gen/android/app/src/main/java/com/recompdeck/app/ApkPlugin.kt');
+const kt = read('src-tauri/gen/android/app/src/main/java/com/recompdeck/mobile/ApkPlugin.kt');
 
 test('Android lists the apps on the home screen and draws an added one\'s cover from its icon', () => {
   assert.match(kt, /@Command\n  fun apps\(invoke: Invoke\)/);

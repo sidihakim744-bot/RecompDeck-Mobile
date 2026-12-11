@@ -74,9 +74,9 @@ test('light themes get their own grain so gradients stay smooth', () => {
 });
 
 test('a home folder under /var (Bazzite, Silverblue) becomes ~ as a whole', () => {
-  const file = '/var/home/someone/.local/share/com.recompdeck.app/game-output/g.log';
+  const file = '/var/home/someone/.local/share/com.recompdeck.mobile/game-output/g.log';
   const { body } = parts(ghCrashUrl(crash(['Error while copying to "/var/home/someone/.local/share/x/a.dll"'], { file })));
-  assert.ok(body.includes('Last 1 lines of ~/.local/share/com.recompdeck.app/game-output/g.log:'));
+  assert.ok(body.includes('Last 1 lines of ~/.local/share/com.recompdeck.mobile/game-output/g.log:'));
   assert.ok(body.includes('"~/.local/share/x/a.dll"'));
 });
 

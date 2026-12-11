@@ -1,4 +1,4 @@
-package com.recompdeck.app
+package com.recompdeck.mobile
 
 import android.content.Context
 import android.net.Uri

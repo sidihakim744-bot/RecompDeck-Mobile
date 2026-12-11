@@ -11,8 +11,8 @@ const css = read('ui/phone.css');
 const lib = read('src-tauri/src/lib.rs');
 const android = read('src-tauri/src/android.rs');
 const copies = read('src-tauri/src/phone_copies.rs');
-const plugin = read('src-tauri/gen/android/app/src/main/java/com/recompdeck/app/ApkPlugin.kt');
-const provider = read('src-tauri/gen/android/app/src/main/java/com/recompdeck/app/CopiesProvider.kt');
+const plugin = read('src-tauri/gen/android/app/src/main/java/com/recompdeck/mobile/ApkPlugin.kt');
+const provider = read('src-tauri/gen/android/app/src/main/java/com/recompdeck/mobile/CopiesProvider.kt');
 const manifest = read('src-tauri/gen/android/app/src/main/AndroidManifest.xml');
 
 // copyBox and what it needs, out of phone.js.

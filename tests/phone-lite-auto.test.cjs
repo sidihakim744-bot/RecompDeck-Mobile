@@ -7,7 +7,7 @@ const path = require('node:path');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const phone = read('ui/phone.js');
-const kt = read('src-tauri/gen/android/app/src/main/java/com/recompdeck/app/ScreenPlugin.kt');
+const kt = read('src-tauri/gen/android/app/src/main/java/com/recompdeck/mobile/ScreenPlugin.kt');
 
 const body = phone.match(/^ {2}function weakPhone\(\) \{[\s\S]*?^ {2}\}$/m)[0];
 const weak = (dev, nav = {}) => new Function('S', 'navigator', `${body} return weakPhone();`)({ droidDev: dev }, nav);

@@ -34,7 +34,7 @@ test('the big-screen Big Picture on a tablet fades in and out over the phone lay
   assert.match(leave, /window\.screenSettle\(null, 480\)/);
   assert.match(read('ui/tv.css'), /\.droid #tv\.tv-cover\{z-index:110\}/);
   // Android itself turns the window with a plain fade while the page has its cover up.
-  assert.match(read('src-tauri/gen/android/app/src/main/java/com/recompdeck/app/ScreenPlugin.kt'), /ROTATION_ANIMATION_CROSSFADE/);
+  assert.match(read('src-tauri/gen/android/app/src/main/java/com/recompdeck/mobile/ScreenPlugin.kt'), /ROTATION_ANIMATION_CROSSFADE/);
 });
 
 test('the phone\'s Big Picture has every section of the big-screen one', () => {

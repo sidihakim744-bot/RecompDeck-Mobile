@@ -7,8 +7,8 @@ const path = require('node:path');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const door = read('docs/android/RecompSaveDoor.java');
-const doors = read('src-tauri/gen/android/app/src/main/java/com/recompdeck/app/SaveDoors.kt');
-const plugin = read('src-tauri/gen/android/app/src/main/java/com/recompdeck/app/ApkPlugin.kt');
+const doors = read('src-tauri/gen/android/app/src/main/java/com/recompdeck/mobile/SaveDoors.kt');
+const plugin = read('src-tauri/gen/android/app/src/main/java/com/recompdeck/mobile/ApkPlugin.kt');
 const gradle = read('src-tauri/gen/android/app/build.gradle.kts');
 const android = read('src-tauri/src/android.rs');
 const cloud = read('src-tauri/src/cloud.rs');
@@ -16,9 +16,9 @@ const saves = read('src-tauri/src/saves.rs');
 const guide = read('docs/DEVELOPERS.md');
 
 test('the door opens only for the launcher, by its package name and certificate', () => {
-  assert.match(door, /private static final String LAUNCHER = "com\.recompdeck\.app";/);
+  assert.match(door, /private static final String LAUNCHER = "com\.recompdeck\.mobile";/);
   assert.match(door, /LAUNCHER_CERT = "[0-9a-f]{64}";/);
-  assert.match(gradle, /applicationId = "com\.recompdeck\.app"/);
+  assert.match(gradle, /applicationId = "com\.recompdeck\.mobile"/);
   for (const m of ['call', 'openFile', 'query', 'insert', 'update']) {
     const body = door.match(new RegExp(`public [^\\n]* ${m}\\([^)]*\\)[^{]*\\{([^]*?)\\n    \\}`))[1];
     assert.match(body, /mustBeLauncher\(\);/, m);

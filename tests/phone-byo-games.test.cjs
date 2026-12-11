@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
-const phone = read('ui/phone.js'), kt = read('src-tauri/gen/android/app/src/main/java/com/recompdeck/app/ApkPlugin.kt');
+const phone = read('ui/phone.js'), kt = read('src-tauri/gen/android/app/src/main/java/com/recompdeck/mobile/ApkPlugin.kt');
 
 test('Android says which apps are games', () => {
   assert.match(kt, /ai\.category == ApplicationInfo\.CATEGORY_GAME\) \|\| \(ai\.flags and ApplicationInfo\.FLAG_IS_GAME\) != 0/);

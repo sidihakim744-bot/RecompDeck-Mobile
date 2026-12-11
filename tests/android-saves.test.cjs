@@ -7,7 +7,7 @@ const path = require('node:path');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const manifest = read('src-tauri/gen/android/app/src/main/AndroidManifest.xml');
-const plugin = read('src-tauri/gen/android/app/src/main/java/com/recompdeck/app/ApkPlugin.kt');
+const plugin = read('src-tauri/gen/android/app/src/main/java/com/recompdeck/mobile/ApkPlugin.kt');
 const android = read('src-tauri/src/android.rs');
 const lib = read('src-tauri/src/lib.rs');
 const cloud = read('src-tauri/src/cloud.rs');

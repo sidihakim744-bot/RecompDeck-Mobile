@@ -39,7 +39,9 @@ import java.util.List;
 public final class RecompSaveDoor extends ContentProvider {
     public static final int VERSION = 1;
 
-    private static final String LAUNCHER = "com.recompdeck.app";
+    // The mobile fork's package. A game built with a door for the old package (com.recompdeck.app,
+    // the desktop launcher's) refuses this launcher until it is rebuilt with this file.
+    private static final String LAUNCHER = "com.recompdeck.mobile";
     // SHA-256 of the certificate RecompDeck's releases are signed with.
     private static final String LAUNCHER_CERT = "d8da33070e8d7a714ec7fc5af25bec00656410276c8b9b9d7d13e7996cace3c5";
     // The <meta-data> under the <provider> that names the save folders.

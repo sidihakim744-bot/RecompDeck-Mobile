@@ -5,7 +5,7 @@ const path = require('node:path');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const phone = read('ui/phone.js'), css = read('ui/phone.css');
-const screen = read('src-tauri/gen/android/app/src/main/java/com/recompdeck/app/ScreenPlugin.kt');
+const screen = read('src-tauri/gen/android/app/src/main/java/com/recompdeck/mobile/ScreenPlugin.kt');
 
 test('Phone Big Picture: a shade sits under the top bar, so what scrolls up never runs into it', () => {
   assert.match(phone, /<div class="ph-bpshade" data-key="shade"><\/div><div class="ph-bptop"/);
@@ -132,7 +132,7 @@ test('Phone Big Picture has a Saves section: copies to restore, back up now, and
 });
 
 test('Which games are installed is asked off the screen\'s thread, once, so the start-up wall keeps moving', () => {
-  const apk = read('src-tauri/gen/android/app/src/main/java/com/recompdeck/app/ApkPlugin.kt');
+  const apk = read('src-tauri/gen/android/app/src/main/java/com/recompdeck/mobile/ApkPlugin.kt');
   const body = apk.slice(apk.indexOf('fun installed(invoke: Invoke)'), apk.indexOf('private fun offScreen'));
   assert.match(body, /offScreen\(invoke\) \{/);
   assert.match(body, /pm\.getInstalledPackages\(0\)\.map \{ it\.packageName \}\.filter \{ it in want \}/);

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const kt = fs.readFileSync(path.join(__dirname, '..', 'src-tauri/gen/android/app/src/main/java/com/recompdeck/app/ApkPlugin.kt'), 'utf8');
+const kt = fs.readFileSync(path.join(__dirname, '..', 'src-tauri/gen/android/app/src/main/java/com/recompdeck/mobile/ApkPlugin.kt'), 'utf8');
 const body = kt.slice(kt.indexOf('private fun installFile('), kt.indexOf('session.commit(pending.intentSender)'));
 
 test('the answer is handled in a safety net', () => {

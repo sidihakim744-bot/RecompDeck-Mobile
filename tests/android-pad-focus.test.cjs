@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const main = fs.readFileSync(path.join(__dirname, '..', 'src-tauri/gen/android/app/src/main/java/com/recompdeck/app/MainActivity.kt'), 'utf8').replace(/\r\n/g, '\n');
+const main = fs.readFileSync(path.join(__dirname, '..', 'src-tauri/gen/android/app/src/main/java/com/recompdeck/mobile/MainActivity.kt'), 'utf8').replace(/\r\n/g, '\n');
 
 test('the page takes focus once it is made', () => {
   assert.match(main, /override fun onWebViewCreate\(webView: WebView\) \{[\s\S]*?webView\.isFocusableInTouchMode = true[\s\S]*?webView\.post \{ webView\.requestFocus\(\) \}/);

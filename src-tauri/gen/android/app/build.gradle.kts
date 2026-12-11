@@ -21,10 +21,10 @@ val releaseKeystore: String? = System.getenv("RL_ANDROID_KEYSTORE")?.takeIf { it
 
 android {
     compileSdk = 37
-    namespace = "com.recompdeck.app"
+    namespace = "com.recompdeck.mobile"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "com.recompdeck.app"
+        applicationId = "com.recompdeck.mobile"
         minSdk = 26
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()

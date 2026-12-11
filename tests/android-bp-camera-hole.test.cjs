@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8').replace(/\r\n/g, '\n');
-const KT = 'src-tauri/gen/android/app/src/main/java/com/recompdeck/app/';
+const KT = 'src-tauri/gen/android/app/src/main/java/com/recompdeck/mobile/';
 const main = read(KT + 'MainActivity.kt'), screen = read(KT + 'ScreenPlugin.kt');
 const tv = read('ui/tv.js'), css = read('ui/tv.css');
 
