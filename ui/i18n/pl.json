@@ -3775,7 +3775,7 @@
  "Its setup says this isn't the right one.": "Jej konfiguracja mówi, że to nie jest właściwy plik.",
  "An input with role other is passed unchecked: no check, dumps, extract, sha256 or contains.": "Wejście z rolą other jest przekazywane bez sprawdzania: bez check, dumps, extract, sha256 ani contains.",
  "Other Apps": "Inne aplikacje",
- "Show Other Apps ({n})": "Pokaż inne aplikacje ({n})",
+ "Show Other Apps ({n})": "Pokaż inne aplikacje ({n})|Pokaż inne aplikacje ({n})|Pokaż inne aplikacje ({n})",
  "Copy Logs": "Kopiuj dzienniki",
  "What the launcher did lately, to paste for the developer when something goes wrong": "Co launcher ostatnio robił, do wklejenia deweloperowi, gdy coś pójdzie nie tak",
  "Nothing logged yet.": "Na razie nic nie zapisano.",
