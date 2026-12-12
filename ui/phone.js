@@ -537,11 +537,13 @@
     const words = jobText(recompId) || (twinId ? jobText(twinId) : '');
     return `<div class="ph-lrow ph-dlrow" data-key="d:${esc(a.id)}"><button type="button" class="ph-lmain ph-press" data-open="${esc(a.id)}"><span class="pic">${coverBox(a, 'dim')}<span class="ph-ringp">${ring(ringId, 36)}</span></span><span class="ph-col ph-grow"><span class="ph-gname">${esc(a.name)}</span>${segBarHTML(recompId)}<span class="ph-gsub" data-pt="${esc(recompId)}">${esc(words)}</span></span></button>${right}</div>`;
   }
-  function paneDownloads() {
+  // The installs Downloads shows, one per line: a recomp and the original game downloaded for
+  // it are one install while either job is still here, anchored on the recomp even after its
+  // own job has finished. The segment's count is this list's length, so it counts the lines
+  // shown, not the jobs behind them.
+  function downloadList() {
     const ids = uniq([...Object.keys(S.jobs), ...Object.keys(S.paused || {})]);
-    // A recomp and the original game downloaded for it are one install: one line while either
-    // job is still here, anchored on the recomp even after its own job has finished.
-    const rows = [], seen = new Set();
+    const list = [], seen = new Set();
     for (const id of ids) {
       if (seen.has(id)) continue;
       const recompId = (S.twinOf || {})[id] || id;
@@ -549,10 +551,14 @@
       const twinId = recompId !== id ? id : linked && jobOf(linked) ? linked : '';
       seen.add(id); seen.add(recompId); if (twinId) seen.add(twinId);
       const a = appOf(recompId) || (twinId ? appOf(twinId) : null);
-      if (a) rows.push(dlRow(a, recompId, twinId));
+      if (a) list.push({ a, recompId, twinId });
     }
+    return list;
+  }
+  function paneDownloads() {
+    const rows = downloadList();
     if (!rows.length) return empty('downloads', `${esc(t('Nothing is downloading.'))}<br>${esc(t('Downloads keep going while you browse.'))}`);
-    return rows.join('');
+    return rows.map((r) => dlRow(r.a, r.recompId, r.twinId)).join('');
   }
   function updatesList() {
     return Object.keys(S.library).map(appOf).filter((a) => a && stateOf(a) === 'update');
@@ -583,7 +589,7 @@
     const n = Object.keys(S.library).length;
     const bytes = Object.keys(S.library).map(appOf).reduce((sum, a) => sum + (a ? parseSize(sizeOf(a)) : 0), 0);
     const sub = [tn(n, '1 game', '{n} games'), bytes ? tf('{size} on this device', { size: fmtB(bytes) }) : ''].filter(Boolean).join(' · ');
-    const dls = uniq([...Object.keys(S.jobs), ...Object.keys(S.paused || {})]).length, ups = updatesList().length;
+    const dls = downloadList().length, ups = updatesList().length;
     const count = (c) => (c ? `<span class="ph-cnt">${c}</span>` : '');
     return `<header class="ph-vhd" data-key="hd"><h1 class="ph-disp ph-vt">${esc(t('Library'))}</h1><p class="ph-vs">${esc(sub)}</p></header>
       <div class="ph-padx" data-key="seg" style="margin-top:6px">${seg('lib', [esc(t('Games')), esc(t('Downloads')) + count(dls), esc(t('Updates')) + count(ups)], P.libi, true)}</div>
@@ -962,7 +968,7 @@
         <div class="ph-devin"><input id="ph-dl-limit" type="number" min="0" step="1" inputmode="numeric" placeholder="0" value="${esc(Number(ui().dl_limit_kbps) || 0)}" aria-label="${esc(t('Download Limit (KB/s)'))}"><button type="button" class="ph-btn sec ph-press" data-act="ph-dl-save">${esc(t('Save'))}</button></div></div>
       <div class="ph-panel ph-set" data-key="srcs"><h3>${esc(t('Download sources'))}</h3>
         ${link('layers', t('Download sources'), sourcesLine(), 'data-sub="sources"')}
-        ${srow(t('Download the game too'), t('When you install a recomp, its original game is downloaded from your sources at the same time (only when a source has exactly its name).'), sw('srcdl', ui().auto_game_dl !== false))}</div>
+        ${srow(t('Download the game too'), t('When you install a recomp for the first time, RecompDeck offers the original game from your sources too — you confirm which copy.'), sw('srcdl', ui().auto_game_dl !== false))}</div>
       <div class="ph-panel ph-set" data-key="gacc"><h3>${esc(t('Game accounts (optional)'))}</h3>
         ${steamPanelHTML()}</div>
       <div class="ph-panel ph-set" data-key="rev"><h3>${esc(t('Reviews'))}</h3>

@@ -6203,7 +6203,7 @@ function pageSettings() {
       body = group(t('Download sources'),
         row(t('Add a source'), t('A link to a list of games (a JSON list, like Hydra\'s source files), or a file on this PC. Its games join the Catalog with a badge.'),
           `<span class="acts"><input class="field sm" id="src-url" type="url" placeholder="https://..." spellcheck="false" autocomplete="off" maxlength="300" aria-label="${esc(t('Add a source'))}"><button type="button" class="btn sm main" data-act="source-add">${esc(t('Add'))}</button><button type="button" class="btn sm" data-act="source-import">${esc(t('Import a file…'))}</button></span>`)
-        + row(t('Download the game too'), t('When you install a recomp, its original game is downloaded from your sources at the same time (only when a source has exactly its name).'),
+        + row(t('Download the game too'), t('When you install a recomp for the first time, RecompDeck offers the original game from your sources too — you confirm which copy.'),
           sw('auto_game_dl', (S.settings.ui || {}).auto_game_dl !== false, t('Download the game too'), 'ui-toggle'))
         + list,
         `<span class="acts"><button type="button" class="btn sm" data-act="source-refresh">${esc(t('Refresh all'))}</button><button type="button" class="btn sm" data-act="source-export">${esc(t('Export…'))}</button><button type="button" class="btn sm" data-act="source-import-list">${esc(t('Import sources…'))}</button></span>`)
