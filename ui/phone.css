@@ -427,6 +427,19 @@ body #phone.ph-solid .ph-glassy{-webkit-backdrop-filter:none !important;backdrop
 .ph-dl i::before{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.5) 50%,transparent 70%);background-size:200% 100%;animation:ph-shine 1.5s linear infinite}
 @keyframes ph-shine{from{background-position:120% 0}to{background-position:-80% 0}}
 .ph-dl span{position:relative;z-index:1;white-space:nowrap;text-shadow:0 1px 6px rgba(var(--bgc),.5)}
+/* One install's segmented bar: a segment per part (recomp, original game, unpacking), sized by
+   the bytes, with the gaps between segments showing. Done is the plain accent; an indet part
+   (no total known yet) stays empty rather than showing a share nobody knows. */
+.ph-segbar{display:flex;gap:3px;height:8px}
+.ph-seg{flex:1 1 0;min-width:0;border-radius:99px;background:var(--edge2);overflow:hidden}
+.ph-seg>i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--acc),#377bb6);transition:width 240ms linear}
+.ph-seg.done>i{background:var(--acc)}
+.ph-seg.indet>i{background:transparent}
+.ph-dlrow .ph-segbar{margin:7px 0 5px}
+.ph-dlacts{display:flex;gap:6px;flex:none;align-items:center}
+.ph-dl .ph-segbar{position:absolute;inset:0;height:auto;padding:3px}
+.ph-dl .ph-seg>i{position:static}
+.ph-dl .ph-seg>i::before{display:none}
 .ph-rbtn{position:relative;width:50px;height:50px;border-radius:99px;display:grid;place-items:center;flex:none;background:var(--p2)}
 .ph-rbtn .ph-ring{position:absolute;inset:0}
 .ph-note{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:18px;width:100%}

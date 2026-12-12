@@ -513,16 +513,46 @@
     if (stateOf(a) === 'update') return `<span class="ph-badge"><i class="ph-dot" style="--c:#34F2E8"></i>${esc(t('Update'))}</span>`;
     return '';
   }
-  function dlRow(a) {
-    const j = jobOf(a.id), paused = stateOf(a) === 'paused';
-    const right = paused ? `<button type="button" class="ph-gb op ph-press" data-act="resume" data-id="${esc(a.id)}">${esc(t('Resume'))}</button>` : `<button type="button" class="ph-ibtn solid ph-press" data-act="cancel" data-id="${esc(a.id)}" aria-label="${esc(t('Cancel'))}">${ic('x', 's')}</button>`;
-    return `<div class="ph-lrow ph-dlrow" data-key="d:${esc(a.id)}"><button type="button" class="ph-lmain ph-press" data-open="${esc(a.id)}"><span class="pic">${coverBox(a, 'dim')}<span class="ph-ringp">${ring(a.id, 36)}</span></span><span class="ph-col ph-grow"><span class="ph-gname">${esc(a.name)}</span><span class="ph-bar"><i data-pw="${esc(a.id)}" style="width:${pct(j)}%"></i></span><span class="ph-gsub" data-pt="${esc(a.id)}">${esc(jobText(a.id))}</span></span></button>${right}</div>`;
+  // The original game downloaded for a recomp (S.twinOf: source id -> recomp id, set in app.js
+  // when the copy is confirmed), or '' when none was.
+  const srcTwinId = (recompId) => Object.keys(S.twinOf || {}).find((s) => S.twinOf[s] === recompId) || '';
+  const segWord = (k) => t({ recomp: 'Recomp', original: 'Original Game', unpack: 'Unpack & Set Up' }[k] || k);
+  // One install's bar: a segment per part, sized by the bytes (see installSegments in app.js).
+  // The words under the bar still say the phase and step; this label is for a screen reader.
+  function segBarHTML(recompId) {
+    const twinId = srcTwinId(recompId);
+    const segs = installSegments(jobOf(recompId), twinId ? jobOf(twinId) : null);
+    const label = segs.map((s) => `${segWord(s.key)} ${s.pct}%`).join(' · ');
+    const inner = segs.map((s) => `<span class="ph-seg${s.done ? ' done' : ''}${s.indet ? ' indet' : ''}" style="flex:${s.weight} 1 0"><i style="width:${s.pct}%"></i></span>`).join('');
+    return `<span class="ph-segbar" data-segbar="${esc(recompId)}" data-twin="${esc(twinId)}" role="img" aria-label="${esc(label)}">${inner}</span>`;
+  }
+  function dlRow(a, recompId = a.id, twinId = '') {
+    const rj = jobOf(recompId), tj = twinId ? jobOf(twinId) : null;
+    const actBtn = (jid) => !(S.paused || {})[jid] && (jobOf(jid) || {}).phase !== 'paused'
+      ? `<button type="button" class="ph-ibtn solid ph-press" data-act="cancel" data-id="${esc(jid)}" aria-label="${esc(t('Cancel'))}">${ic('x', 's')}</button>`
+      : `<button type="button" class="ph-gb op ph-press" data-act="resume" data-id="${esc(jid)}">${esc(t('Resume'))}</button>`;
+    const acts = [rj ? actBtn(recompId) : '', tj ? actBtn(twinId) : ''].filter(Boolean);
+    const right = tj ? `<span class="ph-dlacts">${acts.join('')}</span>` : acts.join('');
+    const ringId = rj ? recompId : twinId || recompId;
+    const words = jobText(recompId) || (twinId ? jobText(twinId) : '');
+    return `<div class="ph-lrow ph-dlrow" data-key="d:${esc(a.id)}"><button type="button" class="ph-lmain ph-press" data-open="${esc(a.id)}"><span class="pic">${coverBox(a, 'dim')}<span class="ph-ringp">${ring(ringId, 36)}</span></span><span class="ph-col ph-grow"><span class="ph-gname">${esc(a.name)}</span>${segBarHTML(recompId)}<span class="ph-gsub" data-pt="${esc(recompId)}">${esc(words)}</span></span></button>${right}</div>`;
   }
   function paneDownloads() {
     const ids = uniq([...Object.keys(S.jobs), ...Object.keys(S.paused || {})]);
-    const list = ids.map(appOf).filter(Boolean);
-    if (!list.length) return empty('downloads', `${esc(t('Nothing is downloading.'))}<br>${esc(t('Downloads keep going while you browse.'))}`);
-    return list.map(dlRow).join('');
+    // A recomp and the original game downloaded for it are one install: one line while either
+    // job is still here, anchored on the recomp even after its own job has finished.
+    const rows = [], seen = new Set();
+    for (const id of ids) {
+      if (seen.has(id)) continue;
+      const recompId = (S.twinOf || {})[id] || id;
+      const linked = srcTwinId(recompId);
+      const twinId = recompId !== id ? id : linked && jobOf(linked) ? linked : '';
+      seen.add(id); seen.add(recompId); if (twinId) seen.add(twinId);
+      const a = appOf(recompId) || (twinId ? appOf(twinId) : null);
+      if (a) rows.push(dlRow(a, recompId, twinId));
+    }
+    if (!rows.length) return empty('downloads', `${esc(t('Nothing is downloading.'))}<br>${esc(t('Downloads keep going while you browse.'))}`);
+    return rows.join('');
   }
   function updatesList() {
     return Object.keys(S.library).map(appOf).filter((a) => a && stateOf(a) === 'update');
@@ -969,8 +999,8 @@
     const id = esc(a.id), st = stateOf(a), j = jobOf(a.id);
     const more = `<button type="button" class="ph-ibtn solid ph-press" data-menu="${id}" aria-label="${esc(t('More Options'))}">${ic('more')}</button>`;
     const saveBtn = `<button type="button" class="ph-ibtn solid ph-press${isSaved(a.id) ? ' on' : ''}" data-act="save" data-id="${id}" aria-label="${esc(isSaved(a.id) ? t('Saved') : t('Save for Later'))}">${ic('bookmark')}</button>`;
-    if (st === 'busy' && j && j.phase === 'download' && j.total) return `<div class="ph-dl"><i data-pw="${id}" style="width:${pct(j)}%"></i><span>${esc(t('Downloading'))}</span><span data-pt="${id}">${esc(jobText(a.id))}</span></div><button type="button" class="ph-rbtn ph-press" data-act="cancel" data-id="${id}" aria-label="${esc(t('Cancel'))}">${ring(a.id, 50)}${ic('x', 's')}</button>`;
-    if (st === 'busy') return `<div class="ph-dl mid"><span class="ph-spin"></span><span data-pt="${id}">${esc(jobText(a.id) || t('Getting ready'))}</span></div><button type="button" class="ph-ibtn solid ph-press" data-act="cancel" data-id="${id}" aria-label="${esc(t('Cancel'))}">${ic('x', 's')}</button>`;
+    if (st === 'busy' && j && j.phase === 'download' && j.total) return `<div class="ph-dl">${segBarHTML(a.id)}<span>${esc(t('Downloading'))}</span><span data-pt="${id}">${esc(jobText(a.id))}</span></div><button type="button" class="ph-rbtn ph-press" data-act="cancel" data-id="${id}" aria-label="${esc(t('Cancel'))}">${ring(a.id, 50)}${ic('x', 's')}</button>`;
+    if (st === 'busy') return `<div class="ph-dl mid">${srcTwinId(a.id) ? segBarHTML(a.id) : ''}<span class="ph-spin"></span><span data-pt="${id}">${esc(jobText(a.id) || t('Getting ready'))}</span></div><button type="button" class="ph-ibtn solid ph-press" data-act="cancel" data-id="${id}" aria-label="${esc(t('Cancel'))}">${ic('x', 's')}</button>`;
     if (st === 'paused') return `<button type="button" class="ph-btn pri ph-press" data-act="resume" data-id="${id}">${ic('downloads', 's')}${esc(t('Resume'))}</button><button type="button" class="ph-ibtn solid ph-press" data-act="cancel" data-id="${id}" aria-label="${esc(t('Cancel'))}">${ic('x', 's')}</button>`;
     if (st === 'installed' || st === 'running') return `<button type="button" class="ph-btn pri ph-press${P.just === a.id ? ' ph-burst' : ''}" data-act="play" data-id="${id}">${ic('play', 's')}${esc(t('Play'))}</button>${more}`;
     if (st === 'update') return `<button type="button" class="ph-btn pri ph-press" data-act="update" data-id="${id}">${ic('downloads', 's')}${esc(t('Update'))}</button><button type="button" class="ph-btn sec ph-press" data-act="play" data-id="${id}">${ic('play', 's')}${esc(t('Play'))}</button>`;
@@ -2240,6 +2270,18 @@
     for (const n of root.querySelectorAll(`[data-pw="${CSS.escape(id)}"]`)) n.style.width = p + '%';
     for (const n of root.querySelectorAll(`[data-pt="${CSS.escape(id)}"]`)) n.textContent = text;
     for (const n of root.querySelectorAll(`[data-pr="${CSS.escape(id)}"]`)) n.setAttribute('stroke-dashoffset', n.dataset.c * (1 - p / 100));
+    // A grouped install's segmented bar: redrawn whole (both jobs' shares may have moved), and
+    // its line follows whichever of the two jobs is still speaking.
+    for (const n of root.querySelectorAll('[data-segbar]')) {
+      if (n.dataset.segbar !== id && n.dataset.twin !== id) continue;
+      const wrap = document.createElement('span');
+      wrap.innerHTML = segBarHTML(n.dataset.segbar);
+      const fresh = wrap.firstElementChild;
+      if (!fresh) continue;
+      n.replaceWith(fresh);
+      const line = fresh.closest('.ph-dlrow, [data-cta]')?.querySelector('[data-pt]');
+      if (line) line.textContent = jobText(fresh.dataset.segbar) || (fresh.dataset.twin ? jobText(fresh.dataset.twin) : '');
+    }
   }
 
   // ---------- the screen: its size, its edges, which way it's held ----------

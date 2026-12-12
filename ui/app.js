@@ -1545,6 +1545,32 @@ function progLabel(j) {
   if (j.phase === 'clone') return [t('Getting its project files'), ''];
   return [tf('{done} of {total}', { done: fmtB(j.done), total: fmtB(j.total) }), j.speed ? tf('{speed}/s', { speed: fmtB(j.speed) }) : ''];
 }
+// One install as its parts, for the phone's segmented bar: the recomp's download, its original
+// game's download (only while that job exists), and the unpacking after the recomp's bytes.
+// Each part says how far it is, whether it is done, whether nothing is known yet (no total:
+// the bar shows it empty rather than inventing a share), and its width weight. Widths follow
+// the known download sizes, so the part that is most of the bytes takes most of the bar; a part
+// with no known size (unpacking, or a total that has not come in) takes the average of the
+// sized ones, or an equal share when none is known — a fixed stand-in, never a guess at bytes.
+// A recomp job gone beside a live twin reads as done: jobs run one after the other, so the
+// recomp finished before its original game started.
+function installSegments(recompJob, twinJob) {
+  if (!recompJob && !twinJob) return [];
+  const POST = ['verify', 'unpack', 'place', 'swap', 'settings', 'tidy', 'installing'];
+  const past = (j) => !!j && (POST.includes(j.phase) || POST.includes(j.step));
+  const fillOf = (j) => (past(j) ? 100 : pct(j));
+  const segs = [{ key: 'recomp', pct: recompJob ? fillOf(recompJob) : 100, known: !!(recompJob && recompJob.total), weight: recompJob && recompJob.total ? recompJob.total : 0 }];
+  if (twinJob) segs.push({ key: 'original', pct: fillOf(twinJob), known: !!twinJob.total, weight: twinJob.total ? twinJob.total : 0 });
+  segs.push({ key: 'unpack', pct: !recompJob || past(recompJob) ? 100 : 0, known: false, weight: 0 });
+  const sized = segs.filter((s) => s.weight > 0);
+  const share = sized.length ? sized.reduce((n, s) => n + s.weight, 0) / sized.length : 1;
+  for (const s of segs) {
+    if (!s.weight) s.weight = share;
+    s.done = s.pct >= 100;
+    s.indet = !s.done && !s.known;
+  }
+  return segs;
+}
 function progress(id) {
   const j = S.jobs[id] || (S.paused || {})[id];
   const [l, r] = progLabel(j);
@@ -8673,6 +8699,10 @@ async function sourceCandidates(id) {
 // A source title that looks like the original game: the player confirms which copy to download.
 // Its files are checked afterwards against the recomp manifest, or picked by hand if there is
 // nothing to check by. No candidate is not a failed recomp: Easy Setup can still be used.
+// Every candidate is confirmed, even a perfect score: the core sends a name score (the share of
+// the shorter name's words the other has, so 100 can still be a subset, a GOTY edition say) and
+// which of the recomp's names matched, but no exact-match flag — and a name alone never starts
+// downloading the original game without the player saying which copy it is.
 async function offerSourceTwin(id) {
   const a = byId(id);
   if (!a || a.source) return false;
@@ -8688,7 +8718,7 @@ async function offerSourceTwin(id) {
   buttons.push({ label: t('Not Now'), v: null });
   const picked = await ask(t('Download'), '', buttons);
   if (!picked) return false;
-  await startSourceInstall(picked);
+  await startSourceInstall(picked, id);
   return true;
 }
 
@@ -8720,7 +8750,7 @@ function pickSourceOption(opts) {
 
 // A game from a download source: which download (each lists the sites it's on), then the usual
 // job and progress, installing from that link instead of a release.
-async function startSourceInstall(id) {
+async function startSourceInstall(id, recompId) {
   let opts = [];
   try { opts = await invoke('source_options', { id }); } catch (e) { return fail(e); }
   if (!opts.length) return toast(t('That game has no download left.'), true);
@@ -8729,6 +8759,8 @@ async function startSourceInstall(id) {
   const pick = best.index;
   const sites = (best.hosts || []).map((h) => h.host).join(', ');
   if (sites) toast(tf('Downloading from {sites}.', { sites }));
+  // The recomp this copy was confirmed for, so the phone can group the two jobs on one line.
+  if (recompId && recompId !== id) (S.twinOf = S.twinOf || {})[id] = recompId;
   dlArgs(id, { id, srcOption: pick });
   S.jobs[id] = { id, phase: 'prepare', done: 0, total: 0, at: Date.now() };
   // The copy being downloaded is no longer an offer: the note on the recomp's page is asked for
