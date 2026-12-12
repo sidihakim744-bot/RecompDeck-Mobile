@@ -11597,8 +11597,8 @@ pub(crate) fn trusted_update_url(raw: &str, base: &str) -> bool {
 const UPDATE_OPENED: &str = "opened";
 
 /// Download the newer launcher, check it, and start it: the installer on Windows, the AppImage in
-/// place of this one on Linux, the .app from the disk image in place of this one on a Mac. Anything
-/// else opens the download page.
+/// place of this one on Linux, the .app from the disk image in place of this one on a Mac, and the
+/// APK through Android's own installer on a phone. Anything else opens the download page.
 #[tauri::command]
 async fn update_launcher(app: AppHandle, st: State<'_, App>, big_picture: Option<bool>) -> Res<Option<&'static str>> {
     let result = update_launcher_inner(&app, &st, big_picture).await;
@@ -11633,8 +11633,16 @@ async fn update_launcher_inner(app: &AppHandle, st: &App, _big_picture: Option<b
     // the folder it's in. Otherwise (run from the disk image, or from a folder only an administrator
     // can change) the player gets the disk image to drag in themselves.
     let mac_app = if cfg!(target_os = "macos") { mac_update::running_bundle().filter(|b| mac_update::can_replace(b)) } else { None };
-    let os = if cfg!(target_os = "macos") { "macos" } else if cfg!(windows) { "windows" } else { "linux" };
+    let os = if cfg!(target_os = "macos") { "macos" } else if cfg!(windows) { "windows" } else if cfg!(target_os = "android") { "android" } else { "linux" };
     if let Some(link) = update_handoff(os, mac_app.is_some(), &file_url, ok_host, &page) {
+        // On Android an update that can't download here is an error, never the browser: the phone
+        // sheet keeps its manual download as the way out (phone.js selfUpd).
+        #[cfg(target_os = "android")]
+        {
+            if os == "android" {
+                return Err(Error::Msg("The update link isn't a trusted Android package, so RecompDeck won't download it here. Use Download manually instead.".into()));
+            }
+        }
         open_thing(&app, link, true)?;
         return Ok(Some(UPDATE_OPENED));
     }
@@ -11668,6 +11676,37 @@ async fn update_launcher_inner(app: &AppHandle, st: &App, _big_picture: Option<b
         update_strike(&st.dir, &to_ver, &file_url, &want, 2);
         trail::note(format!("The update file for {to_ver} is another version; not offered again"));
         return Err(Error::Msg(format!("The update file for RecompDeck {to_ver} looks wrong: it's a different version inside. It won't be offered again until it's fixed, and nothing on your PC needs changing.")));
+    }
+    #[cfg(target_os = "android")]
+    {
+        // Android updates in place through its own installer, like a game (android::install_apk_path):
+        // the player confirms there, and Android replaces this app while it goes in, data kept.
+        let cache = app.path().app_cache_dir().map_err(|e| Error::Msg(format!("Couldn't find where to save the update: {e}")))?;
+        std::fs::create_dir_all(&cache).map_err(|e| Error::Msg(format!("Couldn't save the new version: {e}")))?;
+        let apk = cache.join(android_update_name(&to_ver));
+        std::fs::write(&apk, &bytes).map_err(|e| Error::Msg(format!("Couldn't save the new version: {e}")))?;
+        // Quitting on the way out: nothing starts behind the player's back, and no pending note is
+        // left for the next start to take as an update that failed (the same guard as the Windows
+        // installer below).
+        if update_launch::quitting() {
+            let _ = std::fs::remove_file(&apk);
+            return Ok(None);
+        }
+        let pending = st.dir.join("update-pending.json");
+        let _ = std::fs::write(&pending, json!({"to": to_ver, "from": env!("CARGO_PKG_VERSION"), "at": now(), "installer": apk, "url": file_url, "sha256": want}).to_string());
+        trail::note(format!("Updating RecompDeck to {to_ver} (Android): asking Android to install {}", apk.display()));
+        match android::install_apk_path(&apk).await {
+            // Android replaces this app as the update goes in and this process goes away with it;
+            // reaching here means its answer already came back, so there's nothing left to do.
+            Ok(()) => return Ok(None),
+            Err(e) => {
+                let _ = std::fs::remove_file(&pending);
+                if matches!(e, Error::Cancelled) {
+                    trail::note(format!("Updating RecompDeck to {to_ver} (Android): cancelled at Android's question"));
+                }
+                return Err(e);
+            }
+        }
     }
     if let Some(bundle) = mac_app {
         let dmg = std::env::temp_dir().join(format!("RecompDeck-{to_ver}.dmg"));
@@ -11728,17 +11767,31 @@ async fn update_launcher_inner(app: &AppHandle, st: &App, _big_picture: Option<b
 /// The link the browser gets when this install can't take the update in place, or None when it
 /// downloads and installs it itself. A Mac replaces itself only from a disk image into a folder this
 /// account can change (`mac_replaceable`); otherwise it gets the disk image to drag in, or the
-/// download page when the link isn't one of ours. Windows needs a trusted link. Anything else on
+/// download page when the link isn't one of ours. Windows needs a trusted link, and Android a
+/// trusted .apk. Anything else on
 /// Linux (an AppImage is handled before this) is a package the player updates from the page.
 fn update_handoff<'a>(os: &str, mac_replaceable: bool, file_url: &'a str, ok_host: bool, page: &'a str) -> Option<&'a str> {
     let mac_dmg = file_url.to_ascii_lowercase().ends_with(".dmg");
     if os == "macos" && (!mac_replaceable || !mac_dmg) {
         return Some(if ok_host { file_url } else { page });
     }
+    // Android installs its update itself from the APK, like a game: a trusted .apk downloads here.
+    // Anything else isn't fetched by the launcher at all (the caller answers with an error instead
+    // of opening the browser on it; the phone sheet's manual download stays the way out).
+    if os == "android" {
+        let apk = file_url.to_ascii_lowercase().ends_with(".apk");
+        return if apk && ok_host { None } else { Some(page) };
+    }
     if !(os == "windows" || mac_replaceable) || file_url.is_empty() || !ok_host {
         return Some(page);
     }
     None
+}
+
+/// The file name of the Android update in the app's cache: the version it installs, so a stale one
+/// from another update never takes its place.
+fn android_update_name(version: &str) -> String {
+    format!("RecompDeck-{}.apk", version.trim_start_matches('v'))
 }
 
 /// Whether the launcher opens again after its own update: only while the player still has its
@@ -16073,6 +16126,22 @@ mod tests {
         let page = "https://recomplauncher.com/download";
         assert_eq!(update_handoff("windows", false, "https://github.com/o/r/a.exe", true, page), None);
         assert_eq!(update_handoff("macos", true, "https://github.com/o/r/a.dmg", true, page), None);
+    }
+
+    #[test]
+    fn android_launcher_update_downloads_only_a_trusted_apk() {
+        let (apk, page) = ("https://github.com/o/r/RecompDeck-2.0.apk", "https://recomplauncher.com/download");
+        assert_eq!(update_handoff("android", false, apk, true, page), None);
+        assert_eq!(update_handoff("android", false, "https://github.com/o/r/RecompDeck-2.0.APK", true, page), None);
+        assert_eq!(update_handoff("android", false, apk, false, page), Some(page));
+        assert_eq!(update_handoff("android", false, "", true, page), Some(page));
+        assert_eq!(update_handoff("android", false, "https://github.com/o/r/a.exe", true, page), Some(page));
+    }
+
+    #[test]
+    fn android_update_file_name_carries_the_version() {
+        assert_eq!(android_update_name("1.0.5"), "RecompDeck-1.0.5.apk");
+        assert_eq!(android_update_name("v1.0.5"), "RecompDeck-1.0.5.apk");
     }
 
     #[test]

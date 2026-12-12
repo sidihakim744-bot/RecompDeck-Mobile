@@ -214,7 +214,7 @@ pub async fn install(app: &AppHandle, st: &App, id: &str, want: Option<String>, 
     crate::trail::note(format!("Install {id} (Android): asking Android to install {}", asset.name));
     // Android's question, then Android writing the app: it can take a while for a big game.
     report(Progress::new(id, "installing", 0, 0));
-    let r: Res<Value> = call_async("install", json!({ "path": path })).await;
+    let r: Res<()> = install_apk_path(std::path::Path::new(&path)).await;
     if let Err(Error::Cancelled) = r {
         keep_download(&cache, id, &asset.name, &tag, &got);
         crate::trail::note(format!("Install {id} (Android): cancelled at Android's question, the download is kept"));
@@ -260,6 +260,14 @@ pub async fn install(app: &AppHandle, st: &App, id: &str, want: Option<String>, 
     let mut p = Progress::new(id, "done", 1, 1);
     p.msg = Some("Installed by Android".into());
     report(p);
+    Ok(())
+}
+
+/// Installs (or updates) an app from a downloaded APK through Android's own installer, which asks
+/// the player to confirm: used for games above and for RecompDeck's own update (lib.rs), where
+/// Android replacing the app takes this process with it.
+pub async fn install_apk_path(path: &std::path::Path) -> Res<()> {
+    let _: Value = call_async("install", json!({ "path": path.to_string_lossy() })).await?;
     Ok(())
 }
 
