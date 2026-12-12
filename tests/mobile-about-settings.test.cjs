@@ -56,7 +56,7 @@ test('the About window links this fork\'s repository, credits upstream in plain 
 
 // ---------- the phone Settings page, sources page and Steam card, rendered for real ----------
 function phoneCtx() {
-  const calls = { invoke: [], savedUi: [], toasts: [], sheet: null, failed: [] };
+  const calls = { invoke: [], savedUi: [], toasts: [], sheet: null, failed: [], opened: [] };
   const inputs = {};
   const S = {
     os: 'android', version: '0.95.0-beta.9', libs: [], account: {}, library: {},
@@ -81,6 +81,13 @@ function phoneCtx() {
     seg: () => '<seg>',
     sw: (key, on) => `<sw data-sw="${key}" data-on="${!!on}">`,
     appOf: () => null,
+    // What steamRecompFor (app.js, loaded below) asks about the catalog, as in game-accounts.
+    visible: () => S.__visibleApps || [],
+    all: () => S.__visibleApps || [],
+    verGroup: (a) => (a && a._group) || null,
+    leadOf: (g, among) => (among && among.length ? among : g.list).find((x) => x.id === g.pick) || (among && among.length ? among : g.list)[0],
+    byId: (id) => (S.__visibleApps || []).find((a) => a.id === id) || null,
+    openGame: (id) => { calls.opened.push(id); },
     parseSize: () => 0,
     freeLine: () => '',
     updatesList: () => [],
@@ -101,7 +108,7 @@ function phoneCtx() {
     srcTwinReset: () => { calls.twinReset = (calls.twinReset || 0) + 1; },
     sheet: (html) => { calls.sheet = html; },
     root: { querySelector: (sel) => inputs[sel] || null },
-    invoke: async (cmd, args) => { calls.invoke.push([cmd, args]); return next[cmd]; },
+    invoke: async (cmd, args) => { calls.invoke.push([cmd, args]); if (next[cmd] instanceof Error) throw next[cmd]; return next[cmd]; },
     LANGS: [], THEMES: ['dark', 'oled', 'light'], SIZE_LABELS: ['90%', '100%', '110%'], SIZE_KEYS: ['s', 'm', 'l'],
     PC_DISCOVERY: false, pcOn: () => false,
     TABS: { home: 'Home', settings: 'Settings' }, TABS_FIXED: ['home', 'settings'], PAD_MODES: ['ask', 'bp', 'phone'],
@@ -115,7 +122,7 @@ function phoneCtx() {
   c.window = c;
   // The desktop's own helpers the phone reuses, out of app.js for real.
   vm.runInContext(app.match(/^const DEFAULT_CATALOG_URL = '[^']+';/m)[0], c);
-  vm.runInContext(['catalogTtlFromUi', 'steamGamesFiltered', 'steamAchievementsHtml', 'steamTrailersHtml'].map((n) => fn(app, n)).join('\n'), c);
+  vm.runInContext(['catalogTtlFromUi', 'steamGamesFiltered', 'steamAchievementsHtml', 'steamTrailersHtml', 'steamRecompFor'].map((n) => fn(app, n)).join('\n'), c);
   // The phone's sources and game-account pieces, then its Settings page and tap handler.
   vm.runInContext(span(phone, '  function sourcesWant() {', '  function viewSettings() {'), c);
   vm.runInContext(span(phone, '  function viewSettings() {', '  // Achievements as a tab of its own'), c);
@@ -179,6 +186,46 @@ test('with Steam connected and its games loaded, each phone row carries Play, In
   for (const act of ['ph-steam-play', 'ph-steam-install', 'ph-steam-trailers', 'ph-steam-achievements']) {
     assert.match(html, new RegExp(`data-act="${act}" data-appid="220"`));
   }
+});
+
+test('a matched phone Steam row offers its recomp by name and score, with no Steam copy, and tapping it opens the recomp', async () => {
+  const { c, S, calls } = phoneCtx();
+  S.steamAccount = { connected: true, steam_id: '76561198000000001' };
+  S.steamGames = owned;
+  S.steamMatches = { 220: [{ appid: 220, name: 'Half-Life 2', recomp_id: 'hl2-recomp', recomp_name: 'Half-Life 2 Recomp', score: 100, strong: true }] };
+  S.__visibleApps = [{ id: 'hl2-recomp', name: 'Half-Life 2 Recomp' }];
+  const html = c.viewSettings();
+  assert.match(html, /data-act="ph-steam-recomp" data-id="hl2-recomp">Recomp: Half-Life 2 Recomp · 100\/100<\/button>/);
+  // No Steam copy on the phone: Android has no steamapps folder to point at.
+  assert.doesNotMatch(html, /steam-copy|Use Your Steam Copy/);
+  // The four existing actions are still there beside it, and the unmatched game has no recomp button.
+  for (const act of ['ph-steam-play', 'ph-steam-install', 'ph-steam-trailers', 'ph-steam-achievements']) {
+    assert.match(html, new RegExp(`data-act="${act}" data-appid="220"`));
+  }
+  assert.equal((html.match(/data-act="ph-steam-recomp"/g) || []).length, 1);
+  await c.act({ dataset: { act: 'ph-steam-recomp', id: 'hl2-recomp' } });
+  assert.deepEqual(calls.opened, ['hl2-recomp']);
+  assert.deepEqual(calls.invoke, []);
+});
+
+test('the phone loads Steam matches separately, so a matching failure leaves the games list standing', async () => {
+  const ok = phoneCtx();
+  ok.S.steamAccount = { connected: true, steam_id: '76561198000000001' };
+  const match = { appid: 220, name: 'Half-Life 2', recomp_id: 'hl2-recomp', recomp_name: 'Half-Life 2 Recomp', score: 100, strong: true };
+  ok.setNext({ steam_owned: owned, steam_matches: [match] });
+  await ok.c.act({ dataset: { act: 'ph-steam-games' } });
+  assert.deepEqual(plain(ok.calls.invoke.map(([cmd]) => cmd)), ['steam_owned', 'steam_matches']);
+  assert.deepEqual(plain(ok.S.steamGames), plain(owned));
+  assert.deepEqual(plain(ok.S.steamMatches), { 220: [match] });
+  assert.deepEqual(ok.calls.failed, []);
+
+  const bad = phoneCtx();
+  bad.S.steamAccount = { connected: true, steam_id: '76561198000000001' };
+  bad.setNext({ steam_owned: owned, steam_matches: new Error('no matches') });
+  await bad.c.act({ dataset: { act: 'ph-steam-games' } });
+  assert.deepEqual(plain(bad.S.steamGames), plain(owned));
+  assert.deepEqual(plain(bad.S.steamMatches), {});
+  assert.deepEqual(bad.calls.failed, []);
 });
 
 test('the phone sources page lists its sources, adds by URL, and carries each source\'s on/off and remove', () => {

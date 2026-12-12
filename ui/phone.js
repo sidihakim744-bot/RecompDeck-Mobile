@@ -870,8 +870,12 @@
     return games.map((g) => {
       const appid = String(g.appid);
       const wait = busy[appid] === 'trailers' ? ' · ' + t('Loading trailers…') : busy[appid] === 'achievements' ? ' · ' + t('Loading achievements…') : '';
+      // The matched recomp, named and scored as on the desktop, opening its own page here.
+      // No "Use Your Steam Copy" beside it: Android has no Steam folder to point at.
+      const sm = typeof steamRecompFor === 'function' ? steamRecompFor(appid, S.steamMatches) : null;
+      const recomp = sm ? `<button type="button" class="ph-btn sec sm ph-press" data-act="ph-steam-recomp" data-id="${esc(sm.app.id)}">${esc(tf('Recomp: {name} · {score}/100', { name: (sm.app && sm.app.name) || sm.match.recomp_name || '', score: Number(sm.match.score) || 0 }))}</button>` : '';
       return `<div class="ph-srow" data-key="stg:${esc(appid)}"><span class="thumb">${g.icon ? img(g.icon) : ''}</span><div class="t"><b dir="auto">${esc(g.name || appid)}</b><span>${esc(tf('{n} hours played', { n: Math.round(Number(g.playtime_hours) || 0) }) + wait)}</span></div></div>`
-        + `<div class="ph-row ph-steamacts">${btn('ph-steam-play', t('Play'), appid)}${btn('ph-steam-install', t('Install via Steam'), appid)}${btn('ph-steam-trailers', t('Trailers'), appid, g.name)}${btn('ph-steam-achievements', t('Achievements'), appid, g.name)}</div>`;
+        + `<div class="ph-row ph-steamacts">${recomp}${btn('ph-steam-play', t('Play'), appid)}${btn('ph-steam-install', t('Install via Steam'), appid)}${btn('ph-steam-trailers', t('Trailers'), appid, g.name)}${btn('ph-steam-achievements', t('Achievements'), appid, g.name)}</div>`;
     }).join('');
   }
   function steamPanelHTML() {
@@ -2530,7 +2534,7 @@
         try {
           const r = await invoke('steam_set', { key, steamId: sid }) || {};
           S.steamAccount = { connected: !!r.connected, steam_id: r.steam_id || '' };
-          S.steamGames = null; S.steamGamesQ = '';
+          S.steamGames = null; S.steamGamesQ = ''; S.steamMatches = {};
           toast(r.connected ? tf('Connected to Steam as {id}.', { id: r.steam_id || '' }) : t("Steam isn't connected. Check your API key and SteamID64."), !r.connected);
         } catch (err) { return fail(err); }
         return refresh();
@@ -2539,7 +2543,7 @@
         try {
           await invoke('steam_set', { key: '', steamId: '' });
           S.steamAccount = { connected: false, steam_id: '' };
-          S.steamGames = null; S.steamGamesQ = '';
+          S.steamGames = null; S.steamGamesQ = ''; S.steamMatches = {};
           toast(t('Steam disconnected.'));
         } catch (err) { return fail(err); }
         return refresh();
@@ -2548,9 +2552,25 @@
         if (S.steamGamesBusy) return;
         S.steamGamesBusy = true;
         refresh();
-        try { const r = await invoke('steam_owned'); S.steamGames = Array.isArray(r) ? r : []; } catch (err) { fail(err); }
+        try {
+          const r = await invoke('steam_owned');
+          S.steamGames = Array.isArray(r) ? r : [];
+          // Which of these games have a recomp, by name, as on the desktop: failing here
+          // leaves the list itself exactly as it was, just without the recomp buttons.
+          try {
+            const ms = await invoke('steam_matches');
+            const byApp = {};
+            if (Array.isArray(ms)) for (const m of ms) { const k = String(m && m.appid); if (k === 'undefined' || k === 'null') continue; (byApp[k] = byApp[k] || []).push(m); }
+            S.steamMatches = byApp;
+          } catch (e) { S.steamMatches = {}; }
+        } catch (err) { fail(err); }
         S.steamGamesBusy = false;
         return refresh();
+      }
+      case 'ph-steam-recomp': {
+        const id = String(b.dataset.id || '');
+        if (!id) return;
+        return openGame(id, b);
       }
       case 'ph-steam-play': case 'ph-steam-install': {
         const appid = String(b.dataset.appid || '');
