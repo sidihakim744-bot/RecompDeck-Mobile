@@ -174,10 +174,10 @@ pub fn steam_status(st: State<'_, App>) -> Res<Value> {
     Ok(status_value(&ui))
 }
 
-/// The games on the player's Steam account: hours played, most played first.
-#[tauri::command]
-pub async fn steam_owned(st: State<'_, App>) -> Res<Value> {
-    let (key, steam_id) = credentials(&st)?;
+/// Steam's raw GetOwnedGames answer for the saved account, so `steam_owned` and
+/// `steam_matches` ask the same question the same way (the key stays in this one place).
+async fn owned_games_json(st: &State<'_, App>) -> Res<Value> {
+    let (key, steam_id) = credentials(st)?;
     let url = format!("{API}/IPlayerService/GetOwnedGames/v1/");
     let query = [
         ("key", key.as_str()),
@@ -185,8 +185,98 @@ pub async fn steam_owned(st: State<'_, App>) -> Res<Value> {
         ("include_appinfo", "true"),
         ("include_played_free_games", "true"),
     ];
-    let v = get_json(&st.http, &url, &query, &key).await?;
+    get_json(&st.http, &url, &query, &key).await
+}
+
+/// The games on the player's Steam account: hours played, most played first.
+#[tauri::command]
+pub async fn steam_owned(st: State<'_, App>) -> Res<Value> {
+    let v = owned_games_json(&st).await?;
     Ok(parse_owned(&v))
+}
+
+/// Which catalog recomps each owned Steam game may belong to, by name alone: every
+/// match at or above the suggestion bar, best first. Nothing is downloaded or set up
+/// from this — a name, however strong, is only a suggestion the player confirms, and
+/// Steam titles carry no console suffix, so no console filter is applied here.
+#[tauri::command]
+pub async fn steam_matches(st: State<'_, App>) -> Res<Value> {
+    let v = owned_games_json(&st).await?;
+    let owned = parse_owned(&v);
+    let cat = crate::cached_catalog(&st);
+    let installed: HashMap<String, String> = st
+        .lib
+        .lock()
+        .unwrap()
+        .installed
+        .iter()
+        .map(|(id, g)| (id.clone(), g.name.clone()))
+        .collect();
+    tokio::task::spawn_blocking(move || match_owned(&owned, &cat, &installed))
+        .await
+        .map_err(|e| Error::Msg(e.to_string()))
+}
+
+/// `steam_matches`' work, apart from asking Steam and reading the catalog file: pure
+/// over the two answers, so it can be tested without either. Each catalog recomp's
+/// names are taken apart once, then every owned title is compared with them.
+fn match_owned(owned: &Value, catalog: &Value, installed: &HashMap<String, String>) -> Value {
+    let Some(apps) = catalog.get("apps").and_then(Value::as_array) else { return json!([]) };
+    let mut recomp_queries: Vec<(String, String, crate::matching::Queries)> = vec![];
+    let mut seen: std::collections::HashSet<String> = Default::default();
+    for entry in apps {
+        let id = str_of(entry, "id").to_string();
+        if id.is_empty() || !seen.insert(id.clone()) {
+            continue;
+        }
+        let display = installed
+            .get(&id)
+            .filter(|n| !n.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| str_of(entry, "name").to_string());
+        let queries = crate::matching::Queries::new(&crate::matching::recomp_name_queries(entry, &display));
+        if queries.is_empty() {
+            continue;
+        }
+        recomp_queries.push((id, display, queries));
+    }
+    if recomp_queries.is_empty() {
+        return json!([]);
+    }
+    // One (score, playtime) sort key beside each answer, most alike first, then most played.
+    let mut out: Vec<((u32, f64), Value)> = vec![];
+    for game in owned.as_array().into_iter().flatten() {
+        let Some(appid) = u64_of(game, "appid") else { continue };
+        let name = str_of(game, "name");
+        if name.trim().is_empty() {
+            continue;
+        }
+        let playtime = game.get("playtime_hours").and_then(Value::as_f64).unwrap_or(0.0);
+        let title = crate::matching::Name::new(name);
+        for (recomp_id, recomp_name, queries) in &recomp_queries {
+            let Some(hit) = queries.match_title(&title) else { continue };
+            out.push((
+                (hit.points, playtime),
+                json!({
+                    "appid": appid,
+                    "name": name,
+                    "recomp_id": recomp_id,
+                    "recomp_name": recomp_name,
+                    "score": hit.points,
+                    "strong": hit.points >= crate::matching::NAME_STRONG_MIN,
+                    "field": hit.field,
+                    "query": hit.query,
+                }),
+            ));
+        }
+    }
+    out.sort_by(|a, b| {
+        b.0 .0.cmp(&a.0 .0)
+            .then_with(|| b.0 .1.partial_cmp(&a.0 .1).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| a.1["recomp_name"].as_str().cmp(&b.1["recomp_name"].as_str()))
+            .then_with(|| a.1["appid"].as_u64().cmp(&b.1["appid"].as_u64()))
+    });
+    Value::Array(out.into_iter().map(|(_, item)| item).collect())
 }
 
 /// One game's achievements for the player: how many are unlocked, each with its readable
@@ -429,6 +519,74 @@ mod tests {
         assert_eq!(list[1]["playtime_hours"], json!(1.5));
         assert_eq!(list[0]["icon"], json!("https://media.steampowered.com/steamcommunity/public/images/apps/10/aaa.jpg"));
         assert_eq!(list[1]["icon"], Value::Null);
+    }
+
+    #[test]
+    fn steam_matches_finds_a_recomp_by_the_original_games_name() {
+        // The Witcher fixture matching.rs already pins: an edition suffix folds out, so
+        // "Game of the Year Edition" still scores 100 and reads as a strong suggestion.
+        let catalog = json!({"apps": [
+            {"id": "witcher3", "name": "A Witcher Recomp", "game": "Witcher 3 Wild Hunt - Game of the Year Edition"},
+            {"id": "other", "name": "Unrelated", "game": "A Completely Different Game"},
+        ]});
+        let owned = json!([
+            {"appid": 292030, "name": "The Witcher 3: Wild Hunt", "playtime_hours": 12.0},
+            {"appid": 999, "name": "Nothing Like Either", "playtime_hours": 1.0},
+        ]);
+        let got = match_owned(&owned, &catalog, &HashMap::new());
+        assert_eq!(got.as_array().unwrap().len(), 1);
+        assert_eq!(got[0]["appid"], json!(292030));
+        assert_eq!(got[0]["recomp_id"], json!("witcher3"));
+        assert_eq!(got[0]["recomp_name"], json!("A Witcher Recomp"));
+        assert_eq!(got[0]["score"], json!(100));
+        assert_eq!(got[0]["strong"], json!(true));
+        assert_eq!(got[0]["field"], json!("game"));
+    }
+
+    #[test]
+    fn steam_matches_keeps_a_weak_name_but_never_calls_it_strong() {
+        // Resident Evil 4 against 2: two of three words agree (66), above the suggestion
+        // bar but below the strong one, so it is offered as a weak match only.
+        let catalog = json!({"apps": [
+            {"id": "re2", "name": "RE2 Recomp", "game": "Resident Evil 2"},
+        ]});
+        let owned = json!([
+            {"appid": 41870, "name": "Resident Evil 4", "playtime_hours": 3.0},
+        ]);
+        let got = match_owned(&owned, &catalog, &HashMap::new());
+        assert_eq!(got.as_array().unwrap().len(), 1);
+        assert_eq!(got[0]["score"], json!(66));
+        assert_eq!(got[0]["strong"], json!(false));
+    }
+
+    #[test]
+    fn steam_matches_drops_names_below_the_suggestion_bar() {
+        let catalog = json!({"apps": [
+            {"id": "re2", "name": "RE2 Recomp", "game": "Resident Evil 2"},
+        ]});
+        let owned = json!([
+            {"appid": 1, "name": "Resident Chronicles Alpha Beta Gamma", "playtime_hours": 3.0},
+        ]);
+        // Only "Resident" is shared: one of the shorter name's three words, under the 50 bar.
+        assert_eq!(match_owned(&owned, &catalog, &HashMap::new()), json!([]));
+        assert_eq!(match_owned(&json!([]), &catalog, &HashMap::new()), json!([]));
+        assert_eq!(match_owned(&owned, &json!({}), &HashMap::new()), json!([]));
+    }
+
+    #[test]
+    fn steam_matches_sort_by_score_then_playtime() {
+        let catalog = json!({"apps": [
+            {"id": "quest", "name": "Quest Recomp", "game": "Original Quest Alpha Beta"},
+        ]});
+        let owned = json!([
+            {"appid": 10, "name": "Original Quest Zeta", "playtime_hours": 1.0},
+            {"appid": 20, "name": "Original Quest Alpha Beta", "playtime_hours": 2.0},
+            {"appid": 30, "name": "Original Quest Zeta", "playtime_hours": 9.0},
+        ]);
+        let got = match_owned(&owned, &catalog, &HashMap::new());
+        let appids: Vec<u64> = got.as_array().unwrap().iter().map(|g| g["appid"].as_u64().unwrap()).collect();
+        // 100 (appid 20) first, then the two weak 66s by playtime (30 before 10).
+        assert_eq!(appids, [20, 30, 10]);
     }
 
     #[test]
