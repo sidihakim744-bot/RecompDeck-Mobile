@@ -4,8 +4,9 @@
 //! it in the request URL, so anything that could repeat that URL is cleaned first.
 //!
 //! Steam's public API exposes no cloud saves, so none are promised here: this only reads the
-//! owned-games list, achievements and store pages. Epic and GOG are not here either; the window
-//! opens their stores itself and collects no identifier for them.
+//! owned-games list, achievements and store pages. Epic is not here either; the window opens
+//! its store itself and collects no identifier for it. GOG has its own module (gog.rs), which
+//! reuses the name matching below but connects in a different, experimental way.
 
 use crate::{App, Error};
 use serde_json::{json, Value};
@@ -218,11 +219,32 @@ pub async fn steam_matches(st: State<'_, App>) -> Res<Value> {
         .map_err(|e| Error::Msg(e.to_string()))
 }
 
-/// `steam_matches`' work, apart from asking Steam and reading the catalog file: pure
-/// over the two answers, so it can be tested without either. Each catalog recomp's
-/// names are taken apart once, then every owned title is compared with them.
-fn match_owned(owned: &Value, catalog: &Value, installed: &HashMap<String, String>) -> Value {
-    let Some(apps) = catalog.get("apps").and_then(Value::as_array) else { return json!([]) };
+/// One owned game (keyed by whatever id its store gives it) and the recomp its name
+/// may belong to. Steam keys these by appid and GOG by product id, but the naming
+/// question is the same, so the matching itself lives in one place below.
+pub(crate) struct NamedMatch {
+    pub(crate) key: String,
+    pub(crate) name: String,
+    pub(crate) playtime: f64,
+    pub(crate) recomp_id: String,
+    pub(crate) recomp_name: String,
+    pub(crate) score: u32,
+    pub(crate) strong: bool,
+    pub(crate) field: String,
+    pub(crate) query: String,
+}
+
+/// Which catalog recomp each owned game may belong to, by name alone: every match at
+/// or above the suggestion bar, best first. Pure over the catalog answer and the
+/// owned (key, name, playtime) pairs, so it can be tested without asking any store.
+/// Each catalog recomp's names are taken apart once, then every owned title is
+/// compared with them; no console filter is applied, as store titles carry none.
+pub(crate) fn match_named(
+    owned: &[(String, String, f64)],
+    catalog: &Value,
+    installed: &HashMap<String, String>,
+) -> Vec<NamedMatch> {
+    let Some(apps) = catalog.get("apps").and_then(Value::as_array) else { return vec![] };
     let mut recomp_queries: Vec<(String, String, crate::matching::Queries)> = vec![];
     let mut seen: std::collections::HashSet<String> = Default::default();
     for entry in apps {
@@ -242,42 +264,79 @@ fn match_owned(owned: &Value, catalog: &Value, installed: &HashMap<String, Strin
         recomp_queries.push((id, display, queries));
     }
     if recomp_queries.is_empty() {
-        return json!([]);
+        return vec![];
     }
-    // One (score, playtime) sort key beside each answer, most alike first, then most played.
-    let mut out: Vec<((u32, f64), Value)> = vec![];
-    for game in owned.as_array().into_iter().flatten() {
-        let Some(appid) = u64_of(game, "appid") else { continue };
-        let name = str_of(game, "name");
-        if name.trim().is_empty() {
+    let mut out: Vec<NamedMatch> = vec![];
+    for (key, name, playtime) in owned {
+        if key.trim().is_empty() || name.trim().is_empty() {
             continue;
         }
-        let playtime = game.get("playtime_hours").and_then(Value::as_f64).unwrap_or(0.0);
         let title = crate::matching::Name::new(name);
         for (recomp_id, recomp_name, queries) in &recomp_queries {
             let Some(hit) = queries.match_title(&title) else { continue };
-            out.push((
-                (hit.points, playtime),
-                json!({
-                    "appid": appid,
-                    "name": name,
-                    "recomp_id": recomp_id,
-                    "recomp_name": recomp_name,
-                    "score": hit.points,
-                    "strong": hit.points >= crate::matching::NAME_STRONG_MIN,
-                    "field": hit.field,
-                    "query": hit.query,
-                }),
-            ));
+            out.push(NamedMatch {
+                key: key.clone(),
+                name: name.clone(),
+                playtime: *playtime,
+                recomp_id: recomp_id.clone(),
+                recomp_name: recomp_name.clone(),
+                score: hit.points,
+                strong: hit.points >= crate::matching::NAME_STRONG_MIN,
+                field: hit.field,
+                query: hit.query,
+            });
         }
     }
+    // Most alike first, then most played, then by recomp and key, so the order is
+    // the same every time whatever the store's own list order was.
     out.sort_by(|a, b| {
-        b.0 .0.cmp(&a.0 .0)
-            .then_with(|| b.0 .1.partial_cmp(&a.0 .1).unwrap_or(std::cmp::Ordering::Equal))
-            .then_with(|| a.1["recomp_name"].as_str().cmp(&b.1["recomp_name"].as_str()))
-            .then_with(|| a.1["appid"].as_u64().cmp(&b.1["appid"].as_u64()))
+        b.score
+            .cmp(&a.score)
+            .then_with(|| b.playtime.partial_cmp(&a.playtime).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| a.recomp_name.cmp(&b.recomp_name))
+            .then_with(|| a.key.cmp(&b.key))
     });
-    Value::Array(out.into_iter().map(|(_, item)| item).collect())
+    out
+}
+
+/// `steam_matches`' work, apart from asking Steam and reading the catalog file: the
+/// generic matching above, dressed back in Steam's shape (numeric appid, and the
+/// numeric tie-break the window's tests and list order have always used).
+fn match_owned(owned: &Value, catalog: &Value, installed: &HashMap<String, String>) -> Value {
+    let pairs: Vec<(String, String, f64)> = owned
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|g| {
+            let appid = u64_of(g, "appid")?;
+            let playtime = g.get("playtime_hours").and_then(Value::as_f64).unwrap_or(0.0);
+            Some((appid.to_string(), str_of(g, "name").to_string(), playtime))
+        })
+        .collect();
+    let mut hits = match_named(&pairs, catalog, installed);
+    hits.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| b.playtime.partial_cmp(&a.playtime).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| a.recomp_name.cmp(&b.recomp_name))
+            .then_with(|| a.key.parse::<u64>().unwrap_or(0).cmp(&b.key.parse::<u64>().unwrap_or(0)))
+    });
+    Value::Array(
+        hits.into_iter()
+            .map(|h| {
+                json!({
+                    "appid": h.key.parse::<u64>().unwrap_or(0),
+                    "name": h.name,
+                    "recomp_id": h.recomp_id,
+                    "recomp_name": h.recomp_name,
+                    "score": h.score,
+                    "strong": h.strong,
+                    "field": h.field,
+                    "query": h.query,
+                })
+            })
+            .collect(),
+    )
 }
 
 /// Where a Steam game is installed on this PC, if it is: the answer the recomp's setup
