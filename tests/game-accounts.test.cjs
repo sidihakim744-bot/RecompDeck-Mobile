@@ -21,7 +21,15 @@ function context(s) {
   c.calls = calls;
   c.group = (title, body) => `<section><h3>${title}</h3>${body}</section>`;
   c.row = (b, sub, ctl) => `<div class="set-row"><b>${b}</b><span>${sub}</span>${ctl}</div>`;
-  vm.runInContext(['steamGamesFiltered', 'steamAchievementsHtml', 'steamTrailersHtml', 'gameAccountsGroup'].map((name) => fn(app, name)).join('\n'), c);
+  // The catalog answers the real file's helpers need, as fixtures on S: what visible()
+  // would show, each version group's lead, and an app lookup. None of it renders by
+  // asking the core.
+  c.visible = () => c.S.__visibleApps || [];
+  c.all = () => c.S.__visibleApps || [];
+  c.verGroup = (a) => (a && a._group) || null;
+  c.leadOf = (g, among) => (among && among.length ? among : g.list).find((x) => x.id === g.pick) || (among && among.length ? among : g.list)[0];
+  c.byId = (id) => (c.S.__visibleApps || []).find((a) => a.id === id) || null;
+  vm.runInContext(['steamGamesFiltered', 'steamAchievementsHtml', 'steamTrailersHtml', 'steamRecompFor', 'gameAccountsGroup'].map((name) => fn(app, name)).join('\n'), c);
   return c;
 }
 
@@ -91,6 +99,89 @@ test('with games loaded, each has Play, Install, Trailers and Achievements, filt
   for (const act of ['steam-play', 'steam-install', 'steam-trailers', 'steam-achievements']) assert.match(html, new RegExp(`data-act="${act}" data-appid="220"`));
   assert.match(html, /<img width="32" height="32" src="portal\.png"/);
   assert.match(html, /12 hours played/);
+});
+
+test('a matched game offers its recomp and the installed Steam copy, beside the four actions', () => {
+  const recomp = { id: 'hl2-recomp', name: 'Half-Life 2 Recomp' };
+  const c = context({
+    steamAccount: { connected: true, steam_id: '76561198000000001' },
+    steamGames: owned,
+    steamMatches: { 220: [{ appid: 220, name: 'Half-Life 2', recomp_id: 'hl2-recomp', recomp_name: 'Half-Life 2 Recomp', score: 100, strong: true, field: 'game', query: 'Half-Life 2' }] },
+    __visibleApps: [recomp],
+  });
+  const html = c.gameAccountsGroup(c.group, c.row);
+  assert.match(html, /data-act="open" data-id="hl2-recomp">Recomp: Half-Life 2 Recomp · 100\/100<\/button>/);
+  assert.match(html, /data-act="steam-copy" data-appid="220" data-id="hl2-recomp">Use Your Steam Copy<\/button>/);
+  for (const act of ['steam-play', 'steam-install', 'steam-trailers', 'steam-achievements']) assert.match(html, new RegExp(`data-act="${act}" data-appid="220"`));
+  // Portal and Dota 2 have no match: no recomp button on their rows.
+  assert.doesNotMatch(html, /data-appid="400"[^>]*>Use Your Steam Copy/);
+  assert.equal((html.match(/data-act="open"/g) || []).length, 1);
+  assert.equal(c.steamRecompFor(400, c.S.steamMatches), null);
+  assert.equal(c.steamRecompFor(220, null), null);
+});
+
+test('on Android the matched recomp is offered but its Steam copy is not', () => {
+  // This desktop window can run on an Android tablet, which has no Steam library folder to
+  // point at, so the guard is the OS, not the screen: open stays, steam-copy goes.
+  const recomp = { id: 'hl2-recomp', name: 'Half-Life 2 Recomp' };
+  const c = context({
+    os: 'android',
+    steamAccount: { connected: true, steam_id: '76561198000000001' },
+    steamGames: owned,
+    steamMatches: { 220: [{ appid: 220, name: 'Half-Life 2', recomp_id: 'hl2-recomp', recomp_name: 'Half-Life 2 Recomp', score: 100, strong: true, field: 'game', query: 'Half-Life 2' }] },
+    __visibleApps: [recomp],
+  });
+  const html = c.gameAccountsGroup(c.group, c.row);
+  assert.match(html, /data-act="open" data-id="hl2-recomp">Recomp: Half-Life 2 Recomp · 100\/100<\/button>/);
+  assert.doesNotMatch(html, /steam-copy|Use Your Steam Copy/);
+});
+
+test('matches fold to one version per game, the one its page opens on', () => {
+  const v1 = { id: 'quest-v1', name: 'Quest Recomp' };
+  const v2 = { id: 'quest-v2', name: 'Quest Recomp II' };
+  const g = { id: 'quest-title', pick: 'quest-v1', list: [v1, v2] };
+  v1._group = g; v2._group = g;
+  const c = context({
+    steamAccount: { connected: true, steam_id: '76561198000000001' },
+    steamGames: owned,
+    steamMatches: { 220: [
+      { appid: 220, name: 'Half-Life 2', recomp_id: 'quest-v2', recomp_name: 'Quest Recomp II', score: 100, strong: true },
+      { appid: 220, name: 'Half-Life 2', recomp_id: 'quest-v1', recomp_name: 'Quest Recomp', score: 90, strong: true },
+    ] },
+    __visibleApps: [v1, v2],
+  });
+  const html = c.gameAccountsGroup(c.group, c.row);
+  // Both versions matched, but the row offers the game once, on its lead version.
+  assert.equal((html.match(/data-act="open" data-id="quest-/g) || []).length, 1);
+  assert.match(html, /data-act="open" data-id="quest-v1">Recomp: Quest Recomp · 100\/100<\/button>/);
+  assert.match(html, /data-act="steam-copy" data-appid="220" data-id="quest-v1">Use Your Steam Copy<\/button>/);
+});
+
+test('a match the catalog would hide, or a Coming Soon one, is passed over for a visible recomp', () => {
+  const soon = { id: 'soon-recomp', name: 'Soon Recomp', soon: true };
+  const shown = { id: 'shown-recomp', name: 'Shown Recomp' };
+  const c = context({
+    steamAccount: { connected: true, steam_id: '76561198000000001' },
+    steamGames: owned,
+    steamMatches: { 220: [
+      // Not in __visibleApps: visible() already took this one out (hidden, custom).
+      { appid: 220, name: 'Half-Life 2', recomp_id: 'hidden-recomp', recomp_name: 'Hidden Recomp', score: 100, strong: true },
+      { appid: 220, name: 'Half-Life 2', recomp_id: 'soon-recomp', recomp_name: 'Soon Recomp', score: 95, strong: true },
+      { appid: 220, name: 'Half-Life 2', recomp_id: 'shown-recomp', recomp_name: 'Shown Recomp', score: 80, strong: true },
+    ] },
+    __visibleApps: [soon, shown],
+  });
+  const html = c.gameAccountsGroup(c.group, c.row);
+  assert.match(html, /data-act="open" data-id="shown-recomp">Recomp: Shown Recomp · 80\/100<\/button>/);
+  assert.doesNotMatch(html, /Hidden Recomp ·|Soon Recomp ·/);
+  // When nothing visible is left, there is no button at all.
+  const none = context({
+    steamAccount: { connected: true, steam_id: '76561198000000001' },
+    steamGames: owned,
+    steamMatches: { 220: [{ appid: 220, name: 'Half-Life 2', recomp_id: 'hidden-recomp', recomp_name: 'Hidden Recomp', score: 100, strong: true }] },
+    __visibleApps: [shown],
+  });
+  assert.doesNotMatch(none.gameAccountsGroup(none.group, none.row), /data-act="(open|steam-copy)"/);
 });
 
 test('the achievements view counts unlocked of total and names each one', () => {

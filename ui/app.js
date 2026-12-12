@@ -9409,6 +9409,28 @@ function steamTrailersHtml(r) {
     + (thumbs ? `<div class="acts">${thumbs}</div>` : '') + close;
 }
 
+// The recomp worth offering beside one Steam game, or null when none is: the core's
+// matches for that game, best first, narrowed to the recomps this window would show
+// (visible(), and not a Coming Soon one with nothing to install yet), each game's
+// versions folded to the one its page opens on (verGroup/leadOf, as oneEach does).
+function steamRecompFor(appid, byApp) {
+  const list = byApp && byApp[String(appid)];
+  if (!Array.isArray(list) || !list.length) return null;
+  const apps = typeof visible === 'function' ? visible() : typeof all === 'function' ? all() : [];
+  const shown = new Map((apps || []).filter((a) => a && a.id && !a.soon).map((a) => [a.id, a]));
+  for (const m of list) {
+    const a = m && shown.get(m.recomp_id);
+    if (!a) continue;
+    const g = typeof verGroup === 'function' ? verGroup(a) : null;
+    if (!g) return { match: m, app: a };
+    const members = (g.list || []).filter((v) => shown.has(v.id));
+    const lead = typeof leadOf === 'function' ? leadOf(g, members.length ? members : [a]) : a;
+    return { match: m, app: lead && !lead.soon && shown.has(lead.id) ? lead : a };
+  }
+  return null;
+}
+window.steamRecompFor = steamRecompFor;
+
 function gameAccountsGroup(group, row) {
   const acc = S.steamAccount || {};
   const connected = !!acc.connected;
@@ -9432,7 +9454,12 @@ function gameAccountsGroup(group, row) {
     else steamBody += games.map((g) => {
       const appid = String(g.appid);
       const wait = busy[appid] === 'trailers' ? ' · ' + t('Loading trailers…') : busy[appid] === 'achievements' ? ' · ' + t('Loading achievements…') : '';
-      const ctl = `<span class="acts">${g.icon ? `<img width="32" height="32" src="${esc(g.icon)}" alt="" loading="lazy">` : ''}`
+      const sm = typeof steamRecompFor === 'function' ? steamRecompFor(appid, S.steamMatches) : null;
+      // On Android there is no Steam library folder to point at (this desktop window can still
+      // run on an Android tablet), so the recomp is offered there but never its Steam copy.
+      const steamCopyCtl = sm && S.os !== 'android' ? `<button type="button" class="btn sm" data-act="steam-copy" data-appid="${esc(appid)}" data-id="${esc(sm.app.id)}">${esc(t('Use Your Steam Copy'))}</button>` : '';
+      const recompCtl = sm ? `<button type="button" class="btn sm" data-act="open" data-id="${esc(sm.app.id)}">${esc(tf('Recomp: {name} · {score}/100', { name: (sm.app && sm.app.name) || sm.match.recomp_name || '', score: Number(sm.match.score) || 0 }))}</button>` + steamCopyCtl : '';
+      const ctl = `<span class="acts">${g.icon ? `<img width="32" height="32" src="${esc(g.icon)}" alt="" loading="lazy">` : ''}${recompCtl}`
         + `<button type="button" class="btn sm" data-act="steam-play" data-appid="${esc(appid)}">${esc(t('Play'))}</button>`
         + `<button type="button" class="btn sm" data-act="steam-install" data-appid="${esc(appid)}">${esc(t('Install via Steam'))}</button>`
         + `<button type="button" class="btn sm" data-act="steam-trailers" data-appid="${esc(appid)}" data-name="${esc(g.name || '')}"${busy[appid] === 'trailers' ? ' disabled' : ''}>${esc(t('Trailers'))}</button>`
@@ -11222,7 +11249,7 @@ async function act(el, e) {
       try {
         const r = await invoke('steam_set', { key: keyEl ? keyEl.value.trim() : '', steamId: idEl ? idEl.value.trim() : '' }) || {};
         S.steamAccount = { connected: !!r.connected, steam_id: r.steam_id || '' };
-        S.steamGames = null; S.steamGamesQ = '';
+        S.steamGames = null; S.steamGamesQ = ''; S.steamMatches = {};
         toast(r.connected ? tf('Connected to Steam as {id}.', { id: r.steam_id || '' }) : t('Steam isn\'t connected. Check your API key and SteamID64.'), !r.connected);
         if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
       } catch (err) { fail(err); }
@@ -11232,7 +11259,7 @@ async function act(el, e) {
       try {
         await invoke('steam_set', { key: '', steamId: '' });
         S.steamAccount = { connected: false, steam_id: '' };
-        S.steamGames = null; S.steamGamesQ = '';
+        S.steamGames = null; S.steamGamesQ = ''; S.steamMatches = {};
         toast(t('Steam disconnected.'));
         if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
       } catch (err) { fail(err); }
@@ -11245,6 +11272,15 @@ async function act(el, e) {
       try {
         const r = await invoke('steam_owned');
         S.steamGames = Array.isArray(r) ? r : [];
+        // Which of these games have a recomp, by name: a suggestion to confirm on the
+        // recomp's own page, never a setup on its own. Failing here leaves the list
+        // itself exactly as it was, just without the recomp lines.
+        try {
+          const ms = await invoke('steam_matches');
+          const byApp = {};
+          if (Array.isArray(ms)) for (const m of ms) { const k = String(m && m.appid); if (k === 'undefined' || k === 'null') continue; (byApp[k] = byApp[k] || []).push(m); }
+          S.steamMatches = byApp;
+        } catch (e) { S.steamMatches = {}; }
       } catch (err) { fail(err); }
       S.steamGamesBusy = false;
       if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
@@ -11255,6 +11291,27 @@ async function act(el, e) {
       const appid = String(el.dataset.appid || '');
       if (!/^\d+$/.test(appid)) return;
       return invoke('open_url', { url: a === 'steam-play' ? `steam://run/${appid}` : `steam://install/${appid}` }).catch(fail);
+    }
+    case 'steam-copy': {
+      // The Steam copy already on this PC becomes the recomp's copy (ui.found_fix, the
+      // "Choose Another…" path): Easy Setup then confirms it with its own check, so
+      // nothing is set up from here, and a game Steam doesn't hold here is just said.
+      const appid = String(el.dataset.appid || '');
+      const recompId = String(el.dataset.id || '');
+      if (!/^\d+$/.test(appid) || !recompId) return;
+      let r;
+      try { r = await invoke('steam_install_dir', { appid: Number(appid) }); } catch (err) { return fail(err); }
+      const dir = r && typeof r.dir === 'string' ? r.dir.trim() : '';
+      if (!dir) return toast(t('That game is not installed here. Install it in Steam first, then try again.'), true);
+      const ui = S.settings.ui || {};
+      const drop = Object.assign({}, ui.found_drop || {});
+      if (drop[recompId]) drop[recompId] = drop[recompId].filter((d) => d !== dir);
+      await saveUi({ found_fix: Object.assign({}, ui.found_fix || {}, { [recompId]: dir }), found_drop: drop }, true);
+      await loadOwned();
+      const recomp = (typeof byId === 'function' && byId(recompId)) || null;
+      toast(tf('Using your Steam copy of {name} from now on.', { name: (recomp && recomp.name) || recompId }));
+      if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
+      return;
     }
     case 'steam-trailers': {
       const appid = String(el.dataset.appid || '');
