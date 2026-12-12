@@ -1000,6 +1000,7 @@
       <div class="ph-gpb">
         <div class="ph-gpt full">${coverBox(a, '', 'ph-gpcover', 180, shownFirst(coverUrl(a, 180), coverUrl(a), coverUrl(a, 60)))}<div class="ph-col ph-grow"><div class="tags">${a.origin ? `<span class="ph-tag">${conDot(a.origin)}${esc(conName(a))}</span>` : ''}${GENRES[a.genre] ? `<span class="ph-tag">${esc(t(GENRES[a.genre]))}</span>` : ''}</div><h1 class="ph-disp" dir="auto">${esc(a.name)}</h1><p>${[based, by].filter(Boolean).join(' · ')}</p>${verPillPh(a)}</div></div>
         ${stats.length ? `<div class="ph-stats ph-gstats">${stats.map(([v, k]) => `<div><b class="${v.length > 7 ? 'long' : ''}" dir="auto">${esc(v)}</b><span>${esc(k)}</span></div>`).join('')}</div>` : ''}
+        <div class="ph-src" data-src-badge="${id}"></div>
         <div class="ph-cta" data-cta="${id}">${ctaHTML(a)}</div>
         ${a.soon ? `<p class="ph-mut" style="font-size:13px;line-height:1.45">${esc(soonNoteText(a))}</p>` : ''}
         ${a.pc_only ? `<p class="ph-mut" style="font-size:13px;line-height:1.45">${esc(S.account && S.account.signedIn ? t('Save it and it\'s in your Library in RecompDeck on your PC, signed in with the same account.') : t('Sign in, then save it, and it\'s in your Library in RecompDeck on your PC.'))}</p>` : ''}
@@ -1061,6 +1062,10 @@
   function pageReady(a) {
     loadReadme(a);
     sharpen($('#ph-gpcover img', el.gp), coverUrl(a, 180));
+    // The original game in the player's sources, as on the desktop page: the note paints itself
+    // into the placeholder above the main button. Guarded, as app.js guards it, so this file
+    // stays usable on its own.
+    if (typeof paintSrcBadge === 'function') paintSrcBadge(a.id);
   }
   function openGame(id, from) {
     const a = appOf(id);
@@ -2215,6 +2220,10 @@
     const s = P.subs[P.subs.length - 1];
     if (s) { const y = el.sp.scrollTop; paint(el.sp, subHTML(s)); el.sp.scrollTop = y; consFlow(); }
     for (const box of root.querySelectorAll('[data-cta]')) { const a = appOf(box.dataset.cta); if (a) paint(box, ctaHTML(a)); }
+    // The open page's original-game note, refreshed as on the desktop: paintSrcBadge itself
+    // skips the ask when nothing changed.
+    const topId = P.stack[P.stack.length - 1];
+    if (topId && typeof paintSrcBadge === 'function') paintSrcBadge(topId);
     for (const box of root.querySelectorAll('[data-rev]')) { const a = appOf(box.dataset.rev); if (a) paint(box, revSection(a)); }
     for (const box of root.querySelectorAll('[data-copy]')) { const a = appOf(box.dataset.copy); if (a) paint(box, copyBox(a)); }
     for (const box of root.querySelectorAll('[data-achbox]')) { const a = appOf(box.dataset.achbox); if (a) paint(box, achBox(a)); }

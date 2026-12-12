@@ -322,6 +322,11 @@ body #phone.ph-solid .ph-glassy{-webkit-backdrop-filter:none !important;backdrop
 .ph-libh b{font-size:16px}
 .ph-libh b span{color:var(--mut);font-weight:500}
 .ph-libh .ph-ibtn{width:38px;height:38px}
+/* The original-game note on a game's page (app.js paints it into data-src-badge): the desktop
+   .src-note look, with a finger-sized button. Empty until a source has the game, so hidden. */
+.ph-src:empty{display:none}
+.ph-src .src-note{margin:0 0 10px}
+.ph-src .src-note .btn{min-height:40px}
 .ph-dlrow{margin-top:8px}
 .ph-dlrow .pic{position:relative;flex:none;width:46px}
 .ph-dlrow .ph-bar{margin:7px 0 5px}
