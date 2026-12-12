@@ -85,7 +85,7 @@ test('A closed info box stays closed', () => {
 });
 
 test('A banner from the list is drawn with its booking, so its views and clicks count', () => {
-  const html = page({ v: 1, items: [{ k: 'banner', id: 1, slot: 'app_home', sp: { id: 9, img: '/media/sponsors/a.png', alt: 'Ad', house: false } }], hide: Object.keys(ROWS) });
+  const html = page({ v: 1, items: [{ k: 'banner', id: 1, slot: 'app_home', sp: { id: 9, img: '/media/sponsors/a.png', alt: 'Ad', house: false } }], hide: Object.keys(ROWS) }, { settings: { ui: { hide_buy: false } } });
   assert.match(html, /data-act="sp-go" data-id="9" data-sp="9"/);
   assert.match(html, /src="https:\/\/site\/media\/sponsors\/a.png"/);
 });

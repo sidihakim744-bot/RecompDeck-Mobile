@@ -54,6 +54,7 @@ test('the partner card shows only when the site turns it on for the launcher', (
   vm.runInContext(app.match(/^const IG = .*$/m)[0] + '\n' + line('igOn') + '\n' + line('sponsLocalOff') + '\n' + line('sponsAccountOff') + '\n' + line('sponsOff') + fn('igEntry'), c);
   const a = { id: 'oot' };
   vm.runInContext("IG.data = { on: true, launcher: false, l: { oot: { t: 'The Game', price: '$10' } } }", c);
+  c.S.settings.ui.hide_buy = false;
   assert.equal(c.igEntry(a), null);
   vm.runInContext('IG.data.launcher = true', c);
   assert.equal(c.igEntry(a).t, 'The Game');
@@ -69,6 +70,7 @@ test('Show sponsored content off hides the sponsor spot on Home too', () => {
   const c = ctx({ SITE: 'https://site', media: (u) => u });
   vm.runInContext(line('sponsFor') + '\n' + line('sponsLocalOff') + '\n' + line('sponsAccountOff') + '\n' + line('sponsOff') + fn('sponsBand'), c);
   c.S.spons = [{ id: 7, slot: 'app_home', img: '/s.png', alt: 'A spot' }];
+  c.S.settings.ui.hide_buy = false;
   assert.match(c.sponsBand('app_home'), /data-sp="7"/);
   c.S.settings.ui.hide_buy = true;
   assert.equal(c.sponsBand('app_home'), '');

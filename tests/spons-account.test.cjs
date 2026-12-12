@@ -18,18 +18,20 @@ function checks(S) {
 const signedIn = (sponsored) => ({ signedIn: true, user: sponsored === undefined ? { uid: '1' } : { uid: '1', sponsored } });
 
 test('the account turning it off on the website turns it off here too', () => {
-  assert.deepEqual(checks({ settings: { ui: {} }, account: signedIn(false) }), { local: false, account: true, off: true });
+  assert.deepEqual(checks({ settings: { ui: {} }, account: signedIn(false) }), { local: true, account: true, off: true });
 });
 
-test('on for the account, or an older answer without it: the PC\'s own switch decides', () => {
-  assert.deepEqual(checks({ settings: { ui: {} }, account: signedIn(true) }), { local: false, account: false, off: false });
-  assert.deepEqual(checks({ settings: { ui: {} }, account: signedIn(undefined) }), { local: false, account: false, off: false });
+test('on for the account, or an older answer without it: this fork defaults it off until the player opts in here', () => {
+  assert.deepEqual(checks({ settings: { ui: {} }, account: signedIn(true) }), { local: true, account: false, off: true });
+  assert.deepEqual(checks({ settings: { ui: {} }, account: signedIn(undefined) }), { local: true, account: false, off: true });
   assert.deepEqual(checks({ settings: { ui: { hide_buy: true } }, account: signedIn(true) }), { local: true, account: false, off: true });
+  assert.deepEqual(checks({ settings: { ui: { hide_buy: false } }, account: signedIn(true) }), { local: false, account: false, off: false });
 });
 
-test('signed out, the account\'s last answer no longer counts', () => {
-  assert.deepEqual(checks({ settings: { ui: {} }, account: { signedIn: false, user: { sponsored: false } } }), { local: false, account: false, off: false });
-  assert.deepEqual(checks({ settings: {}, account: null }), { local: false, account: false, off: false });
+test('signed out, the account\'s last answer no longer counts (the fork default still hides it)', () => {
+  assert.deepEqual(checks({ settings: { ui: {} }, account: { signedIn: false, user: { sponsored: false } } }), { local: true, account: false, off: true });
+  assert.deepEqual(checks({ settings: {}, account: null }), { local: true, account: false, off: true });
+  assert.deepEqual(checks({ settings: { ui: { hide_buy: false } }, account: { signedIn: false, user: { sponsored: false } } }), { local: false, account: false, off: false });
 });
 
 test('the switch is hidden in Settings and Big Picture while the account has it off', () => {

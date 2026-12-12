@@ -523,8 +523,10 @@ async function sponsSync() {
 }
 const sponsFor = (slot) => (S.spons || []).find((x) => x.slot === slot) || null;
 // Show sponsored content off in Settings (desktop or Big Picture): no sponsor spot or banner on
-// Home in either view, and no partner store card on game pages.
-const sponsLocalOff = () => !!((S.settings || {}).ui || {}).hide_buy;
+// Home in either view, and no partner store card on game pages. This fork defaults it off: it
+// only shows once the player explicitly turns the switch on here (hide_buy === false), and
+// support for the project goes through donations instead. An unset hide_buy counts as hidden.
+const sponsLocalOff = () => ((S.settings || {}).ui || {}).hide_buy !== false;
 // Off for the signed-in account on recomplauncher.com (its Account page): off here too, on every PC,
 // and the switch in Settings is hidden, since the account is where it's changed. The last answer is
 // kept with the account, so it holds while the website can't be reached.
@@ -6096,7 +6098,7 @@ function pageSettings() {
           + row(t('Your IDs'), S.ids ? tf('Diagnostics {a} · Stats {b}. Quote them to have what was sent removed. A reset starts new ones.', { a: S.ids.usage.slice(0, 8), b: S.ids.stats.slice(0, 8) }) : t('Quote them to have what was sent removed. A reset starts new ones.'), `<span class="set-ctl2"><button type="button" class="btn" data-act="copy-ids">${esc(t('Copy'))}</button><button type="button" class="btn" data-act="reset-ids">${esc(t('Reset'))}</button></span>`))
         + (S.canStartAtLogin ? group(t('Starting up'), row(t('Start with your PC'), startAtLoginNote(), sw('start_at_login', st.start_at_login, t('Start with your PC')))) : '')
         + group(t('When you close the window'), row(t('Close to tray'), t('Keep RecompDeck running when you close the window. Turn off to exit on close. Quit always exits.'), sw('close_to_tray', st.close_to_tray, t('Close to tray'))))
-        + (sponsAccountOff() ? '' : group(t('Sponsored'), row(t('Show sponsored content'), t('The sponsored spot on Home, and a card on some game pages with the price of the original game at a partner store. Using them supports the launcher.'), sw('hide_buy', !ui.hide_buy, t('Show sponsored content'), 'ui-toggle'))));
+        + (sponsAccountOff() ? '' : group(t('Sponsored'), row(t('Show sponsored content'), t('The sponsored spot on Home, and a card on some game pages with the price of the original game at a partner store. Using them supports the launcher.'), sw('hide_buy', ui.hide_buy === false, t('Show sponsored content'), 'ui-toggle'))));
       break;
     case 'report':
       body = window.reportSection ? window.reportSection(group) : '';
@@ -11617,6 +11619,9 @@ async function act(el, e) {
       return render(true);
     }
     case 'ui-toggle':
+      // hide_buy is stored as "hidden", and unset means hidden too in this fork (opt-in), so its
+      // switch flips the effective state sponsLocalOff() instead of the raw stored value.
+      if (el.dataset.k === 'hide_buy') return saveUi({ hide_buy: !sponsLocalOff() });
       return saveUi({ [el.dataset.k]: !(S.settings.ui || {})[el.dataset.k] });
     // Easy Setup in Settings, for new games (stored the other way round, as easy_skip_all). Turning
     // it off asks first: it's how the launcher sets games up. Games already installed keep their

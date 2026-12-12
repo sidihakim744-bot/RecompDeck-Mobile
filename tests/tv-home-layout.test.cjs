@@ -132,7 +132,7 @@ test('An info box for players with no ROM folder hides once one is added', () =>
 });
 
 test('A banner from the list is a tile A opens, counted like the desktop\'s', () => {
-  const html = page({ v: 1, items: [{ k: 'banner', id: 1, slot: 'app_home', sp: { id: 9, img: '/media/sponsors/a.png', alt: 'Ad', house: false } }], hide: ALL });
+  const html = page({ v: 1, items: [{ k: 'banner', id: 1, slot: 'app_home', sp: { id: 9, img: '/media/sponsors/a.png', alt: 'Ad', house: false } }], hide: ALL }, 'mine', { settings: { ui: { hide_buy: false } } });
   assert.match(html, /data-f data-key="hbn:9" data-tvact="spgo" data-id="9" data-sp="9"/);
   assert.match(html, /src="https:\/\/site\/media\/sponsors\/a.png"/);
 });
