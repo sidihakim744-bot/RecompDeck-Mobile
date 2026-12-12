@@ -1,5 +1,5 @@
 // The fork's About screens and the phone Settings sections it was missing: Download sources
-// (list, add by URL, on/off, remove), Game accounts (Steam by API key, GOG by sign-in code, Epic store link),
+// (list, add by URL, on/off, remove), Game accounts (Steam by API key, GOG and Epic by sign-in code),
 // and the catalog address / refresh, download limit, Data Saver and FPS Overlay fields.
 // Everything here draws or taps the real functions out of app.js and phone.js in a vm, with the
 // core answers as fixtures, like tests/game-accounts.test.cjs draws the desktop card.
@@ -143,7 +143,7 @@ test('phone Settings carries Download sources, game accounts, catalog fields, do
   assert.match(html, /data-sub="sources"/);
   assert.match(html, /data-sw="srcdl"/);
   assert.match(html, /4 games/);
-  // Game accounts (optional): Steam fields and the Epic/GOG store links, no game actions yet.
+  // Game accounts (optional): Steam fields and the Epic/GOG sign-in fields, no game actions yet.
   assert.match(html, /data-key="gacc"/);
   assert.match(html, /<h3>Game accounts \(optional\)<\/h3>/);
   assert.match(html, /id="ph-steam-key" type="password"/);
@@ -367,6 +367,82 @@ test('the phone\'s GOG sign-in row opens GOG\'s official sign-in page', async ()
   assert.equal(calls.invoke.length, 1);
   assert.equal(calls.invoke[0][0], 'open_url');
   assert.match(calls.invoke[0][1].url, /^https:\/\/auth\.gog\.com\/auth\?client_id=/);
+});
+
+const epicOwned = [
+  { id: 'ue:cat1', name: 'Alpha Quest' },
+  { id: 'ue:cat2', name: 'Beta Quest' },
+];
+
+test('phone Settings shows the experimental Epic sign-in and code field, with no games actions until connected', () => {
+  const { c, calls } = phoneCtx();
+  const html = c.viewSettings();
+  assert.match(html, /Experimental\. Connect with a code from Epic's official sign-in page/);
+  assert.match(html, /data-act="ph-epic-open">Open Epic Sign-In<\/button>/);
+  assert.match(html, /id="ph-epic-code" type="text" autocomplete="off"/);
+  assert.match(html, /data-act="ph-epic-save">Connect<\/button>/);
+  assert.doesNotMatch(html, /ph-epic-games|ph-epic-disconnect|id="ph-epic-q"|Show My Epic Games/);
+  // The old Epic store link is gone: no store page is offered on its own any more.
+  assert.doesNotMatch(html, /Open Epic Games Store/);
+  assert.deepEqual(calls.invoke, []);
+});
+
+test('with Epic connected and its games loaded, a matched phone row offers its recomp and no copy button, and tapping it opens the recomp', async () => {
+  const { c, S, calls } = phoneCtx();
+  S.epicAccount = { connected: true, account_id: 'acct-1', name: 'Player One' };
+  S.epicGames = epicOwned;
+  S.epicMatches = { 'ue:cat1': [{ id: 'ue:cat1', name: 'Alpha Quest', recomp_id: 'alpha-recomp', recomp_name: 'Alpha Quest Recomp', score: 100, strong: true }] };
+  S.__visibleApps = [{ id: 'alpha-recomp', name: 'Alpha Quest Recomp' }];
+  const html = c.viewSettings();
+  assert.match(html, /Connected to Epic as Player One\./);
+  assert.match(html, /data-act="ph-epic-disconnect"/);
+  assert.match(html, /id="ph-epic-q"/);
+  assert.match(html, /data-act="ph-epic-recomp" data-id="alpha-recomp">Recomp: Alpha Quest Recomp · 100\/100<\/button>/);
+  // No local-copy button for Epic on the phone either, and no Epic download offered.
+  assert.doesNotMatch(html, /epic-copy|Use Your Epic Copy|steam-copy/);
+  assert.equal((html.match(/data-act="ph-epic-recomp"/g) || []).length, 1);
+  await c.act({ dataset: { act: 'ph-epic-recomp', id: 'alpha-recomp' } });
+  assert.deepEqual(calls.opened, ['alpha-recomp']);
+  assert.deepEqual(calls.invoke, []);
+});
+
+test('the phone loads Epic matches separately, so a matching failure leaves the games list standing', async () => {
+  const ok = phoneCtx();
+  ok.S.epicAccount = { connected: true, account_id: 'acct-1', name: 'Player One' };
+  const match = { id: 'ue:cat1', name: 'Alpha Quest', recomp_id: 'alpha-recomp', recomp_name: 'Alpha Quest Recomp', score: 100, strong: true };
+  ok.setNext({ epic_owned: epicOwned, epic_matches: [match] });
+  await ok.c.act({ dataset: { act: 'ph-epic-games' } });
+  assert.deepEqual(plain(ok.calls.invoke.map(([cmd]) => cmd)), ['epic_owned', 'epic_matches']);
+  assert.deepEqual(plain(ok.S.epicGames), plain(epicOwned));
+  assert.deepEqual(plain(ok.S.epicMatches), { 'ue:cat1': [match] });
+  assert.deepEqual(ok.calls.failed, []);
+
+  const bad = phoneCtx();
+  bad.S.epicAccount = { connected: true, account_id: 'acct-1', name: 'Player One' };
+  bad.setNext({ epic_owned: epicOwned, epic_matches: new Error('no matches') });
+  await bad.c.act({ dataset: { act: 'ph-epic-games' } });
+  assert.deepEqual(plain(bad.S.epicGames), plain(epicOwned));
+  assert.deepEqual(plain(bad.S.epicMatches), {});
+  assert.deepEqual(bad.calls.failed, []);
+});
+
+test('tapping Connect on the phone\'s Epic field calls epic_set with the pasted code and keeps the connected state it answered', async () => {
+  const { c, S, calls, inputs, setNext } = phoneCtx();
+  inputs['#ph-epic-code'] = { value: '  {"authorizationCode":"a-code"}  ' };
+  setNext({ epic_set: { connected: true, account_id: 'acct-1', name: 'Player One' } });
+  await c.act({ dataset: { act: 'ph-epic-save' } });
+  assert.deepEqual(plain(calls.invoke), [['epic_set', { code: '{"authorizationCode":"a-code"}' }]]);
+  assert.deepEqual(plain(S.epicAccount), { connected: true, account_id: 'acct-1', name: 'Player One' });
+  assert.equal(S.epicGames, null);
+  assert.deepEqual(plain(calls.toasts), [['Connected to Epic as Player One.', false]]);
+});
+
+test('the phone\'s Epic sign-in row opens Epic\'s official sign-in page', async () => {
+  const { c, calls } = phoneCtx();
+  await c.act({ dataset: { act: 'ph-epic-open' } });
+  assert.equal(calls.invoke.length, 1);
+  assert.equal(calls.invoke[0][0], 'open_url');
+  assert.match(calls.invoke[0][1].url, /^https:\/\/www\.epicgames\.com\/id\/login\?redirectUrl=/);
 });
 
 test('the GPL credit text is in every language file', () => {
