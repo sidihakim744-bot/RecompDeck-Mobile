@@ -9186,8 +9186,16 @@ async function selfUpdate(win) {
   // Android: the install permission first (the phone's gate resuming here, as for a game), so the
   // download only starts once Android's installer is allowed to take the APK.
   if (S.os === 'android' && typeof window !== 'undefined' && window.droidInstallGate && !(await window.droidInstallGate(() => selfUpdate(win)))) {
-    if (win) updWinReset(win);
+    // The gate (phone.js) shows its own sheet inside #phone; this window sits over the phone
+    // layout (phone.css), so the sheet would be unreachable under it. Flag it: updWinGo closes
+    // the window, and the gate's resume call below puts it back once permission is allowed.
+    if (win) { win.dataset.gated = '1'; updWinReset(win); }
     return false;
+  }
+  if (win && win.dataset.gated) {
+    delete win.dataset.gated;
+    document.body.appendChild(win);
+    updWinStart(win, { version: win.dataset.version });
   }
   S.selfUpdating = true;
   const busyMsg = t('Downloading the new RecompDeck…');
@@ -9805,6 +9813,9 @@ function updateStart(v, opts = {}) {
 async function updWinGo(el, v, close) {
   updWinStart(el, v);
   if (await selfUpdate(el)) close();
+  // The install gate refused and its sheet is showing under this window: close the window so
+  // the sheet can be used. The gate's resume (selfUpdate) re-shows the window to download into.
+  else if (el.dataset.gated) close();
 }
 // Update Now pressed: the bar says it's downloading and the button becomes the progress bar.
 function updWinStart(el, v) {

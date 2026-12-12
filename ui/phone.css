@@ -669,6 +669,15 @@ body.phone-on .scrim{z-index:160}
 body.phone-on .modal{max-height:86vh;max-width:calc(100vw - 32px);border-radius:28px}
 body.phone-on .signin-two{grid-template-columns:1fr}
 body.phone-on .signin-qr{display:none}
+/* The update window at launch (app.css, z 90): it is appended to body, a sibling of #phone
+   (z 100), so on the phone it sat under the whole layout and was never seen — only Settings'
+   own check worked. Lift it over the phone, under the toasts (170), as .scrim is lifted to 160
+   above. The siblings are compared under body, so #phone's own stacking context doesn't trap it.
+   It also needs less room than the desktop padding and width leave it on a small screen. */
+body.phone-on .upd-start{z-index:165;padding:16px}
+body.phone-on .upd-win{max-width:calc(100vw - 32px)}
+body.phone-on .uw-bar .btn.link{min-height:48px;padding:6px 14px}
+body.phone-on .uw-auto{min-height:44px}
 
 /* ---------- the system's edges: nothing readable sits under the clock or the camera ---------- */
 /* Solid behind the clock, so text scrolled up never shows under it, then a short fade only 10px tall, so it never covers a heading, the search bar or a button. */
