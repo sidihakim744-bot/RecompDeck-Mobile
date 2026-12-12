@@ -9381,14 +9381,21 @@ function steamRemoveRow(row) {
 }
 
 // Settings → Download sources → Game accounts (optional). Steam connects only with the player's
-// own API key and SteamID64 (never a Steam password); Epic and GOG are store links, with no
-// sign-in asked for here. Rendering asks the core for nothing: the connected state is known only
-// from steam_set's answer in this session, so opening Settings makes no steam_* call at all, and
-// a missing or failed answer elsewhere is an empty state, never a broken Settings page.
+// own API key and SteamID64 (never a Steam password); GOG connects experimentally with a code
+// from its own sign-in page (never a password either); Epic is a store link. Rendering asks
+// the core for nothing: each connected state is known only from that store's set answer in
+// this session, so opening Settings makes no steam_* or gog_* call at all, and a missing or
+// failed answer elsewhere is an empty state, never a broken Settings page.
+// GOG's official sign-in page: after signing in there the player lands back on the redirect
+// address carrying the one-time code this page asks them to paste.
+const GOG_LOGIN_URL = 'https://auth.gog.com/auth?client_id=46899977096215655&redirect_uri=https%3A%2F%2Fembed.gog.com%2Fon_login_success%3Forigin%3Dclient&response_type=code&layout=galaxy';
+// One game's-list filter for both stores: Steam games carry an appid, GOG games an id, and
+// only Steam games carry hours played (missing reads as none, so GOG sorts by name alone).
 function steamGamesFiltered(games, q) {
-  const list = (Array.isArray(games) ? games.slice() : []).filter((g) => g && g.appid != null);
+  const keyOf = (g) => String(g.appid != null ? g.appid : g.id);
+  const list = (Array.isArray(games) ? games.slice() : []).filter((g) => g && (g.appid != null || g.id != null));
   const needle = String(q || '').trim().toLowerCase();
-  const hit = needle ? list.filter((g) => String(g.name || '').toLowerCase().includes(needle) || String(g.appid).includes(needle)) : list;
+  const hit = needle ? list.filter((g) => String(g.name || '').toLowerCase().includes(needle) || keyOf(g).includes(needle)) : list;
   // Most-played first, the name as tie-break, so the list reads the same every time.
   return hit.sort((a, b) => (Number(b.playtime_hours) || 0) - (Number(a.playtime_hours) || 0) || String(a.name || '').localeCompare(String(b.name || '')));
 }
@@ -9423,12 +9430,13 @@ function steamTrailersHtml(r) {
     + (thumbs ? `<div class="acts">${thumbs}</div>` : '') + close;
 }
 
-// The recomp worth offering beside one Steam game, or null when none is: the core's
-// matches for that game, best first, narrowed to the recomps this window would show
-// (visible(), and not a Coming Soon one with nothing to install yet), each game's
-// versions folded to the one its page opens on (verGroup/leadOf, as oneEach does).
-function steamRecompFor(appid, byApp) {
-  const list = byApp && byApp[String(appid)];
+// The recomp worth offering beside one owned game, or null when none is: the core's
+// matches for that game (keyed by its store id — a Steam appid, a GOG product id),
+// best first, narrowed to the recomps this window would show (visible(), and not a
+// Coming Soon one with nothing to install yet), each game's versions folded to the
+// one its page opens on (verGroup/leadOf, as oneEach does).
+function recompForKey(key, byKey) {
+  const list = byKey && byKey[String(key)];
   if (!Array.isArray(list) || !list.length) return null;
   const apps = typeof visible === 'function' ? visible() : typeof all === 'function' ? all() : [];
   const shown = new Map((apps || []).filter((a) => a && a.id && !a.soon).map((a) => [a.id, a]));
@@ -9442,6 +9450,10 @@ function steamRecompFor(appid, byApp) {
     return { match: m, app: lead && !lead.soon && shown.has(lead.id) ? lead : a };
   }
   return null;
+}
+window.recompForKey = recompForKey;
+function steamRecompFor(appid, byApp) {
+  return recompForKey(appid, byApp);
 }
 window.steamRecompFor = steamRecompFor;
 
@@ -9481,12 +9493,41 @@ function gameAccountsGroup(group, row) {
       return row(g.name || appid, tf('{n} hours played', { n: Math.round(Number(g.playtime_hours) || 0) }) + wait, ctl);
     }).join('');
   }
-  // Epic and GOG: a store link only. No identifier, password or session token is asked for here,
-  // because the launcher has no direct connection to either store to use one with.
+  // GOG, experimentally: sign in on GOG's own page, paste the code it lands on, and the
+  // owned games list here with their recomp suggestions. No GOG download is asked for or
+  // offered from it, and no local-copy button either (finding a GOG install on this PC is
+  // not part of this): the recomp's own page and Easy Setup stay the way in.
+  const gogAcc = S.gogAccount || {};
+  const gogConnected = !!gogAcc.connected;
+  let gogBody = row(t('GOG'), t('Experimental. Connect with a code from GOG\'s official sign-in page to list your GOG games here. Unofficial and may stop working without notice. Your password is never asked for.'),
+      `<button type="button" class="btn sm" data-act="gog-open">${esc(t('Open GOG Sign-In'))}</button>`)
+    + row(t('GOG Sign-In Code'), t('Your password is never asked for.'),
+      `<span class="acts"><input class="field sm" id="gog-code" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(t('GOG Code or Sign-In Address'))}" aria-label="${esc(t('GOG Code or Sign-In Address'))}"><button type="button" class="btn sm main" data-act="gog-save">${esc(t('Connect'))}</button></span>`);
+  if (gogConnected) {
+    const loading = !!S.gogGamesBusy;
+    const showBtn = S.gogGames == null ? `<button type="button" class="btn sm" data-act="gog-games"${loading ? ' disabled' : ''}>${esc(loading ? t('Loading your GOG games…') : t('Show My GOG Games'))}</button>` : '';
+    gogBody += row(t('GOG Account'), tf('Connected as {id}.', { id: gogAcc.user_id || '' }),
+      `<span class="set-ctl2">${showBtn}<button type="button" class="btn sm" data-act="gog-disconnect">${esc(t('Disconnect'))}</button></span>`);
+  }
+  if (gogConnected && Array.isArray(S.gogGames)) {
+    const games = steamGamesFiltered(S.gogGames, S.gogGamesQ);
+    gogBody += row(t('My GOG Games'), tf('{n} games', { n: games.length }),
+      `<input class="field sm" id="gog-games-q" type="search" autocomplete="off" spellcheck="false" placeholder="${esc(t('Filter Your GOG Games'))}" aria-label="${esc(t('Filter Your GOG Games'))}" value="${esc(S.gogGamesQ || '')}">`);
+    if (!S.gogGames.length) gogBody += row(t('My GOG Games'), t('No games in your GOG library came back.'), '');
+    else if (!games.length) gogBody += row(t('My GOG Games'), t('No game matches your filter.'), '');
+    else gogBody += games.map((g) => {
+      const gid = String(g.id);
+      const gm = typeof recompForKey === 'function' ? recompForKey(gid, S.gogMatches) : null;
+      const recompCtl = gm ? `<button type="button" class="btn sm" data-act="open" data-id="${esc(gm.app.id)}">${esc(tf('Recomp: {name} · {score}/100', { name: (gm.app && gm.app.name) || gm.match.recomp_name || '', score: Number(gm.match.score) || 0 }))}</button>` : '';
+      const ctl = recompCtl ? `<span class="acts">${recompCtl}</span>` : '';
+      return row(g.name || gid, '', ctl);
+    }).join('');
+  }
+  // Epic: a store link only. No identifier, password or session token is asked for here,
+  // because the launcher has no direct connection to that store to use one with.
   const storeLine = t('Connect in the store to download your games in their launcher. No password or sign-in token is asked for here.');
-  return group(t('Game accounts (optional)'), steamBody
-    + row(t('Epic Games Store'), storeLine, `<button type="button" class="btn sm" data-act="epic-open">${esc(t('Open Epic Games Store'))}</button>`)
-    + row(t('GOG'), storeLine, `<button type="button" class="btn sm" data-act="gog-open">${esc(t('Open GOG'))}</button>`));
+  return group(t('Game accounts (optional)'), steamBody + gogBody
+    + row(t('Epic Games Store'), storeLine, `<button type="button" class="btn sm" data-act="epic-open">${esc(t('Open Epic Games Store'))}</button>`));
 }
 
 // Asks first: on the desktop with a box for the launcher's own entry; in Big Picture, which has no
@@ -11256,11 +11297,54 @@ async function act(el, e) {
       } catch (err) { fail(err); }
       return;
     }
-    // Game accounts (optional): Steam by the player's own key, Epic and GOG as store links.
-    // Failures go through fail() and leave the empty state standing; the key is never shown.
+    // Game accounts (optional): Steam by the player's own key, GOG experimentally by a
+    // sign-in code, Epic as a store link. Failures go through fail() and leave the empty
+    // state standing; neither the Steam key nor a GOG code is ever shown back.
     case 'steam-apikey': return invoke('open_url', { url: 'https://steamcommunity.com/dev/apikey' }).catch(fail);
     case 'epic-open': return invoke('open_url', { url: 'https://store.epicgames.com/' }).catch(fail);
-    case 'gog-open': return invoke('open_url', { url: 'https://www.gog.com' }).catch(fail);
+    case 'gog-open': return invoke('open_url', { url: GOG_LOGIN_URL }).catch(fail);
+    case 'gog-save': {
+      const codeEl = document.getElementById('gog-code');
+      try {
+        const r = await invoke('gog_set', { code: codeEl ? codeEl.value.trim() : '' }) || {};
+        S.gogAccount = { connected: !!r.connected, user_id: r.user_id || '' };
+        S.gogGames = null; S.gogGamesQ = ''; S.gogMatches = {};
+        toast(r.connected ? tf('Connected to GOG as {id}.', { id: r.user_id || '' }) : t('GOG isn\'t connected. Paste the code from the sign-in page and try again.'), !r.connected);
+        if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
+      } catch (err) { fail(err); }
+      return;
+    }
+    case 'gog-disconnect': {
+      try {
+        await invoke('gog_disconnect');
+        S.gogAccount = { connected: false, user_id: '' };
+        S.gogGames = null; S.gogGamesQ = ''; S.gogMatches = {};
+        toast(t('GOG disconnected.'));
+        if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
+      } catch (err) { fail(err); }
+      return;
+    }
+    case 'gog-games': {
+      if (S.gogGamesBusy) return;
+      S.gogGamesBusy = true;
+      if (S.view === 'settings') setSection('sources', false);
+      try {
+        const r = await invoke('gog_owned');
+        S.gogGames = Array.isArray(r) ? r : [];
+        // Which of these games have a recomp, by name: a suggestion to confirm on the
+        // recomp's own page, never a setup on its own. Failing here leaves the list
+        // itself exactly as it was, just without the recomp lines.
+        try {
+          const ms = await invoke('gog_matches');
+          const byId = {};
+          if (Array.isArray(ms)) for (const m of ms) { const k = String(m && m.id); if (k === 'undefined' || k === 'null') continue; (byId[k] = byId[k] || []).push(m); }
+          S.gogMatches = byId;
+        } catch (e) { S.gogMatches = {}; }
+      } catch (err) { fail(err); }
+      S.gogGamesBusy = false;
+      if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
+      return;
+    }
     case 'steam-save': {
       const keyEl = document.getElementById('steam-key'), idEl = document.getElementById('steam-id');
       try {
@@ -11845,10 +11929,10 @@ let qTimer, tileTimer;
 let steamQTimer;
 document.addEventListener('input', (e) => {
   const id = e.target.id;
-  // The local filter over the player's Steam games: redraws only this section, after a pause,
-  // and the field keeps its place (the section redraw morphs in place).
-  if (id === 'steam-games-q') {
-    S.steamGamesQ = e.target.value;
+  // The local filter over the player's Steam or GOG games: redraws only this section, after
+  // a pause, and the field keeps its place (the section redraw morphs in place).
+  if (id === 'steam-games-q' || id === 'gog-games-q') {
+    if (id === 'steam-games-q') S.steamGamesQ = e.target.value; else S.gogGamesQ = e.target.value;
     clearTimeout(steamQTimer);
     steamQTimer = setTimeout(() => { if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false); }, 120);
     return;

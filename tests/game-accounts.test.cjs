@@ -29,7 +29,7 @@ function context(s) {
   c.verGroup = (a) => (a && a._group) || null;
   c.leadOf = (g, among) => (among && among.length ? among : g.list).find((x) => x.id === g.pick) || (among && among.length ? among : g.list)[0];
   c.byId = (id) => (c.S.__visibleApps || []).find((a) => a.id === id) || null;
-  vm.runInContext(['steamGamesFiltered', 'steamAchievementsHtml', 'steamTrailersHtml', 'steamRecompFor', 'gameAccountsGroup'].map((name) => fn(app, name)).join('\n'), c);
+  vm.runInContext(['steamGamesFiltered', 'steamAchievementsHtml', 'steamTrailersHtml', 'recompForKey', 'steamRecompFor', 'gameAccountsGroup'].map((name) => fn(app, name)).join('\n'), c);
   return c;
 }
 
@@ -51,20 +51,101 @@ test('disconnected, the Steam card has its fields and key link, and no game acti
   assert.doesNotMatch(html, /steam-play|steam-install|steam-trailers|steam-achievements|steam-games|steam-disconnect/);
 });
 
-test('opening the card makes no steam_* call at all', () => {
+test('opening the card makes no steam_* or gog_* call at all', () => {
   const c = context({});
   c.gameAccountsGroup(c.group, c.row);
   c.gameAccountsGroup(c.group, c.row);
   assert.deepEqual(c.calls, []);
 });
 
-test('Epic and GOG are store links, with no field to sign in with', () => {
+test('Epic stays a store link, with no field to sign in with', () => {
   const c = context({});
   const html = c.gameAccountsGroup(c.group, c.row);
   assert.match(html, /data-act="epic-open">Open Epic Games Store<\/button>/);
-  assert.match(html, /data-act="gog-open">Open GOG<\/button>/);
   assert.match(html, /Connect in the store to download your games in their launcher\. No password or sign-in token is asked for here\./);
-  assert.doesNotMatch(html, /id="(epic|gog)/);
+  assert.doesNotMatch(html, /id="epic/);
+});
+
+test('disconnected, the GOG card has its sign-in page button and code field, and no game actions', () => {
+  const c = context({});
+  const html = c.gameAccountsGroup(c.group, c.row);
+  assert.match(html, /Experimental\. Connect with a code from GOG's official sign-in page to list your GOG games here\. Unofficial and may stop working without notice\. Your password is never asked for\./);
+  assert.match(html, /data-act="gog-open">Open GOG Sign-In<\/button>/);
+  assert.match(html, /id="gog-code" type="text" autocomplete="off"/);
+  assert.match(html, /data-act="gog-save">Connect<\/button>/);
+  assert.match(html, /Your password is never asked for\./);
+  assert.doesNotMatch(html, /gog-games|gog-disconnect|id="gog-games-q"/);
+  assert.doesNotMatch(html, /data-act="open"/);
+});
+
+test('connected, the GOG card shows its user and offers the games list, without games yet', () => {
+  const c = context({ gogAccount: { connected: true, user_id: '12345' } });
+  const html = c.gameAccountsGroup(c.group, c.row);
+  assert.match(html, /Connected as 12345\./);
+  assert.match(html, /data-act="gog-games">Show My GOG Games<\/button>/);
+  assert.match(html, /data-act="gog-disconnect">Disconnect<\/button>/);
+  assert.doesNotMatch(html, /id="gog-games-q"/);
+});
+
+const gogOwned = [
+  { id: '222', name: 'Beta Quest' },
+  { id: '111', name: 'Alpha Quest' },
+  { id: '333', name: '333' },
+];
+
+test('the same filter sorts GOG games by name and matches their product id', () => {
+  const c = context({});
+  // No hours played on GOG games: the name decides, and the untitled game's id-as-name sorts first.
+  assert.deepEqual(c.steamGamesFiltered(gogOwned, '').map((g) => g.id), ['333', '111', '222']);
+  assert.deepEqual(c.steamGamesFiltered(gogOwned, 'alpha').map((g) => g.id), ['111']);
+  assert.deepEqual(c.steamGamesFiltered(gogOwned, '222').map((g) => g.id), ['222']);
+  assert.equal(c.steamGamesFiltered(gogOwned, 'zelda').length, 0);
+});
+
+test('with GOG games loaded, a matched game offers its recomp and no copy button, filtered locally', () => {
+  const recomp = { id: 'alpha-recomp', name: 'Alpha Quest Recomp' };
+  const c = context({
+    gogAccount: { connected: true, user_id: '12345' },
+    gogGames: gogOwned,
+    gogMatches: { 111: [{ id: '111', name: 'Alpha Quest', recomp_id: 'alpha-recomp', recomp_name: 'Alpha Quest Recomp', score: 100, strong: true, field: 'game', query: 'Alpha Quest' }] },
+    __visibleApps: [recomp],
+  });
+  const html = c.gameAccountsGroup(c.group, c.row);
+  assert.match(html, /id="gog-games-q"/);
+  assert.match(html, /data-act="open" data-id="alpha-recomp">Recomp: Alpha Quest Recomp · 100\/100<\/button>/);
+  // No local-copy button for GOG: finding a GOG install is not offered from here.
+  assert.doesNotMatch(html, /gog-copy|Use Your GOG Copy|steam-copy/);
+  // Beta Quest and the untitled 333 have no match: no recomp button on their rows.
+  assert.equal((html.match(/data-act="open"/g) || []).length, 1);
+  assert.equal(c.recompForKey('222', c.S.gogMatches), null);
+  assert.equal(c.recompForKey('111', null), null);
+  // The filter narrows the list locally.
+  const filtered = context({
+    gogAccount: { connected: true, user_id: '12345' },
+    gogGames: gogOwned,
+    gogGamesQ: 'beta',
+    __visibleApps: [recomp],
+  });
+  const fhtml = filtered.gameAccountsGroup(filtered.group, filtered.row);
+  assert.match(fhtml, /Beta Quest/);
+  assert.doesNotMatch(fhtml, /Alpha Quest/);
+});
+
+test('after a GOG disconnect, the card is back to its sign-in fields and no games', () => {
+  const c = context({
+    gogAccount: { connected: true, user_id: '12345' },
+    gogGames: gogOwned,
+    gogMatches: {},
+  });
+  assert.match(c.gameAccountsGroup(c.group, c.row), /Show My GOG Games|Alpha Quest/);
+  // The reset the disconnect action makes to the session state.
+  c.S.gogAccount = { connected: false, user_id: '' };
+  c.S.gogGames = null; c.S.gogGamesQ = ''; c.S.gogMatches = {};
+  const html = c.gameAccountsGroup(c.group, c.row);
+  assert.match(html, /id="gog-code" type="text"/);
+  assert.match(html, /data-act="gog-open">Open GOG Sign-In<\/button>/);
+  assert.doesNotMatch(html, /gog-games|gog-disconnect|Alpha Quest/);
+  assert.deepEqual(c.calls, []);
 });
 
 test('connected, the card shows the SteamID and offers the games list, without Play yet', () => {
