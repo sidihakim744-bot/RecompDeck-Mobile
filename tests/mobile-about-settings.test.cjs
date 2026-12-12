@@ -1,5 +1,5 @@
 // The fork's About screens and the phone Settings sections it was missing: Download sources
-// (list, add by URL, on/off, remove), Game accounts (Steam by API key, Epic/GOG store links),
+// (list, add by URL, on/off, remove), Game accounts (Steam by API key, GOG by sign-in code, Epic store link),
 // and the catalog address / refresh, download limit, Data Saver and FPS Overlay fields.
 // Everything here draws or taps the real functions out of app.js and phone.js in a vm, with the
 // core answers as fixtures, like tests/game-accounts.test.cjs draws the desktop card.
@@ -122,7 +122,7 @@ function phoneCtx() {
   c.window = c;
   // The desktop's own helpers the phone reuses, out of app.js for real.
   vm.runInContext(app.match(/^const DEFAULT_CATALOG_URL = '[^']+';/m)[0], c);
-  vm.runInContext(['catalogTtlFromUi', 'steamGamesFiltered', 'steamAchievementsHtml', 'steamTrailersHtml', 'steamRecompFor'].map((n) => fn(app, n)).join('\n'), c);
+  vm.runInContext(['catalogTtlFromUi', 'steamGamesFiltered', 'steamAchievementsHtml', 'steamTrailersHtml', 'recompForKey', 'steamRecompFor'].map((n) => fn(app, n)).join('\n'), c);
   // The phone's sources and game-account pieces, then its Settings page and tap handler.
   vm.runInContext(span(phone, '  function sourcesWant() {', '  function viewSettings() {'), c);
   vm.runInContext(span(phone, '  function viewSettings() {', '  // Achievements as a tab of its own'), c);
@@ -293,6 +293,80 @@ test('the phone\'s About repository row opens this fork\'s repository, and a Ste
   assert.match(calls.sheet, /<video controls[^>]*src="https:\/\/example\.com\/a\.mp4"/);
   assert.match(calls.sheet, /data-close="1"/);
   assert.doesNotMatch(calls.sheet, /data-x="no"/);
+});
+
+const gogOwned = [
+  { id: '111', name: 'Alpha Quest' },
+  { id: '222', name: 'Beta Quest' },
+];
+
+test('phone Settings shows the experimental GOG sign-in and code field, with no games actions until connected', () => {
+  const { c, calls } = phoneCtx();
+  const html = c.viewSettings();
+  assert.match(html, /Experimental\. Connect with a code from GOG's official sign-in page/);
+  assert.match(html, /data-act="ph-gog-open">Open GOG Sign-In<\/button>/);
+  assert.match(html, /id="ph-gog-code" type="text" autocomplete="off"/);
+  assert.match(html, /data-act="ph-gog-save">Connect<\/button>/);
+  assert.doesNotMatch(html, /ph-gog-games|ph-gog-disconnect|id="ph-gog-q"|Show My GOG Games/);
+  assert.deepEqual(calls.invoke, []);
+});
+
+test('with GOG connected and its games loaded, a matched phone row offers its recomp and no copy button, and tapping it opens the recomp', async () => {
+  const { c, S, calls } = phoneCtx();
+  S.gogAccount = { connected: true, user_id: '12345' };
+  S.gogGames = gogOwned;
+  S.gogMatches = { 111: [{ id: '111', name: 'Alpha Quest', recomp_id: 'alpha-recomp', recomp_name: 'Alpha Quest Recomp', score: 100, strong: true }] };
+  S.__visibleApps = [{ id: 'alpha-recomp', name: 'Alpha Quest Recomp' }];
+  const html = c.viewSettings();
+  assert.match(html, /Connected as 12345\./);
+  assert.match(html, /data-act="ph-gog-disconnect"/);
+  assert.match(html, /id="ph-gog-q"/);
+  assert.match(html, /data-act="ph-gog-recomp" data-id="alpha-recomp">Recomp: Alpha Quest Recomp · 100\/100<\/button>/);
+  // No local-copy button for GOG on the phone either.
+  assert.doesNotMatch(html, /gog-copy|Use Your GOG Copy|steam-copy/);
+  assert.equal((html.match(/data-act="ph-gog-recomp"/g) || []).length, 1);
+  await c.act({ dataset: { act: 'ph-gog-recomp', id: 'alpha-recomp' } });
+  assert.deepEqual(calls.opened, ['alpha-recomp']);
+  assert.deepEqual(calls.invoke, []);
+});
+
+test('the phone loads GOG matches separately, so a matching failure leaves the games list standing', async () => {
+  const ok = phoneCtx();
+  ok.S.gogAccount = { connected: true, user_id: '12345' };
+  const match = { id: '111', name: 'Alpha Quest', recomp_id: 'alpha-recomp', recomp_name: 'Alpha Quest Recomp', score: 100, strong: true };
+  ok.setNext({ gog_owned: gogOwned, gog_matches: [match] });
+  await ok.c.act({ dataset: { act: 'ph-gog-games' } });
+  assert.deepEqual(plain(ok.calls.invoke.map(([cmd]) => cmd)), ['gog_owned', 'gog_matches']);
+  assert.deepEqual(plain(ok.S.gogGames), plain(gogOwned));
+  assert.deepEqual(plain(ok.S.gogMatches), { 111: [match] });
+  assert.deepEqual(ok.calls.failed, []);
+
+  const bad = phoneCtx();
+  bad.S.gogAccount = { connected: true, user_id: '12345' };
+  bad.setNext({ gog_owned: gogOwned, gog_matches: new Error('no matches') });
+  await bad.c.act({ dataset: { act: 'ph-gog-games' } });
+  assert.deepEqual(plain(bad.S.gogGames), plain(gogOwned));
+  assert.deepEqual(plain(bad.S.gogMatches), {});
+  assert.deepEqual(bad.calls.failed, []);
+});
+
+test('tapping Connect on the phone\'s GOG field calls gog_set with the pasted code and keeps the connected state it answered', async () => {
+  const { c, S, calls, inputs, setNext } = phoneCtx();
+  inputs['#ph-gog-code'] = { value: '  a-code  ' };
+  setNext({ gog_set: { connected: true, user_id: '12345' } });
+  await c.act({ dataset: { act: 'ph-gog-save' } });
+  assert.deepEqual(plain(calls.invoke), [['gog_set', { code: 'a-code' }]]);
+  assert.deepEqual(plain(S.gogAccount), { connected: true, user_id: '12345' });
+  assert.equal(S.gogGames, null);
+  assert.deepEqual(plain(calls.toasts), [['Connected to GOG as 12345.', false]]);
+});
+
+test('the phone\'s GOG sign-in row opens GOG\'s official sign-in page', async () => {
+  const { c, calls } = phoneCtx();
+  await c.act({ dataset: { act: 'ph-gog-open' } });
+  assert.equal(calls.invoke.length, 1);
+  assert.equal(calls.invoke[0][0], 'open_url');
+  assert.match(calls.invoke[0][1].url, /^https:\/\/auth\.gog\.com\/auth\?client_id=/);
 });
 
 test('the GPL credit text is in every language file', () => {

@@ -884,6 +884,21 @@
         + `<div class="ph-row ph-steamacts">${recomp}${btn('ph-steam-play', t('Play'), appid)}${btn('ph-steam-install', t('Install via Steam'), appid)}${btn('ph-steam-trailers', t('Trailers'), appid, g.name)}${btn('ph-steam-achievements', t('Achievements'), appid, g.name)}</div>`;
     }).join('');
   }
+  function gogPhoneRows() {
+    const games = typeof steamGamesFiltered === 'function' ? steamGamesFiltered(S.gogGames, S.gogGamesQ) : (S.gogGames || []);
+    const st = (sub) => `<div class="ph-srow"><div class="t"><b>${esc(t('My GOG Games'))}</b><span>${esc(sub)}</span></div></div>`;
+    if (!(S.gogGames || []).length) return st(t('No games in your GOG library came back.'));
+    if (!games.length) return st(t('No game matches your filter.'));
+    return games.map((g) => {
+      const gid = String(g.id);
+      // The matched recomp, through the same helper the desktop uses, opening its own page
+      // here. No local-copy button beside it: a GOG install on this phone is not looked for.
+      const gm = typeof recompForKey === 'function' ? recompForKey(gid, S.gogMatches) : typeof steamRecompFor === 'function' ? steamRecompFor(gid, S.gogMatches) : null;
+      const recomp = gm ? `<button type="button" class="ph-btn sec sm ph-press" data-act="ph-gog-recomp" data-id="${esc(gm.app.id)}">${esc(tf('Recomp: {name} · {score}/100', { name: (gm.app && gm.app.name) || gm.match.recomp_name || '', score: Number(gm.match.score) || 0 }))}</button>` : '';
+      return `<div class="ph-srow" data-key="gog:${esc(gid)}"><div class="t"><b dir="auto">${esc(g.name || gid)}</b></div></div>`
+        + (recomp ? `<div class="ph-row ph-steamacts">${recomp}</div>` : '');
+    }).join('');
+  }
   function steamPanelHTML() {
     const acc = S.steamAccount || {}, connected = !!acc.connected;
     const row = (title, sub, right) => `<div class="ph-srow"><div class="t"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div>${right || ''}</div>`;
@@ -900,10 +915,25 @@
         + `<div class="ph-devin"><input id="ph-steam-q" type="search" autocomplete="off" spellcheck="false" placeholder="${esc(t('Filter Your Steam Games'))}" aria-label="${esc(t('Filter Your Steam Games'))}" value="${esc(S.steamGamesQ || '')}"></div>`
         + `<div id="ph-steamlist">${steamPhoneRows()}</div>`;
     }
-    // Epic and GOG: a store link only, as on the desktop. No sign-in is asked for here.
+    // GOG, experimentally and parallel to Steam above: sign in on GOG's own page, paste the
+    // code it lands on, and the owned games list here with their recomp suggestions. The
+    // state is session-only, as on the desktop: rendering asks the core for nothing.
+    const gacc = S.gogAccount || {}, gconnected = !!gacc.connected;
+    h += row(t('GOG'), t('Experimental. Connect with a code from GOG\'s official sign-in page to list your GOG games here. Unofficial and may stop working without notice. Your password is never asked for.'), btn('ph-gog-open', t('Open GOG Sign-In')))
+      + row(t('GOG Sign-In Code'), t('Your password is never asked for.'), '')
+      + `<div class="ph-devin"><input id="ph-gog-code" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(t('GOG Code or Sign-In Address'))}" aria-label="${esc(t('GOG Code or Sign-In Address'))}"><button type="button" class="ph-btn sec ph-press" data-act="ph-gog-save">${esc(t('Connect'))}</button></div>`;
+    if (gconnected) {
+      const gshow = Array.isArray(S.gogGames) ? '' : btn('ph-gog-games', S.gogGamesBusy ? t('Loading your GOG games…') : t('Show My GOG Games'));
+      h += row(t('GOG Account'), tf('Connected as {id}.', { id: gacc.user_id || '' }), `<span class="ph-row" style="gap:8px">${gshow}${btn('ph-gog-disconnect', t('Disconnect'))}</span>`);
+    }
+    if (gconnected && Array.isArray(S.gogGames)) {
+      h += row(t('My GOG Games'), tf('{n} games', { n: S.gogGames.length }), '')
+        + `<div class="ph-devin"><input id="ph-gog-q" type="search" autocomplete="off" spellcheck="false" placeholder="${esc(t('Filter Your GOG Games'))}" aria-label="${esc(t('Filter Your GOG Games'))}" value="${esc(S.gogGamesQ || '')}"></div>`
+        + `<div id="ph-goglist">${gogPhoneRows()}</div>`;
+    }
+    // Epic: a store link only, as on the desktop. No sign-in is asked for here.
     const store = t('Connect in the store to download your games in their launcher. No password or sign-in token is asked for here.');
-    h += row(t('Epic Games Store'), store, btn('ph-epic-open', t('Open Epic Games Store')))
-      + row(t('GOG'), store, btn('ph-gog-open', t('Open GOG')));
+    h += row(t('Epic Games Store'), store, btn('ph-epic-open', t('Open Epic Games Store')));
     return h;
   }
   // A Steam game's achievements in a sheet, through the desktop's own view (app.js): its Close
@@ -2572,10 +2602,54 @@
         } catch (err) { return fail(err); }
         return refresh();
       }
-      // Game accounts (optional): Steam by the player's own key, Epic and GOG as store links.
+      // Game accounts (optional): Steam by the player's own key, GOG experimentally by a
+      // sign-in code, Epic as a store link. Neither the Steam key nor a GOG code is shown back.
       case 'ph-steam-apikey': return invoke('open_url', { url: 'https://steamcommunity.com/dev/apikey' }).catch(fail);
       case 'ph-epic-open': return invoke('open_url', { url: 'https://store.epicgames.com/' }).catch(fail);
-      case 'ph-gog-open': return invoke('open_url', { url: 'https://www.gog.com' }).catch(fail);
+      case 'ph-gog-open': return invoke('open_url', { url: typeof GOG_LOGIN_URL === 'string' ? GOG_LOGIN_URL : 'https://auth.gog.com/auth?client_id=46899977096215655&redirect_uri=https%3A%2F%2Fembed.gog.com%2Fon_login_success%3Forigin%3Dclient&response_type=code&layout=galaxy' }).catch(fail);
+      case 'ph-gog-save': {
+        const code = ((root.querySelector('#ph-gog-code') || {}).value || '').trim();
+        try {
+          const r = await invoke('gog_set', { code }) || {};
+          S.gogAccount = { connected: !!r.connected, user_id: r.user_id || '' };
+          S.gogGames = null; S.gogGamesQ = ''; S.gogMatches = {};
+          toast(r.connected ? tf('Connected to GOG as {id}.', { id: r.user_id || '' }) : t("GOG isn't connected. Paste the code from the sign-in page and try again."), !r.connected);
+        } catch (err) { return fail(err); }
+        return refresh();
+      }
+      case 'ph-gog-disconnect': {
+        try {
+          await invoke('gog_disconnect');
+          S.gogAccount = { connected: false, user_id: '' };
+          S.gogGames = null; S.gogGamesQ = ''; S.gogMatches = {};
+          toast(t('GOG disconnected.'));
+        } catch (err) { return fail(err); }
+        return refresh();
+      }
+      case 'ph-gog-games': {
+        if (S.gogGamesBusy) return;
+        S.gogGamesBusy = true;
+        refresh();
+        try {
+          const r = await invoke('gog_owned');
+          S.gogGames = Array.isArray(r) ? r : [];
+          // Which of these games have a recomp, by name, as on the desktop: failing here
+          // leaves the list itself exactly as it was, just without the recomp buttons.
+          try {
+            const ms = await invoke('gog_matches');
+            const byId = {};
+            if (Array.isArray(ms)) for (const m of ms) { const k = String(m && m.id); if (k === 'undefined' || k === 'null') continue; (byId[k] = byId[k] || []).push(m); }
+            S.gogMatches = byId;
+          } catch (e) { S.gogMatches = {}; }
+        } catch (err) { fail(err); }
+        S.gogGamesBusy = false;
+        return refresh();
+      }
+      case 'ph-gog-recomp': {
+        const id = String(b.dataset.id || '');
+        if (!id) return;
+        return openGame(id, b);
+      }
       case 'ph-steam-save': {
         const key = ((root.querySelector('#ph-steam-key') || {}).value || '').trim();
         const sid = ((root.querySelector('#ph-steam-id') || {}).value || '').trim();
@@ -2892,6 +2966,7 @@
     if (e.target.id === 'ph-q') $('#ph-sores', el.so).innerHTML = searchResults(e.target.value);
     // The Steam games filter narrows only their list, so the field keeps the finger's focus.
     if (e.target.id === 'ph-steam-q') { S.steamGamesQ = e.target.value; const box = $('#ph-steamlist', root); if (box) paint(box, steamPhoneRows()); }
+    if (e.target.id === 'ph-gog-q') { S.gogGamesQ = e.target.value; const box = $('#ph-goglist', root); if (box) paint(box, gogPhoneRows()); }
     if (e.target.id === 'steam-ach-q' && P.steamAch) { P.steamAch.q = e.target.value; const y = el.sheet.scrollTop; paint(el.sheet, '<div class="ph-grab"></div>' + steamAchSheetHTML()); el.sheet.scrollTop = y; }
     if (e.target.classList.contains('ph-rvta')) rvCheck();
     // Big Picture's Catalog narrows as the player types.
