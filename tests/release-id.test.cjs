@@ -11,18 +11,33 @@ function run(tag, { published = {}, lists = [[]], tries = '3' } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-id-'));
   fs.writeFileSync(path.join(dir, 'lists.json'), JSON.stringify(lists));
   fs.writeFileSync(path.join(dir, 'published.json'), JSON.stringify(published));
-  fs.writeFileSync(path.join(dir, 'gh'), `#!/usr/bin/env bash
-dir="${dir}"
-url="$2"; jqf="$4"
-case "$url" in
-  */releases/tags/*)
-    t="\${url##*/}"
-    id=$(jq -r --arg t "$t" '.[$t] // empty' "$dir/published.json")
-    if [ -n "$id" ]; then echo "$id"; else echo '{"message":"Not Found","status":"404"}'; exit 1; fi ;;
-  */releases\\?per_page=*)
-    n=$(cat "$dir/calls" 2>/dev/null || echo 0); echo $((n + 1)) > "$dir/calls"
-    jq -c --argjson n "$n" '.[[$n, length - 1] | min]' "$dir/lists.json" | jq -r "$jqf" ;;
-esac
+  // The stand-in implements the two gh api forms release-id.sh uses directly, in node, so the
+  // test needs no jq: a tag lookup in published.json, and the n-th list answer in lists.json
+  // (the calls counter is kept), filtered to the tag the --jq filter names, newest first.
+  fs.writeFileSync(path.join(dir, 'gh'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const dir = '${dir}';
+const url = process.argv[3] || '';
+const filter = process.argv[5] || '';
+const read = (name) => JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
+const tagPath = '/releases/tags/';
+if (url.includes(tagPath)) {
+  const tag = url.slice(url.indexOf(tagPath) + tagPath.length);
+  const id = read('published.json')[tag];
+  if (id != null) console.log(id);
+  else { console.log('{"message":"Not Found","status":"404"}'); process.exit(1); }
+} else if (url.includes('/releases?per_page=')) {
+  const callsPath = path.join(dir, 'calls');
+  const n = fs.existsSync(callsPath) ? Number(fs.readFileSync(callsPath, 'utf8')) || 0 : 0;
+  fs.writeFileSync(callsPath, String(n + 1));
+  const lists = read('lists.json');
+  const list = lists[Math.min(n, lists.length - 1)] || [];
+  const m = filter.match(/tag_name == "([^"]+)"/);
+  const tag = m ? m[1] : '';
+  const hits = list.filter((r) => r.tag_name === tag).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  if (hits.length) console.log(hits[hits.length - 1].id);
+} else process.exit(1);
 `, { mode: 0o755 });
   const result = spawnSync('bash', [path.join(__dirname, '../tools/release-id.sh'), tag, tries], {
     encoding: 'utf8',
