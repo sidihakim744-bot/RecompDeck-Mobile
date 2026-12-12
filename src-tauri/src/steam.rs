@@ -10,6 +10,7 @@
 use crate::{App, Error};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use tauri::State;
 
 type Res<T> = Result<T, Error>;
@@ -277,6 +278,112 @@ fn match_owned(owned: &Value, catalog: &Value, installed: &HashMap<String, Strin
             .then_with(|| a.1["appid"].as_u64().cmp(&b.1["appid"].as_u64()))
     });
     Value::Array(out.into_iter().map(|(_, item)| item).collect())
+}
+
+/// Where a Steam game is installed on this PC, if it is: the answer the recomp's setup
+/// then confirms as its copy (the window only records it as the player's chosen copy).
+/// Read-only: Steam's own library list and the game's manifest, nothing written.
+#[tauri::command]
+pub fn steam_install_dir(appid: u64) -> Res<Value> {
+    let Some(steam) = crate::shortcuts::steam_dir() else {
+        return Err(Error::Msg("Steam isn't installed on this PC.".into()));
+    };
+    match install_dir_under(&steam, appid) {
+        Some(dir) => Ok(json!({"dir": dir.to_string_lossy()})),
+        None => Err(Error::Msg(format!(
+            "Steam game {appid} isn't installed here. Install it in Steam first, then try again."
+        ))),
+    }
+}
+
+/// The install folder of one game under a Steam root, from its manifest, if Steam has
+/// one for it here: `steamapps/common/<installdir>`.
+fn install_dir_in_library(root: &Path, appid: u64) -> Option<PathBuf> {
+    let manifest = root.join("steamapps").join(format!("appmanifest_{appid}.acf"));
+    let name = installdir_of(&std::fs::read_to_string(manifest).ok()?)?;
+    // The manifest names a folder under common/, never a path: anything with a
+    // separator in it (either kind, on every system) is not a folder Steam named.
+    if name.contains('/') || name.contains('\\') || name == "." || name == ".." {
+        return None;
+    }
+    Some(root.join("steamapps").join("common").join(&name))
+}
+
+/// One Steam root's own folder first, then every library Steam lists for this PC
+/// (`libraryfolders.vdf`), for the first whose manifest holds the game.
+fn install_dir_under(steam: &Path, appid: u64) -> Option<PathBuf> {
+    let mut roots = vec![steam.to_path_buf()];
+    let list = steam.join("steamapps").join("libraryfolders.vdf");
+    if let Ok(text) = std::fs::read_to_string(list) {
+        for p in library_paths(&text) {
+            let root = PathBuf::from(p);
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
+    }
+    roots.into_iter().find_map(|r| install_dir_in_library(&r, appid))
+}
+
+/// The strings a VDF file holds, in order, with its escapes folded (`\\` is one
+/// backslash in a Windows path, `\"` a quote inside a name).
+fn vdf_strings(text: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '"' {
+            continue;
+        }
+        let mut s = String::new();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => {
+                    if let Some(next) = chars.next() {
+                        s.push(next);
+                    }
+                }
+                '"' => break,
+                other => s.push(other),
+            }
+        }
+        out.push(s);
+    }
+    out
+}
+
+/// The library folders a `libraryfolders.vdf` lists: each entry's `path` in the
+/// current format, or — in the old one, with no `path` keys — the folder a numeric
+/// key points at.
+fn library_paths(text: &str) -> Vec<String> {
+    let tokens = vdf_strings(text);
+    let mut out: Vec<String> = vec![];
+    fn push(out: &mut Vec<String>, p: &str) {
+        let p = p.trim();
+        if !p.is_empty() && !out.iter().any(|x| x == p) {
+            out.push(p.to_string());
+        }
+    }
+    for pair in tokens.windows(2) {
+        if pair[0].eq_ignore_ascii_case("path") {
+            push(&mut out, &pair[1]);
+        }
+    }
+    if out.is_empty() {
+        for pair in tokens.windows(2) {
+            let key_is_number = !pair[0].is_empty() && pair[0].bytes().all(|b| b.is_ascii_digit());
+            let looks_like_path = pair[1].contains('\\') || pair[1].starts_with('/');
+            if key_is_number && looks_like_path {
+                push(&mut out, &pair[1]);
+            }
+        }
+    }
+    out
+}
+
+/// A manifest's `installdir`: the folder under `steamapps/common` holding the game.
+fn installdir_of(text: &str) -> Option<String> {
+    let tokens = vdf_strings(text);
+    tokens.windows(2).find(|p| p[0].eq_ignore_ascii_case("installdir")).and_then(|p| (!p[1].trim().is_empty()).then(|| p[1].clone()))
 }
 
 /// One game's achievements for the player: how many are unlocked, each with its readable
@@ -657,6 +764,77 @@ mod tests {
         assert!(parse_appdetails(&json!({}), 730).unwrap_err().contains("730"));
         assert!(parse_appdetails(&json!({"730": {"success": false}}), 730).is_err());
         assert!(parse_appdetails(&Value::Null, 730).is_err());
+    }
+
+    #[test]
+    fn library_folders_are_read_from_the_current_vdf_shape() {
+        let text = r#""libraryfolders"
+{
+    "0" { "path" "C:\\Program Files (x86)\\Steam" "apps" { "730" "123" } }
+    "1" { "path" "D:\\SteamLibrary" "apps" { "440" "456" } }
+}"#;
+        assert_eq!(library_paths(text), ["C:\\Program Files (x86)\\Steam", "D:\\SteamLibrary"]);
+    }
+
+    #[test]
+    fn library_folders_are_read_from_the_old_vdf_shape_too() {
+        let text = r#""LibraryFolders" { "1" "E:\\Games\\Steam" "2" "/mnt/data/SteamLibrary" }"#;
+        assert_eq!(library_paths(text), ["E:\\Games\\Steam", "/mnt/data/SteamLibrary"]);
+        assert!(library_paths("").is_empty());
+    }
+
+    #[test]
+    fn an_app_manifest_names_the_install_folder_case_insensitively() {
+        let text = "\"AppState\"\n{\n\t\"appid\"\t\t\"730\"\n\t\"installdir\"\t\t\"Counter-Strike 2\"\n}\n";
+        assert_eq!(installdir_of(text).as_deref(), Some("Counter-Strike 2"));
+        assert_eq!(installdir_of("\"AppState\" { \"name\" \"No folder here\" }"), None);
+    }
+
+    #[test]
+    fn the_install_folder_comes_from_the_library_that_holds_the_game() {
+        let base = std::env::temp_dir().join(format!("recompdeck-steamlib-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let steam = base.join("steam");
+        let other = base.join("other-library");
+        std::fs::create_dir_all(steam.join("steamapps")).unwrap();
+        std::fs::create_dir_all(other.join("steamapps")).unwrap();
+        std::fs::write(
+            other.join("steamapps").join("appmanifest_730.acf"),
+            "\"AppState\" { \"installdir\" \"Counter-Strike 2\" }",
+        )
+        .unwrap();
+        // The game's own root has no manifest for it; the listed library does.
+        assert_eq!(install_dir_in_library(&steam, 730), None);
+        assert_eq!(
+            install_dir_in_library(&other, 730),
+            Some(other.join("steamapps").join("common").join("Counter-Strike 2"))
+        );
+        std::fs::write(
+            steam.join("steamapps").join("libraryfolders.vdf"),
+            format!("\"libraryfolders\" {{ \"0\" {{ \"path\" {:?} }} }}", other.to_string_lossy()),
+        )
+        .unwrap();
+        assert_eq!(
+            install_dir_under(&steam, 730),
+            Some(other.join("steamapps").join("common").join("Counter-Strike 2"))
+        );
+        assert_eq!(install_dir_under(&steam, 440), None);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_manifest_installdir_with_a_path_in_it_is_refused() {
+        let base = std::env::temp_dir().join(format!("recompdeck-steamtrav-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("steam");
+        std::fs::create_dir_all(root.join("steamapps")).unwrap();
+        std::fs::write(
+            root.join("steamapps").join("appmanifest_730.acf"),
+            r#""AppState" { "installdir" "..\\outside" }"#,
+        )
+        .unwrap();
+        assert_eq!(install_dir_in_library(&root, 730), None);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
