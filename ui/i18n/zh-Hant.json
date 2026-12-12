@@ -3541,6 +3541,8 @@
  "Hide the names under game covers.": "隱藏遊戲封面下的名稱。",
  "Installing {v}…": "正在安裝 {v}…",
  "It downloads in your browser. Open the file when it's done and Android installs it over this one. Your games and settings stay.": "它會在瀏覽器中下載。下載完成後開啟檔案，Android 會覆蓋安裝目前版本。你的遊戲和設定都會保留。",
+ "It downloads here, then Android asks you to install it. Your games and settings stay.": "它會在這裡下載，然後 Android 會要求安裝。你的遊戲和設定都會保留。",
+ "Download manually": "手動下載",
  "It's still installed, so nothing changed.": "它仍然裝著，所以什麼都沒變。",
  "Looking…": "正在尋找…",
  "No other recomps found on this phone. Ones the store lists show up here as soon as they're installed.": "這支手機上沒有找到其他重新編譯遊戲。商店列出的遊戲一安裝就會出現在這裡。",

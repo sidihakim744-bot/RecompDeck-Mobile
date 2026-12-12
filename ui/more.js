@@ -20,6 +20,9 @@ T.event.listen('self-update', ({ payload: p }) => {
   const win = $('.upd-start.busy');
   if (win) return p.failed ? updWinReset(win) : updWinProgress(win, p);
   if (p.failed) { if (updBox) updBox.remove(); updBox = null; return; }
+  // On the phone layout the update sheet (phone.js selfUpdGo) shows the download itself; this
+  // desktop modal over it would only get in the way.
+  if (typeof document !== 'undefined' && document.body.classList.contains('phone-on')) return;
   if (!updBox || !updBox.isConnected) {
     updBox = modal(`<div class="upd"><h2>${esc(t('Updating RecompDeck'))}</h2><div class="prog"><div class="track"><i style="width:0%"></i></div></div><p class="muted" data-st>${esc(t('Downloading…'))}</p></div>`, () => {}, t('Updating RecompDeck'));
     if (S.os === 'linux') updBox.dataset.busy = 'true';

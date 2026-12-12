@@ -9183,6 +9183,12 @@ function updateFailedModal(f) {
 // stays busy until it's gone, so Update Now can't start a second one meanwhile.
 async function selfUpdate(win) {
   if (S.selfUpdating) return false;
+  // Android: the install permission first (the phone's gate resuming here, as for a game), so the
+  // download only starts once Android's installer is allowed to take the APK.
+  if (S.os === 'android' && typeof window !== 'undefined' && window.droidInstallGate && !(await window.droidInstallGate(() => selfUpdate(win)))) {
+    if (win) updWinReset(win);
+    return false;
+  }
   S.selfUpdating = true;
   const busyMsg = t('Downloading the new RecompDeck…');
   if (!win) toast(busyMsg);

@@ -1897,7 +1897,10 @@
     refresh();
   }
   // ---------- Settings' own pages ----------
-  // The launcher's own update: Android installs the downloaded APK over this one.
+  // The launcher's own update: it downloads here, Android's installer asks to confirm, and the app
+  // is replaced in place (games and settings kept). `updBusy` is the anti-double-tap guard while
+  // the download runs, like S.selfUpdating on the desktop.
+  let updBusy = false;
   async function selfUpd() {
     buzz();
     toast(t('Checking for updates…'));
@@ -1905,8 +1908,47 @@
     try { v = await invoke('launcher_update', { force: true }); } catch (e) { bad = true; }
     if (!v) return toast(bad ? t('Couldn\'t check for updates right now.') : t('You have the newest RecompDeck.'), bad);
     sheet(`<p class="ph-eyebrow">${esc(t('Update'))}</p><h2 class="ph-disp">${esc(tf('RecompDeck {v}', { v: v.version || '' }))}</h2>${v.notes ? `<div class="ph-md md">${md(String(v.notes))}</div>` : ''}
-      <p class="ph-mut" style="margin:12px 0;line-height:1.5">${esc(t('It downloads in your browser. Open the file when it\'s done and Android installs it over this one. Your games and settings stay.'))}</p>
-      <button type="button" class="ph-btn pri wide ph-press" data-close="1" data-act="url" data-url="${esc(v.url || '')}">${ic('downloads', 's')}${esc(t('Download the Update'))}</button>`);
+      <p class="ph-mut" style="margin:12px 0;line-height:1.5">${esc(t('It downloads here, then Android asks you to install it. Your games and settings stay.'))}</p>
+      <button type="button" class="ph-btn pri wide ph-press" data-act="self-upd-go">${ic('downloads', 's')}<span data-l>${esc(t('Update'))}</span></button>
+      <button type="button" class="ph-btn sec wide ph-press" data-close="1" data-act="url" data-url="${esc(v.url || '')}" style="margin-top:10px">${esc(t('Download manually'))}</button>`);
+  }
+  // Update pressed: the install permission first (the same gate as for games, resuming here once
+  // allowed), then the download in the app with its progress in the button, then Android's installer.
+  async function selfUpdGo(b) {
+    if (updBusy || !b) return;
+    if (window.droidInstallGate && !(await window.droidInstallGate(() => selfUpdGo(b)))) return;
+    updBusy = true;
+    const lbl = b.querySelector ? b.querySelector('[data-l]') : null;
+    const setLabel = (s) => { if (lbl) lbl.textContent = s; else b.textContent = s; };
+    const manual = el.sheet && el.sheet.querySelector ? el.sheet.querySelector('[data-act="url"]') : null;
+    b.disabled = true;
+    if (manual) manual.disabled = true;
+    setLabel(t('Downloading…'));
+    let unlisten = null;
+    if (typeof T !== 'undefined' && T.event && T.event.listen) {
+      try {
+        unlisten = await T.event.listen('self-update', ({ payload: p }) => {
+          if (!p || p.failed) return;
+          if (p.installing) return setLabel(t('Installing…'));
+          setLabel(p.total ? `${Math.floor((p.done / p.total) * 100)}%` : t('Downloading…'));
+        });
+      } catch (e) { /* the button just doesn't tick */ }
+    }
+    try {
+      await invoke('update_launcher');
+      // Android is replacing the app: this process is going away, and the button stays as it is.
+      setLabel(t('Installing…'));
+    } catch (e) {
+      const msg = String(e && e.message ? e.message : e);
+      if (/^cancell?ed$/i.test(msg)) toast(t('Cancelled.'));
+      else fail(e);
+      b.disabled = false;
+      if (manual) manual.disabled = false;
+      setLabel(t('Update'));
+    } finally {
+      if (unlisten) unlisten();
+      updBusy = false;
+    }
   }
   // Bring Your Own Recomps. Recomps the store lists that were installed some other way (a download,
   // another app) join the Library, and any other app on the phone can be added as a game: it opens
@@ -2628,6 +2670,7 @@
       case 'fts-back': buzz(); P.fts = Math.max(0, P.fts - 1); return ftsDraw();
       case 'fts-done': return ftsDone();
       case 'self-upd': return selfUpd();
+      case 'self-upd-go': return selfUpdGo(b);
       case 'find-recomps': return findRecomps();
       case 'copy-look': CP.asked = true; return cpLoad(true);
       case 'byo-all': P.byoAll = true; buzz(); if (P.sheet && $('.ph-byo', el.sheet)) paint(el.sheet, '<div class="ph-grab"></div>' + byoHTML()); return;

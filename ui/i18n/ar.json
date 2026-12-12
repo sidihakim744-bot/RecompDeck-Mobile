@@ -3541,6 +3541,8 @@
  "Hide the names under game covers.": "إخفاء الأسماء تحت أغلفة الألعاب.",
  "Installing {v}…": "جارٍ تثبيت {v}…",
  "It downloads in your browser. Open the file when it's done and Android installs it over this one. Your games and settings stay.": "يُنزَّل في متصفحك. افتح الملف عند انتهائه وسيثبّته Android فوق هذا. تبقى ألعابك وإعداداتك.",
+ "It downloads here, then Android asks you to install it. Your games and settings stay.": "يُنزَّل هنا، ثم يطلب Android تثبيته. تبقى ألعابك وإعداداتك.",
+ "Download manually": "التنزيل يدويًا",
  "It's still installed, so nothing changed.": "ما زال مثبتًا، فلم يتغير شيء.",
  "Looking…": "جارٍ البحث…",
  "No other recomps found on this phone. Ones the store lists show up here as soon as they're installed.": "لم يُعثر على ألعاب معاد تجميعها أخرى على هذا الهاتف. ما يعرضه المتجر يظهر هنا بمجرد تثبيته.",

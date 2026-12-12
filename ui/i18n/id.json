@@ -3541,6 +3541,8 @@
  "Hide the names under game covers.": "Sembunyikan nama di bawah sampul game.",
  "Installing {v}…": "Memasang {v}…",
  "It downloads in your browser. Open the file when it's done and Android installs it over this one. Your games and settings stay.": "File diunduh di browser. Buka file setelah selesai dan Android memasangnya di atas yang ini. Game dan pengaturanmu tetap ada.",
+ "It downloads here, then Android asks you to install it. Your games and settings stay.": "File diunduh di sini, lalu Android meminta kamu memasangnya. Game dan pengaturanmu tetap ada.",
+ "Download manually": "Unduh manual",
  "It's still installed, so nothing changed.": "Masih terpasang, jadi tidak ada yang berubah.",
  "Looking…": "Mencari…",
  "No other recomps found on this phone. Ones the store lists show up here as soon as they're installed.": "Tidak ada recomp lain di ponsel ini. Yang tercantum di toko akan muncul di sini begitu terpasang.",

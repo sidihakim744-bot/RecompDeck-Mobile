@@ -11,7 +11,7 @@ const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 test('Android reports the installing step before handing the game to its installer', () => {
   const rs = read('src-tauri/src/android.rs');
   const step = rs.indexOf('report(Progress::new(id, "installing", 0, 0));');
-  const ask = rs.indexOf('call_async("install", json!({ "path": path }))');
+  const ask = rs.indexOf('install_apk_path(std::path::Path::new(&path)).await');
   assert.ok(step > 0 && ask > step);
   assert.ok(step > rs.indexOf('report(Progress::new(id, "verify", 0, 0));'));
 });

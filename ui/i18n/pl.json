@@ -3541,6 +3541,8 @@
  "Hide the names under game covers.": "Ukryj nazwy pod okładkami.",
  "Installing {v}…": "Instalowanie {v}…",
  "It downloads in your browser. Open the file when it's done and Android installs it over this one. Your games and settings stay.": "Pobiera się w przeglądarce. Otwórz plik, gdy skończy, a Android zainstaluje go na tę wersję. Twoje gry i ustawienia zostają.",
+ "It downloads here, then Android asks you to install it. Your games and settings stay.": "Pobierze się tutaj, a potem Android zapyta o instalację. Twoje gry i ustawienia zostają.",
+ "Download manually": "Pobierz ręcznie",
  "It's still installed, so nothing changed.": "Nadal jest zainstalowana, więc nic się nie zmieniło.",
  "Looking…": "Szukanie…",
  "No other recomps found on this phone. Ones the store lists show up here as soon as they're installed.": "Nie znaleziono innych portów na tym telefonie. Te, które są w sklepie, pojawią się tu, gdy tylko zostaną zainstalowane.",
