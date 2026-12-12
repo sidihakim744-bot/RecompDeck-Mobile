@@ -9381,16 +9381,19 @@ function steamRemoveRow(row) {
 }
 
 // Settings → Download sources → Game accounts (optional). Steam connects only with the player's
-// own API key and SteamID64 (never a Steam password); GOG connects experimentally with a code
-// from its own sign-in page (never a password either); Epic is a store link. Rendering asks
+// own API key and SteamID64 (never a Steam password); GOG and Epic connect experimentally
+// with a code from their own sign-in pages (never a password either). Rendering asks
 // the core for nothing: each connected state is known only from that store's set answer in
-// this session, so opening Settings makes no steam_* or gog_* call at all, and a missing or
-// failed answer elsewhere is an empty state, never a broken Settings page.
+// this session, so opening Settings makes no steam_*, gog_* or epic_* call at all, and a
+// missing or failed answer elsewhere is an empty state, never a broken Settings page.
 // GOG's official sign-in page: after signing in there the player lands back on the redirect
-// address carrying the one-time code this page asks them to paste.
+// address carrying the one-time code this page asks them to paste. Epic's official sign-in
+// page instead shows the one-time code itself (bare, or as JSON) for the player to paste.
 const GOG_LOGIN_URL = 'https://auth.gog.com/auth?client_id=46899977096215655&redirect_uri=https%3A%2F%2Fembed.gog.com%2Fon_login_success%3Forigin%3Dclient&response_type=code&layout=galaxy';
-// One game's-list filter for both stores: Steam games carry an appid, GOG games an id, and
-// only Steam games carry hours played (missing reads as none, so GOG sorts by name alone).
+const EPIC_LOGIN_URL = 'https://www.epicgames.com/id/login?redirectUrl=https%3A//www.epicgames.com/id/api/redirect%3FclientId%3D34a02cf8f4414e29b15921876da36f9a%26responseType%3Dcode';
+// One game's-list filter for every store: Steam games carry an appid, GOG and Epic games an
+// id, and only Steam games carry hours played (missing reads as none, so GOG and Epic sort
+// by name alone).
 function steamGamesFiltered(games, q) {
   const keyOf = (g) => String(g.appid != null ? g.appid : g.id);
   const list = (Array.isArray(games) ? games.slice() : []).filter((g) => g && (g.appid != null || g.id != null));
@@ -9431,7 +9434,8 @@ function steamTrailersHtml(r) {
 }
 
 // The recomp worth offering beside one owned game, or null when none is: the core's
-// matches for that game (keyed by its store id — a Steam appid, a GOG product id),
+// matches for that game (keyed by its store id — a Steam appid, a GOG product id, an Epic
+// "namespace:catalogItemId"),
 // best first, narrowed to the recomps this window would show (visible(), and not a
 // Coming Soon one with nothing to install yet), each game's versions folded to the
 // one its page opens on (verGroup/leadOf, as oneEach does).
@@ -9523,11 +9527,38 @@ function gameAccountsGroup(group, row) {
       return row(g.name || gid, '', ctl);
     }).join('');
   }
-  // Epic: a store link only. No identifier, password or session token is asked for here,
-  // because the launcher has no direct connection to that store to use one with.
-  const storeLine = t('Connect in the store to download your games in their launcher. No password or sign-in token is asked for here.');
-  return group(t('Game accounts (optional)'), steamBody + gogBody
-    + row(t('Epic Games Store'), storeLine, `<button type="button" class="btn sm" data-act="epic-open">${esc(t('Open Epic Games Store'))}</button>`));
+  // Epic, experimentally, like GOG above: sign in on Epic's own page, paste the code it
+  // shows (bare or as JSON), and the owned games list here with their recomp suggestions.
+  // No Epic download is asked for or offered from it, and no local-copy button either (the
+  // Play button in Epic's own launcher stays the way in): the recomp's own page and Easy
+  // Setup stay the way in for a recomp.
+  const epicAcc = S.epicAccount || {};
+  const epicConnected = !!epicAcc.connected;
+  let epicBody = row(t('Epic Games Store'), t('Experimental. Connect with a code from Epic\'s official sign-in page to list your Epic games here. Unofficial and may stop working without notice. Your password is never asked for.'),
+      `<button type="button" class="btn sm" data-act="epic-open">${esc(t('Open Epic Sign-In'))}</button>`)
+    + row(t('Epic Sign-In Code'), t('Your password is never asked for.'),
+      `<span class="acts"><input class="field sm" id="epic-code" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(t('Epic Code or JSON'))}" aria-label="${esc(t('Epic Code or JSON'))}"><button type="button" class="btn sm main" data-act="epic-save">${esc(t('Connect'))}</button></span>`);
+  if (epicConnected) {
+    const loading = !!S.epicGamesBusy;
+    const showBtn = S.epicGames == null ? `<button type="button" class="btn sm" data-act="epic-games"${loading ? ' disabled' : ''}>${esc(loading ? t('Loading your Epic games…') : t('Show My Epic Games'))}</button>` : '';
+    epicBody += row(t('Epic Account'), tf('Connected to Epic as {name}.', { name: epicAcc.name || epicAcc.account_id || '' }),
+      `<span class="set-ctl2">${showBtn}<button type="button" class="btn sm" data-act="epic-disconnect">${esc(t('Disconnect'))}</button></span>`);
+  }
+  if (epicConnected && Array.isArray(S.epicGames)) {
+    const games = steamGamesFiltered(S.epicGames, S.epicGamesQ);
+    epicBody += row(t('My Epic Games'), tf('{n} games', { n: games.length }),
+      `<input class="field sm" id="epic-games-q" type="search" autocomplete="off" spellcheck="false" placeholder="${esc(t('Filter Your Epic Games'))}" aria-label="${esc(t('Filter Your Epic Games'))}" value="${esc(S.epicGamesQ || '')}">`);
+    if (!S.epicGames.length) epicBody += row(t('My Epic Games'), t('No games in your Epic library came back.'), '');
+    else if (!games.length) epicBody += row(t('My Epic Games'), t('No game matches your filter.'), '');
+    else epicBody += games.map((g) => {
+      const gid = String(g.id);
+      const em = typeof recompForKey === 'function' ? recompForKey(gid, S.epicMatches) : null;
+      const recompCtl = em ? `<button type="button" class="btn sm" data-act="open" data-id="${esc(em.app.id)}">${esc(tf('Recomp: {name} · {score}/100', { name: (em.app && em.app.name) || em.match.recomp_name || '', score: Number(em.match.score) || 0 }))}</button>` : '';
+      const ctl = recompCtl ? `<span class="acts">${recompCtl}</span>` : '';
+      return row(g.name || gid, '', ctl);
+    }).join('');
+  }
+  return group(t('Game accounts (optional)'), steamBody + gogBody + epicBody);
 }
 
 // Asks first: on the desktop with a box for the launcher's own entry; in Big Picture, which has no
@@ -11297,11 +11328,11 @@ async function act(el, e) {
       } catch (err) { fail(err); }
       return;
     }
-    // Game accounts (optional): Steam by the player's own key, GOG experimentally by a
-    // sign-in code, Epic as a store link. Failures go through fail() and leave the empty
-    // state standing; neither the Steam key nor a GOG code is ever shown back.
+    // Game accounts (optional): Steam by the player's own key, GOG and Epic experimentally
+    // by a sign-in code. Failures go through fail() and leave the empty
+    // state standing; neither the Steam key nor a GOG or Epic code is ever shown back.
     case 'steam-apikey': return invoke('open_url', { url: 'https://steamcommunity.com/dev/apikey' }).catch(fail);
-    case 'epic-open': return invoke('open_url', { url: 'https://store.epicgames.com/' }).catch(fail);
+    case 'epic-open': return invoke('open_url', { url: EPIC_LOGIN_URL }).catch(fail);
     case 'gog-open': return invoke('open_url', { url: GOG_LOGIN_URL }).catch(fail);
     case 'gog-save': {
       const codeEl = document.getElementById('gog-code');
@@ -11342,6 +11373,48 @@ async function act(el, e) {
         } catch (e) { S.gogMatches = {}; }
       } catch (err) { fail(err); }
       S.gogGamesBusy = false;
+      if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
+      return;
+    }
+    case 'epic-save': {
+      const codeEl = document.getElementById('epic-code');
+      try {
+        const r = await invoke('epic_set', { code: codeEl ? codeEl.value.trim() : '' }) || {};
+        S.epicAccount = { connected: !!r.connected, account_id: r.account_id || '', name: r.name || '' };
+        S.epicGames = null; S.epicGamesQ = ''; S.epicMatches = {};
+        toast(r.connected ? tf('Connected to Epic as {name}.', { name: r.name || r.account_id || '' }) : t('Epic isn\'t connected. Paste the code from the sign-in page and try again.'), !r.connected);
+        if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
+      } catch (err) { fail(err); }
+      return;
+    }
+    case 'epic-disconnect': {
+      try {
+        await invoke('epic_disconnect');
+        S.epicAccount = { connected: false, account_id: '', name: '' };
+        S.epicGames = null; S.epicGamesQ = ''; S.epicMatches = {};
+        toast(t('Epic disconnected.'));
+        if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
+      } catch (err) { fail(err); }
+      return;
+    }
+    case 'epic-games': {
+      if (S.epicGamesBusy) return;
+      S.epicGamesBusy = true;
+      if (S.view === 'settings') setSection('sources', false);
+      try {
+        const r = await invoke('epic_owned');
+        S.epicGames = Array.isArray(r) ? r : [];
+        // Which of these games have a recomp, by name: a suggestion to confirm on the
+        // recomp's own page, never a setup on its own. Failing here leaves the list
+        // itself exactly as it was, just without the recomp lines.
+        try {
+          const ms = await invoke('epic_matches');
+          const byId = {};
+          if (Array.isArray(ms)) for (const m of ms) { const k = String(m && m.id); if (k === 'undefined' || k === 'null') continue; (byId[k] = byId[k] || []).push(m); }
+          S.epicMatches = byId;
+        } catch (e) { S.epicMatches = {}; }
+      } catch (err) { fail(err); }
+      S.epicGamesBusy = false;
       if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
       return;
     }
@@ -11929,10 +12002,12 @@ let qTimer, tileTimer;
 let steamQTimer;
 document.addEventListener('input', (e) => {
   const id = e.target.id;
-  // The local filter over the player's Steam or GOG games: redraws only this section, after
-  // a pause, and the field keeps its place (the section redraw morphs in place).
-  if (id === 'steam-games-q' || id === 'gog-games-q') {
-    if (id === 'steam-games-q') S.steamGamesQ = e.target.value; else S.gogGamesQ = e.target.value;
+  // The local filter over the player's Steam, GOG or Epic games: redraws only this section,
+  // after a pause, and the field keeps its place (the section redraw morphs in place).
+  if (id === 'steam-games-q' || id === 'gog-games-q' || id === 'epic-games-q') {
+    if (id === 'steam-games-q') S.steamGamesQ = e.target.value;
+    else if (id === 'gog-games-q') S.gogGamesQ = e.target.value;
+    else S.epicGamesQ = e.target.value;
     clearTimeout(steamQTimer);
     steamQTimer = setTimeout(() => { if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false); }, 120);
     return;

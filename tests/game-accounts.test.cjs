@@ -51,19 +51,24 @@ test('disconnected, the Steam card has its fields and key link, and no game acti
   assert.doesNotMatch(html, /steam-play|steam-install|steam-trailers|steam-achievements|steam-games|steam-disconnect/);
 });
 
-test('opening the card makes no steam_* or gog_* call at all', () => {
+test('opening the card makes no steam_*, gog_* or epic_* call at all', () => {
   const c = context({});
   c.gameAccountsGroup(c.group, c.row);
   c.gameAccountsGroup(c.group, c.row);
   assert.deepEqual(c.calls, []);
 });
 
-test('Epic stays a store link, with no field to sign in with', () => {
+test('disconnected, the Epic card has its sign-in page button and code field, and no game actions', () => {
   const c = context({});
   const html = c.gameAccountsGroup(c.group, c.row);
-  assert.match(html, /data-act="epic-open">Open Epic Games Store<\/button>/);
-  assert.match(html, /Connect in the store to download your games in their launcher\. No password or sign-in token is asked for here\./);
-  assert.doesNotMatch(html, /id="epic/);
+  assert.match(html, /Experimental\. Connect with a code from Epic's official sign-in page to list your Epic games here\. Unofficial and may stop working without notice\. Your password is never asked for\./);
+  assert.match(html, /data-act="epic-open">Open Epic Sign-In<\/button>/);
+  assert.match(html, /id="epic-code" type="text" autocomplete="off"/);
+  assert.match(html, /data-act="epic-save">Connect<\/button>/);
+  assert.match(html, /Your password is never asked for\./);
+  assert.doesNotMatch(html, /epic-games|epic-disconnect|id="epic-games-q"/);
+  assert.doesNotMatch(html, /data-act="open"/);
+  assert.deepEqual(c.calls, []);
 });
 
 test('disconnected, the GOG card has its sign-in page button and code field, and no game actions', () => {
@@ -145,6 +150,75 @@ test('after a GOG disconnect, the card is back to its sign-in fields and no game
   assert.match(html, /id="gog-code" type="text"/);
   assert.match(html, /data-act="gog-open">Open GOG Sign-In<\/button>/);
   assert.doesNotMatch(html, /gog-games|gog-disconnect|Alpha Quest/);
+  assert.deepEqual(c.calls, []);
+});
+
+test('connected, the Epic card shows its account and offers the games list, without games yet', () => {
+  const c = context({ epicAccount: { connected: true, account_id: 'acct-1', name: 'Player One' } });
+  const html = c.gameAccountsGroup(c.group, c.row);
+  assert.match(html, /Connected to Epic as Player One\./);
+  assert.match(html, /data-act="epic-games">Show My Epic Games<\/button>/);
+  assert.match(html, /data-act="epic-disconnect">Disconnect<\/button>/);
+  assert.doesNotMatch(html, /id="epic-games-q"/);
+});
+
+const epicOwned = [
+  { id: 'ue:cat2', name: 'Beta Quest' },
+  { id: 'ue:cat1', name: 'Alpha Quest' },
+  { id: 'ue:cat3', name: 'ue:cat3' },
+];
+
+test('the same filter sorts Epic games by name and matches their namespace key', () => {
+  const c = context({});
+  assert.deepEqual(c.steamGamesFiltered(epicOwned, '').map((g) => g.id), ['ue:cat1', 'ue:cat2', 'ue:cat3']);
+  assert.deepEqual(c.steamGamesFiltered(epicOwned, 'alpha').map((g) => g.id), ['ue:cat1']);
+  assert.deepEqual(c.steamGamesFiltered(epicOwned, 'ue:cat2').map((g) => g.id), ['ue:cat2']);
+  assert.equal(c.steamGamesFiltered(epicOwned, 'zelda').length, 0);
+});
+
+test('with Epic games loaded, a matched game offers its recomp and no copy button, filtered locally', () => {
+  const recomp = { id: 'alpha-recomp', name: 'Alpha Quest Recomp' };
+  const c = context({
+    epicAccount: { connected: true, account_id: 'acct-1', name: 'Player One' },
+    epicGames: epicOwned,
+    epicMatches: { 'ue:cat1': [{ id: 'ue:cat1', name: 'Alpha Quest', recomp_id: 'alpha-recomp', recomp_name: 'Alpha Quest Recomp', score: 100, strong: true, field: 'game', query: 'Alpha Quest' }] },
+    __visibleApps: [recomp],
+  });
+  const html = c.gameAccountsGroup(c.group, c.row);
+  assert.match(html, /id="epic-games-q"/);
+  assert.match(html, /data-act="open" data-id="alpha-recomp">Recomp: Alpha Quest Recomp · 100\/100<\/button>/);
+  // No local-copy button for Epic, and no Epic download offered from here.
+  assert.doesNotMatch(html, /epic-copy|Use Your Epic Copy|steam-copy/);
+  // Beta Quest and the untitled ue:cat3 have no match: no recomp button on their rows.
+  assert.equal((html.match(/data-act="open"/g) || []).length, 1);
+  assert.equal(c.recompForKey('ue:cat2', c.S.epicMatches), null);
+  assert.equal(c.recompForKey('ue:cat1', null), null);
+  // The filter narrows the list locally.
+  const filtered = context({
+    epicAccount: { connected: true, account_id: 'acct-1', name: 'Player One' },
+    epicGames: epicOwned,
+    epicGamesQ: 'beta',
+    __visibleApps: [recomp],
+  });
+  const fhtml = filtered.gameAccountsGroup(filtered.group, filtered.row);
+  assert.match(fhtml, /Beta Quest/);
+  assert.doesNotMatch(fhtml, /Alpha Quest/);
+});
+
+test('after an Epic disconnect, the card is back to its sign-in fields and no games', () => {
+  const c = context({
+    epicAccount: { connected: true, account_id: 'acct-1', name: 'Player One' },
+    epicGames: epicOwned,
+    epicMatches: {},
+  });
+  assert.match(c.gameAccountsGroup(c.group, c.row), /Show My Epic Games|Alpha Quest/);
+  // The reset the disconnect action makes to the session state.
+  c.S.epicAccount = { connected: false, account_id: '', name: '' };
+  c.S.epicGames = null; c.S.epicGamesQ = ''; c.S.epicMatches = {};
+  const html = c.gameAccountsGroup(c.group, c.row);
+  assert.match(html, /id="epic-code" type="text"/);
+  assert.match(html, /data-act="epic-open">Open Epic Sign-In<\/button>/);
+  assert.doesNotMatch(html, /epic-games|epic-disconnect|Alpha Quest/);
   assert.deepEqual(c.calls, []);
 });
 
