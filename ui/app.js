@@ -12881,6 +12881,7 @@ async function openLinkedSearch(q) {
   await waitForLink();
   S.q = q;
   if (document.body.classList.contains('tv-on') && window.tvGoto) window.tvGoto('discover');
+  else if (document.body.classList.contains('phone-on') && window.phoneSearch) window.phoneSearch(q);
   else go('discover');
 }
 // The route a link that started the launcher asked for (take_link's answer), routed exactly like
@@ -12957,6 +12958,7 @@ function openLinkedGame(id) {
     const ready = S.cat && S.cat.apps && S.cat.apps.length && !document.querySelector('.oob');
     if (!ready && Date.now() - started < 120000) { linkWait = setTimeout(tryOpen, 400); return; }
     const tv = document.body.classList.contains('tv-on') && window.tvGoto;
+    const phone = document.body.classList.contains('phone-on') && window.phoneGame;
     const known = () => (S.cat && byId(id)) || S.library[id];
     // Not in the list on disk: it may be newer than that list. Asked for once, then looked at again.
     if (!known() && !asked) {
@@ -12965,7 +12967,7 @@ function openLinkedGame(id) {
       render(true);
       if (window.tvRefresh) window.tvRefresh();
     }
-    if (known()) { if (tv) window.tvGoto('game', id); else go('game', id); return; }
+    if (known()) { if (tv) window.tvGoto('game', id); else if (phone) window.phoneGame(id); else go('game', id); return; }
     if (tv) window.tvGoto('discover'); else go('discover');
     toast(t('That game isn\'t in RecompDeck yet'), true);
   };

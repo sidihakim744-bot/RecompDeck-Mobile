@@ -1530,10 +1530,10 @@
     const pcPart = onPc.length ? `<h2>${esc(t('On PC'))}</h2><div class="ph-in">${onPc.slice(0, 30).map((a) => lrow(a)).join('')}</div>` : '';
     return `<p class="n">${esc(tn(found.length + onPc.length, '1 result', '{n} results'))}</p>${found.length ? `<div class="ph-in">${found.slice(0, 60).map((a) => lrow(a)).join('')}</div>` : ''}${pcPart}`;
   }
-  function openSearch() {
+  function openSearch(qText) {
     const so = el.so;
     P.search = true;
-    so.innerHTML = `<div class="ph-sobar"><label class="ph-sfield live ph-grow">${ic('search')}<input id="ph-q" type="search" placeholder="${esc(t('Search games, consoles, developers'))}" autocomplete="off" enterkeyhint="search"></label><button type="button" data-act="search-close">${esc(t('Cancel'))}</button></div><div class="ph-sores" id="ph-sores">${searchResults('')}</div>`;
+    so.innerHTML = `<div class="ph-sobar"><label class="ph-sfield live ph-grow">${ic('search')}<input id="ph-q" type="search" placeholder="${esc(t('Search games, consoles, developers'))}" autocomplete="off" enterkeyhint="search" value="${esc(qText || '')}"></label><button type="button" data-act="search-close">${esc(t('Cancel'))}</button></div><div class="ph-sores" id="ph-sores">${searchResults(qText || '')}</div>`;
     so.classList.add('on');
     so.scrollTop = 0;
     setTimeout(() => { const q = $('#ph-q', so); if (q && P.search) q.focus({ preventScroll: true }); }, 260);
@@ -2453,6 +2453,8 @@
   window.phoneInsets = () => { if (P.on) syncInsets(); };
   // The announcement bar's button, for a game the launcher has (announce.js).
   window.phoneGame = (id) => { if (P.on) openGame(id); };
+  // A search link or shared words (app.js): the Catalog tab, its search open on those words.
+  window.phoneSearch = (q) => { if (P.on) { go('catalog'); openSearch(q || ''); } };
   addEventListener('resize', () => { if (P.on) { fit(); syncInsets(); } });
   function applyLook() {
     const theme = pref.theme();

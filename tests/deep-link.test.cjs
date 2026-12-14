@@ -10,7 +10,7 @@ const vm = require('node:vm');
 const app = fs.readFileSync(path.join(__dirname, '../ui/app.js'), 'utf8').replace(/\r\n/g, '\n');
 const fn = (name) => app.match(new RegExp(`^(?:async )?function ${name}\\([^]*?^}`, 'm'))[0];
 
-function harness({ answer = 'add', tv = false } = {}) {
+function harness({ answer = 'add', tv = false, phone = false } = {}) {
   const seen = [];       // every call, in order: 'ask', the invoke commands, 'go:…'
   const invokes = [];    // [command, args] pairs
   let askArgs = null;
@@ -24,9 +24,12 @@ function harness({ answer = 'add', tv = false } = {}) {
     console, URL, setTimeout, clearTimeout, Date, Promise,
     document: {
       querySelector: () => null,
-      body: { classList: { contains: (cls) => tv && cls === 'tv-on' } },
+      body: { classList: { contains: (cls) => (tv && cls === 'tv-on') || (phone && cls === 'phone-on') } },
     },
-    window: tv ? { tvGoto: (view, id) => seen.push(`go:${view}:${id}`) } : {},
+    window: Object.assign(
+      tv ? { tvGoto: (view, id) => seen.push(`go:${view}:${id}`) } : {},
+      phone ? { phoneGame: (id) => seen.push(`phoneGame:${id}`), phoneSearch: (q) => seen.push(`phoneSearch:${q}`) } : {},
+    ),
     invoke: async (cmd, args) => {
       seen.push(cmd);
       invokes.push([cmd, args]);
@@ -182,4 +185,28 @@ test('a shared source link asks before any fetch, like a followed one', async ()
   await flush();
   assert.equal(confirmed.sourceAdds().length, 1);
   assert.ok(confirmed.seen.indexOf('ask') >= 0 && confirmed.seen.indexOf('ask') < confirmed.seen.indexOf('source_add'), confirmed.seen.join(','));
+});
+
+// On the phone layout the same routes land on the phone's own pages, not the desktop's underneath.
+test('a game link opens the phone game page', async () => {
+  const h = harness({ phone: true });
+  h.c.openLinkedGame('recompia');
+  await flush();
+  assert.deepEqual(h.seen.filter((s) => s.startsWith('phoneGame:')), ['phoneGame:recompia']);
+  assert.deepEqual(h.seen.filter((s) => s.startsWith('go:')), []);
+});
+
+test('a search link opens the phone search on its words', async () => {
+  const h = harness({ phone: true });
+  await h.c.openLinkedSearch('zelda ocarina');
+  assert.equal(h.c.S.q, 'zelda ocarina');
+  assert.deepEqual(h.seen.filter((s) => s.startsWith('phoneSearch:')), ['phoneSearch:zelda ocarina']);
+  assert.deepEqual(h.seen.filter((s) => s.startsWith('go:')), []);
+});
+
+test('on the phone a source link still asks before anything is fetched', async () => {
+  const h = harness({ phone: true, answer: null });
+  await h.c.openLinkedSource('https://example.com/list.json');
+  assert.ok(h.seen.includes('ask'));
+  assert.deepEqual(h.sourceAdds(), []);
 });

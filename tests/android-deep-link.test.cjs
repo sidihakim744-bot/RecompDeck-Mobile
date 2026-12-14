@@ -26,3 +26,12 @@ test('the launcher still opens from the home screen', () => {
   assert.match(manifest, /android\.intent\.action\.MAIN/);
   assert.match(manifest, /android\.intent\.category\.LAUNCHER/);
 });
+
+test('the source question is drawn over the phone layout', () => {
+  // ask() appends its .scrim to the body; on the phone it must sit above #phone (z-index 100),
+  // or the confirmation for a followed source link would hide under the phone pages.
+  const css = fs.readFileSync(path.join(__dirname, '..', 'ui/phone.css'), 'utf8');
+  const phoneZ = Number(css.match(/#phone\{[^}]*z-index:(\d+)/)[1]);
+  const scrimZ = Number(css.match(/body\.phone-on \.scrim\{z-index:(\d+)\}/)[1]);
+  assert.ok(scrimZ > phoneZ, `scrim ${scrimZ} over phone ${phoneZ}`);
+});
