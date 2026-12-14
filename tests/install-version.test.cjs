@@ -112,7 +112,7 @@ function pickedInstall(setup) {
   });
   c.window.tvPickBuild = (id, builds, current, go) => { go('Longshot.AppImage'); return true; };
   setup(c.S);
-  vm.runInContext(fn('pickBuild'), c);
+  vm.runInContext(fn('pickBuild') + fn('dlMoving') + fn('holdDl') + fn('startDl'), c);
   c.pickBuild('longshot', [{ name: 'Longshot.AppImage' }], '');
   return sent[0][1];
 }

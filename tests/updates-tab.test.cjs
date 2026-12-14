@@ -106,7 +106,7 @@ function eventListener(name, S) {
     T: { event: { listen: (_, f) => { listener = f; } } }, onInstall: (f) => { listener = f; },
     DLSPD: {}, ENDED: {}, SU: {}, window: {},
     document: { body: { classList: { contains: () => false } } },
-    setTimeout: () => {}, pumpUpdates: () => {}, loadDlHist: () => {}, loadNews: () => {},
+    setTimeout: () => {}, pumpUpdates: () => {}, pumpDlQ: () => {}, endNotifItem: () => null, noteEndNotif: () => {}, loadDlHist: () => {}, loadNews: () => {},
     byId: () => ({ name: 'Game' }), autoInstall: () => true, isInstallerApp: () => false,
     toast: () => {}, tf: (s) => s, unpackedText: () => '', render: () => {}, refreshState: async () => {},
   });

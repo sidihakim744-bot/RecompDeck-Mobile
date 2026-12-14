@@ -25,6 +25,9 @@ const parseSizeLine = lineOf('const parseSize =');
 const buildSizeLine = lineOf('const buildSize =');
 const lackSrc = spanOf('function androidSpaceLack(', '// "Locate Installed"');
 const startSrc = spanOf('async function startInstall(', '// An update to the version the update check found');
+// startInstall starts through the downloads line (startDl): nothing moving in these tests,
+// so it runs straight away, as before the line existed.
+const dlSrc = spanOf('function dlMoving(', 'function pumpDlQ(');
 
 const t = (x) => x;
 const tf = (s, vars = {}) => s.replace(/\{(\w+)\}/g, (_, k) => vars[k]);
@@ -88,7 +91,7 @@ test('the warning reads the free space of the folder picked for this install', (
 
 // startInstall itself, with the window's other pieces stubbed: the ask, then nothing launches.
 function loadStart(S, a, choice, calls) {
-  const src = `${parseSizeLine}\n${lackSrc}\n${startSrc}\nreturn startInstall;`;
+  const src = `${parseSizeLine}\n${lackSrc}\n${dlSrc}\n${startSrc}\nreturn startInstall;`;
   const make = new Function('S', 't', 'tf', 'esc', 'fmtB', 'byId', 'subOf', 'parentId', 'gamesOf', 'confirmPack',
     'hasGames', 'badVersion', 'pcLacks', 'loadLibs', 'ask', 'invoke', 'render', 'dlArgs', 'offerSourceTwin', 'fail', 'window', src);
   return make(S, t, tf, (x) => String(x == null ? '' : x), fmtB, () => a, () => null, (x) => x, () => [], async () => true,
@@ -131,8 +134,9 @@ test('unknown size installs without asking, and a waived install is not asked ag
   assert.equal(calls.invoke.length, 1);
   assert.equal(calls.offered, 1);
   // anyway: Android's permission gate resumes the install this way, so no second ask.
+  // (Its own S: the first install above is still in jobs, so this one would wait in line.)
   const calls2 = { invoke: [] };
-  const start2 = loadStart(S, { id: 'g', android_size: '2 GB' }, null, calls2);
+  const start2 = loadStart(startS([{ path: '/lib', free: 1, default: true }]), { id: 'g', android_size: '2 GB' }, null, calls2);
   await start2('g', undefined, undefined, true);
   assert.equal(calls2.ask, undefined);
   assert.equal(calls2.invoke.length, 1);

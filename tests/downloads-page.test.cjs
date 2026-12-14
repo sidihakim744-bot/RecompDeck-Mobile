@@ -194,7 +194,7 @@ test('a download waiting its turn is a quiet row that says what it will be, Queu
 });
 
 test('an update held back for a build says it waits for the build before it', () => {
-  const html = desktopPage([], {}, { jobs: MOVING });
+  const html = desktopPage([], {}, { jobs: MOVING, updQ: ['mine'] });
   assert.match(html, /<b>Mine<\/b><span class="dl-sub"><span>Update to v2 · Waiting for the build before it<\/span>/);
 });
 
@@ -422,6 +422,100 @@ test('no Built pill on a game that never built after an update', () => {
 test('the Downloads header shows the free space when the core has told us', () => {
   const html = desktopPage([], {}, { libs: [{ path: '/games', default: true, free: 12345 }] });
   assert.match(html, /<p class="dl-free">12345 free<\/p>/);
+});
+
+// The held downloads line (S.dlQ): installs started while one is moving wait here, and the pump
+// asks the core for the head only — so ↑/↓ really does decide who starts next.
+function dlQueueContext(jobs) {
+  const c = vm.createContext({
+    S: { jobs, paused: {}, dlQ: [], updQ: [], dlPauseAll: false, library: {}, building: null, buildQ: [], pumping: false, updStarting: new Set(), afterUpd: new Set() },
+    parentId: (id) => id, render: () => {}, window: {},
+  });
+  const code = topConst('buildsAfterUpdate') + ['dlMoving', 'holdDl', 'startDl', 'pumpDlQ', 'moveDlWait', 'updateChainBusy', 'cancelDownload'].map((n) => topFn(n)).join('\n');
+  vm.runInContext(code, c);
+  c.started = [];
+  c.runOf = (id) => () => { c.started.push(id); c.S.jobs[id] = { id, phase: 'prepare' }; };
+  c.heldIds = () => c.S.dlQ.map((q) => q.id);
+  return c;
+}
+const endJob = (c, id) => { delete c.S.jobs[id]; c.pumpDlQ(); };
+
+test('an install started while one is moving waits in the line, and the pump starts the head when the moving one ends', () => {
+  const c = dlQueueContext({ a: { id: 'a', phase: 'download' } });
+  assert.equal(c.startDl('b', c.runOf('b')), null);
+  assert.equal(c.startDl('c', c.runOf('c')), null);
+  assert.deepEqual([...c.started], []);
+  assert.deepEqual(c.heldIds(), ['b', 'c']);
+  c.pumpDlQ();
+  assert.deepEqual([...c.started], []);
+  endJob(c, 'a');
+  assert.deepEqual([...c.started], ['b']);
+  endJob(c, 'b');
+  assert.deepEqual([...c.started], ['b', 'c']);
+});
+
+test('moving a held install up or down swaps it in the line, and the pump follows the new order', () => {
+  const c = dlQueueContext({ a: { id: 'a', phase: 'download' } });
+  for (const id of ['b', 'c', 'd']) c.startDl(id, c.runOf(id));
+  c.moveDlWait('c', -1);
+  assert.deepEqual(c.heldIds(), ['c', 'b', 'd']);
+  c.moveDlWait('c', -1);
+  assert.deepEqual(c.heldIds(), ['c', 'b', 'd']);
+  c.moveDlWait('b', 1);
+  assert.deepEqual(c.heldIds(), ['c', 'd', 'b']);
+  endJob(c, 'a');
+  assert.deepEqual([...c.started], ['c']);
+});
+
+test('moving an update held for a build swaps it in its own line', () => {
+  const c = dlQueueContext({ a: { id: 'a', phase: 'download' } });
+  c.S.updQ = ['b', 'c'];
+  c.S.jobs.b = { id: 'b', phase: 'queued', held: true };
+  c.S.jobs.c = { id: 'c', phase: 'queued', held: true };
+  c.moveDlWait('c', -1);
+  assert.deepEqual([...c.S.updQ], ['c', 'b']);
+});
+
+test('cancelling a held install takes it out of the line without starting the next one early', () => {
+  const c = dlQueueContext({ a: { id: 'a', phase: 'download' } });
+  c.startDl('b', c.runOf('b'));
+  c.startDl('c', c.runOf('c'));
+  c.cancelDownload('b');
+  assert.deepEqual(c.heldIds(), ['c']);
+  assert.equal(c.S.jobs.b, undefined);
+  assert.deepEqual([...c.started], []);
+  endJob(c, 'a');
+  assert.deepEqual([...c.started], ['c']);
+});
+
+test('pause all holds the line until nothing paused is left', () => {
+  const c = dlQueueContext({ a: { id: 'a', phase: 'download' } });
+  c.startDl('b', c.runOf('b'));
+  c.S.dlPauseAll = true;
+  c.S.paused = { a: { id: 'a', phase: 'paused' } };
+  endJob(c, 'a');
+  assert.deepEqual([...c.started], []);
+  delete c.S.paused.a;
+  c.pumpDlQ();
+  assert.deepEqual([...c.started], ['b']);
+});
+
+test('a held install has Move up and Move down buttons, the ends disabled', () => {
+  const jobs = { ...MOVING, odyssey: { id: 'odyssey', phase: 'queued', held: true } };
+  const html = desktopPage([], {}, { jobs, dlQ: [{ id: 'mine' }, { id: 'odyssey' }] });
+  assert.match(html, /<b>Odyssey Recomp<\/b>[^]*?data-act="dl-up" data-id="odyssey" aria-label="Move up" title="Move up">↑<\/button><button type="button" class="btn sm sq" data-act="dl-down" data-id="odyssey" aria-label="Move down" title="Move down" disabled>↓<\/button>/);
+  assert.match(html, /data-act="dl-up" data-id="mine" aria-label="Move up" title="Move up" disabled>↑<\/button>/);
+});
+
+test('a download already in the core queue has no move buttons: its turn is the core\'s to say', () => {
+  const html = desktopPage([], {}, { jobs: MOVING });
+  assert.doesNotMatch(html, /data-act="dl-up"|data-act="dl-down"/);
+});
+
+test('waiting rows sit in the order their lines will start them', () => {
+  const jobs = { lostodyssey: MOVING.lostodyssey, odyssey: { id: 'odyssey', phase: 'queued', held: true }, mine: { id: 'mine', phase: 'queued', held: true } };
+  const html = desktopPage([], {}, { jobs, dlQ: [{ id: 'mine' }, { id: 'odyssey' }] });
+  assert.ok(html.indexOf('<b>Mine</b>') < html.indexOf('<b>Odyssey Recomp</b>'));
 });
 
 test('the Downloads header has Check for Updates, with when the games were last looked at', () => {
