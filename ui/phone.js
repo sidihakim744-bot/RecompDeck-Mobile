@@ -531,8 +531,19 @@
     const actBtn = (jid) => !(S.paused || {})[jid] && (jobOf(jid) || {}).phase !== 'paused'
       ? `<button type="button" class="ph-ibtn solid ph-press" data-act="cancel" data-id="${esc(jid)}" aria-label="${esc(t('Cancel'))}">${ic('x', 's')}</button>`
       : `<button type="button" class="ph-gb op ph-press" data-act="resume" data-id="${esc(jid)}">${esc(t('Resume'))}</button>`;
+    // A held install (S.dlQ, or the updates waiting for a build, S.updQ) can be moved in its
+    // line: the pump starts them in that order. A download already in the core's queue has no
+    // arrows — its turn is the core's to say, as on the desktop's Downloads.
+    const heldId = (rj || {}).held ? recompId : (tj || {}).held ? twinId : '';
+    const moveBtns = (jid) => {
+      const dlPos = (S.dlQ || []).findIndex((q) => q.id === jid), updPos = (S.updQ || []).indexOf(jid);
+      const pos = dlPos >= 0 ? dlPos : updPos, len = dlPos >= 0 ? S.dlQ.length : updPos >= 0 ? S.updQ.length : 0;
+      if (pos < 0) return '';
+      return `<button type="button" class="ph-ibtn ph-press" data-act="dl-up" data-id="${esc(jid)}" aria-label="${esc(t('Move up'))}"${pos === 0 ? ' disabled' : ''}>↑</button><button type="button" class="ph-ibtn ph-press" data-act="dl-down" data-id="${esc(jid)}" aria-label="${esc(t('Move down'))}"${pos === len - 1 ? ' disabled' : ''}>↓</button>`;
+    };
+    const move = heldId ? moveBtns(heldId) : '';
     const acts = [rj ? actBtn(recompId) : '', tj ? actBtn(twinId) : ''].filter(Boolean);
-    const right = tj ? `<span class="ph-dlacts">${acts.join('')}</span>` : acts.join('');
+    const right = tj || move ? `<span class="ph-dlacts">${move}${acts.join('')}</span>` : acts.join('');
     const ringId = rj ? recompId : twinId || recompId;
     const words = jobText(recompId) || (twinId ? jobText(twinId) : '');
     return `<div class="ph-lrow ph-dlrow" data-key="d:${esc(a.id)}"><button type="button" class="ph-lmain ph-press" data-open="${esc(a.id)}"><span class="pic">${coverBox(a, 'dim')}<span class="ph-ringp">${ring(ringId, 36)}</span></span><span class="ph-col ph-grow"><span class="ph-gname">${esc(a.name)}</span>${segBarHTML(recompId)}<span class="ph-gsub" data-pt="${esc(recompId)}">${esc(words)}</span></span></button>${right}</div>`;
@@ -553,7 +564,13 @@
       const a = appOf(recompId) || (twinId ? appOf(twinId) : null);
       if (a) list.push({ a, recompId, twinId });
     }
-    return list;
+    // The order they'll start in, as on the desktop's Downloads: what's already in the core
+    // (moving, queued there, or paused) first, then the held line (S.dlQ), then the updates
+    // waiting for a build (S.updQ) — each line in its own order. Sorting only reorders the
+    // lines: the segment badge stays this list's length, counting what's shown.
+    const waitRank = (id) => { const d = (S.dlQ || []).findIndex((q) => q.id === id); if (d >= 0) return 1000 + d; const u = (S.updQ || []).indexOf(id); return u >= 0 ? 2000 + u : 0; };
+    const rankOf = (r) => waitRank(r.recompId) || (r.twinId ? waitRank(r.twinId) : 0);
+    return list.sort((x, y) => rankOf(x) - rankOf(y));
   }
   function paneDownloads() {
     const rows = downloadList();
@@ -2551,6 +2568,8 @@
       case 'update-all': buzz(); for (const a of updatesList()) await updateGame(a.id); return refresh();
       case 'play': buzz('ok'); return playGame(id);
       case 'cancel': await cancelDownload(id); return soon();
+      case 'dl-up': moveDlWait(id, -1); return;
+      case 'dl-down': moveDlWait(id, 1); return;
       case 'resume': resumeDl(id); return refresh();
       case 'uninstall':
         try { await invoke('uninstall', { id, deleteFiles: false }); } catch (err) { return fail(err); }

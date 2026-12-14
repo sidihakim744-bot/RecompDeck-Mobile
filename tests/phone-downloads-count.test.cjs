@@ -58,6 +58,53 @@ test('two installs that are not linked count as two lines', () => {
   assert.equal(rowsIn(c.paneDownloads()), 2);
 });
 
+// The held line (S.dlQ, and the updates waiting for a build, S.updQ): on the phone as on the
+// desktop's Downloads, ↑/↓ decides who starts next, and the lines sit in starting order.
+test('a held install has Move up and Move down buttons, the ends disabled', () => {
+  const c = dlContext(
+    { jobs: { lostodyssey: { phase: 'queued', held: true }, srcgame: { phase: 'queued', held: true } }, dlQ: [{ id: 'lostodyssey' }, { id: 'srcgame' }], updQ: [] },
+    APPS,
+  );
+  const html = c.paneDownloads();
+  assert.match(html, /data-act="dl-up" data-id="lostodyssey" aria-label="Move up" disabled>↑<\/button>/);
+  assert.match(html, /data-act="dl-down" data-id="srcgame" aria-label="Move down" disabled>↓<\/button>/);
+});
+
+test('an update held for a build has move buttons in its own line', () => {
+  const c = dlContext(
+    { jobs: { lostodyssey: { phase: 'queued', held: true }, srcgame: { phase: 'queued', held: true } }, dlQ: [], updQ: ['srcgame', 'lostodyssey'] },
+    APPS,
+  );
+  const html = c.paneDownloads();
+  assert.match(html, /data-act="dl-up" data-id="lostodyssey" aria-label="Move up">↑<\/button>/);
+});
+
+test('a download already in the core queue has no move buttons on the phone either', () => {
+  const c = dlContext({ jobs: { lostodyssey: { phase: 'queued' }, srcgame: { phase: 'download' } }, dlQ: [], updQ: [] }, APPS);
+  assert.doesNotMatch(c.paneDownloads(), /data-act="dl-(up|down)"/);
+});
+
+test('the lines sit in starting order: core first, then the held line, then the build-waiting updates', () => {
+  const apps = {
+    corequeued: { id: 'corequeued', name: 'Core Queued' },
+    moving: { id: 'moving', name: 'Moving' },
+    helda: { id: 'helda', name: 'Held A' },
+    heldb: { id: 'heldb', name: 'Held B' },
+    upda: { id: 'upda', name: 'Update A' },
+  };
+  // Jobs in the scrambled order they were started in: the held ones first, the moving one last.
+  const c = dlContext(
+    {
+      jobs: { upda: { phase: 'queued', held: true }, heldb: { phase: 'queued', held: true }, helda: { phase: 'queued', held: true }, corequeued: { phase: 'queued' }, moving: { phase: 'download' } },
+      dlQ: [{ id: 'helda' }, { id: 'heldb' }],
+      updQ: ['upda'],
+    },
+    apps,
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(c.downloadList().map((r) => r.a.id))), ['corequeued', 'moving', 'helda', 'heldb', 'upda']);
+  assert.equal(c.downloadList().length, 5);
+});
+
 test('the segment badge is the shown list, and Updates still counts its own list', () => {
   const view = slice('  function viewLibrary()', '  // ---------- Coming Soon');
   assert.match(view, /const dls = downloadList\(\)\.length/);
