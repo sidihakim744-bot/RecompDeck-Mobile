@@ -1215,6 +1215,17 @@ fn show_notification(app: AppHandle, st: State<'_, App>, title: String, body: St
     if !st.lib.lock().unwrap().settings.notify {
         return;
     }
+    // Android 13 and newer shows nothing until POST_NOTIFICATIONS is granted, and the
+    // notification plugin doesn't ask on its own when a notification is shown: ask through
+    // the plugin, only while undecided (asking again once granted never answers on Android).
+    // A refusal (or anything else going wrong) just means no notification — never an error.
+    #[cfg(target_os = "android")]
+    {
+        use tauri_plugin_notification::{NotificationExt, PermissionState};
+        if matches!(app.notification().permission_state(), Ok(PermissionState::Prompt | PermissionState::PromptWithRationale)) {
+            let _ = app.notification().request_permission();
+        }
+    }
     ingame::notify(&app, &title, &body);
 }
 

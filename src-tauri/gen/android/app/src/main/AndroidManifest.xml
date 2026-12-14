@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Telling the player a download finished or didn't (installs, in the launcher). On
+         Android 13+ the player is asked once (the notification plugin's runtime request);
+         saying no just means no notifications, never an error. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Installing, updating and uninstalling the games it downloads (ApkPlugin.kt). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
