@@ -7,6 +7,11 @@
 html.droid #app{display:none}
 
 /* ---------- colours, sizes and the system's edges ---------- */
+/* The archive identity: warm ink (#171410) and paper (#F1EBDD) instead of midnight blue, with the
+   phone's historic turquoise matured into a quieter verdigris (#3ED9B6 on ink, #0C7561 on paper,
+   both over 4.5:1 as text). Surfaces stay flat and square-cornered; the game's own art carries
+   the colour, as the brand rules ask. Hard light (#phone[data-theme="light"]) is paper, OLED is
+   pure black with warm panels. */
 /* --pt: the clock bar's height. --pnl/--pnr: the camera hole's side when held sideways. --sb: the
    system's strip at the bottom. --nvl/--nvr: room for the menu when it sits down a side. All are
    in the design's own pixels (phone.js divides the real ones by --z). */
@@ -19,20 +24,20 @@ html.droid #app{display:none}
 #phone{--z:1;--pt:0px;--pnl:0px;--pnr:0px;--sb:0px;--nvl:0px;--nvr:0px;
   --nb:max(19px,calc(var(--sb) + 3px));--pb:calc(115px + var(--nb));
   --gl:calc(16px + var(--pnl) + var(--nvl));--gr:calc(16px + var(--pnr) + var(--nvr));--ol:calc(20px + var(--pnl));--or:calc(20px + var(--pnr));
-  --bg:#0B1220;--bgc:11,18,32;--p1:#0f1829;--p2:#141f33;--p3:#1b2942;--fg:#F4F8FC;--mut:#a7b3c4;--dim:#7d8aa0;--acc:#34F2E8;--accbg:rgba(52,242,232,.15);
-  --edge:rgba(244,248,252,.09);--edge2:rgba(244,248,252,.17);--glass:rgba(22,33,54,.58);--glass2:rgba(18,27,45,.94);--glasshi:rgba(255,255,255,.16);--indic:rgba(255,255,255,.13);--shadow:rgba(0,0,0,.6);
+  --bg:#171410;--bgc:23,20,16;--p1:#211D17;--p2:#282219;--p3:#362E24;--fg:#F5EFE3;--mut:#B9AE9C;--dim:#9C9180;--acc:#3ED9B6;--accbg:rgba(62,217,182,.15);
+  --edge:rgba(245,239,227,.10);--edge2:rgba(245,239,227,.19);--glass:rgba(34,29,23,.62);--glass2:rgba(27,23,18,.96);--glasshi:rgba(255,255,255,.14);--indic:rgba(245,239,227,.10);--shadow:rgba(0,0,0,.62);
   --ease:cubic-bezier(.22,1,.36,1);--spring:cubic-bezier(.34,1.56,.64,1);--soft:cubic-bezier(.3,1.22,.4,1);
   position:fixed;inset:0;z-index:100;overflow:hidden;background:var(--bg);color:var(--fg);-webkit-tap-highlight-color:transparent}
-#phone[data-theme="oled"]{--bg:#000;--bgc:0,0,0;--p1:#07090d;--p2:#0e1118;--p3:#171c27;--glass:rgba(20,22,28,.6);--glass2:rgba(12,13,17,.95);--edge:rgba(244,248,252,.11)}
-#phone[data-theme="light"]{--bg:#F3F6FA;--bgc:243,246,250;--p1:#fff;--p2:#fff;--p3:#e6ecf5;--fg:#0B1220;--mut:#52607a;--dim:#6c7a92;--acc:#087f8c;--accbg:rgba(8,127,140,.13);--edge:rgba(11,18,32,.09);--edge2:rgba(11,18,32,.18);--glass:rgba(255,255,255,.62);--glass2:rgba(255,255,255,.95);--glasshi:rgba(255,255,255,.9);--indic:rgba(11,18,32,.09);--shadow:rgba(30,50,90,.25)}
+#phone[data-theme="oled"]{--bg:#000;--bgc:0,0,0;--p1:#0D0B09;--p2:#14110E;--p3:#201C17;--glass:rgba(24,20,16,.62);--glass2:rgba(13,11,9,.96);--edge:rgba(245,239,227,.12)}
+#phone[data-theme="light"]{--bg:#F1EBDD;--bgc:241,235,221;--p1:#F8F2E4;--p2:#FFFDF8;--p3:#E9E0CB;--fg:#1D1912;--mut:#5A5244;--dim:#6E6656;--acc:#0C7561;--accbg:rgba(12,117,97,.13);--edge:rgba(29,25,18,.10);--edge2:rgba(29,25,18,.20);--glass:rgba(248,242,228,.66);--glass2:rgba(248,242,228,.96);--glasshi:rgba(255,255,255,.9);--indic:rgba(29,25,18,.09);--shadow:rgba(74,60,35,.28)}
 /* The phone's accent is the mobile mark's turquoise, not the desktop's gold. droid.js puts .droid
    on <html> before anything is drawn, and this sheet loads after app.css (index.html), so this
    wins over app.css's :root values (html.droid is more specific). The light theme's own values sit
    on body.light in app.css, nearer the content than <html>, so they would still win there: the
    second rule restates the accent darker on body.light, where the bright turquoise would not read
    on paper. Picture heroes in the light theme keep their own bright cyan from app.css, as before. */
-html.droid{--cyan:#2FD6B5;--cyan-h:#1FA98B;--blue:#177E6C}
-html.droid body.light{--cyan:#0F766E;--cyan-h:#115E59;--blue:#177E6C}
+html.droid{--cyan:#3ED9B6;--cyan-h:#2BAE8F;--blue:#177E6C}
+html.droid body.light{--cyan:#0C7561;--cyan-h:#0A5F4E;--blue:#177E6C}
 /* Sideways: the clock bar is hidden, and the menu goes down the side away from the camera. */
 #phone.ph-land{--pb:28px;--nvr:92px}
 #phone.ph-land.ph-flip{--nvr:0px;--nvl:92px}
@@ -152,29 +157,29 @@ body #phone.ph-solid .ph-glassy{-webkit-backdrop-filter:none !important;backdrop
 .ph-dot{width:6px;height:6px;border-radius:99px;flex:none;display:inline-block;background:var(--c,var(--mut))}
 .ph-dot.b{width:10px;height:10px}
 .ph-tag{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 9px;border-radius:999px;font:700 11px var(--ff);background:var(--p3);color:var(--fg);white-space:nowrap}
-.ph-tag.dark{background:rgba(11,18,32,.72);color:#F4F8FC}
+.ph-tag.dark{background:rgba(23,20,16,.72);color:#F5EFE3}
 /* Android version available (hasAndroid in app.js): a small pill on the card's cover. */
 .ph-tag.adb{position:absolute;left:6px;top:6px;z-index:2;height:20px;padding:0 8px;font-size:10px}
 .ph-chip{height:34px;border-radius:999px;padding:0 14px;display:inline-flex;align-items:center;gap:7px;font:600 13px var(--ff);color:var(--fg);background:var(--p2);border:1px solid var(--edge2);white-space:nowrap;flex:none}
 .ph-btn{height:50px;border-radius:999px;padding:0 22px;display:inline-flex;align-items:center;justify-content:center;gap:9px;font:700 15.5px var(--ff);white-space:nowrap;position:relative;overflow:hidden}
-.ph-btn.pri{background:linear-gradient(180deg,#34F2E8,#377BB6);color:#06202a;box-shadow:0 10px 26px -12px rgba(52,242,232,.6)}
+.ph-btn.pri{background:linear-gradient(180deg,#3ED9B6,#2BAE8F);color:#152019;box-shadow:0 10px 26px -12px rgba(62,217,182,.6)}
 .ph-btn.sec{background:var(--p2);border:1px solid var(--edge2)}
 .ph-btn.sm{height:38px;font-size:13.5px;padding:0 16px}
 .ph-btn.wide{width:100%}
 .ph-btn.red{color:#e5484d}
 .ph-btn:disabled{opacity:.55;cursor:default}
 .ph-ibtn{width:44px;height:44px;border-radius:999px;display:grid;place-items:center;flex:none}
-.ph-ibtn.glass{background:rgba(11,18,32,.62);color:#F4F8FC;border:1px solid rgba(255,255,255,.14)}
+.ph-ibtn.glass{background:rgba(23,20,16,.62);color:#F5EFE3;border:1px solid rgba(255,255,255,.14)}
 .ph-ibtn.solid{background:var(--p2);border:1px solid var(--edge2)}
 .ph-ibtn.on{color:var(--acc)}
 /* Saved: the bookmark fills in, so it reads at a glance and not only by its colour. */
 [data-act="save"].on svg path{fill:currentColor}
 .ph-panel{background:var(--p2);border:1px solid var(--edge);border-radius:22px}
 .ph-bar{display:block;height:5px;border-radius:99px;background:var(--p3);overflow:hidden}
-.ph-bar>i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#34F2E8,#377BB6);transition:width 220ms linear}
-.ph-badge{position:absolute;left:6px;bottom:6px;display:inline-flex;align-items:center;gap:5px;font:700 10.5px var(--ff);padding:4px 7px;border-radius:8px;background:rgba(11,18,32,.88);color:#F4F8FC}
+.ph-bar>i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#3ED9B6,#2BAE8F);transition:width 220ms linear}
+.ph-badge{position:absolute;left:6px;bottom:6px;display:inline-flex;align-items:center;gap:5px;font:700 10.5px var(--ff);padding:4px 7px;border-radius:8px;background:rgba(23,20,16,.88);color:#F5EFE3}
 .ph-burst{animation:ph-burst 800ms var(--ease)}
-@keyframes ph-burst{0%{box-shadow:0 0 0 0 rgba(52,242,232,.7);transform:scale(.94)}40%{transform:scale(1.03)}100%{box-shadow:0 0 0 26px rgba(52,242,232,0);transform:none}}
+@keyframes ph-burst{0%{box-shadow:0 0 0 0 rgba(62,217,182,.7);transform:scale(.94)}40%{transform:scale(1.03)}100%{box-shadow:0 0 0 26px rgba(62,217,182,0);transform:none}}
 .ph-spin{width:22px;height:22px;border-radius:99px;border:3px solid var(--edge2);border-top-color:var(--acc);animation:ph-spin 800ms linear infinite;flex:none}
 .ph-spin.s{width:16px;height:16px;border-width:2px}
 @keyframes ph-spin{to{transform:rotate(360deg)}}
@@ -185,8 +190,8 @@ body #phone.ph-solid .ph-glassy{-webkit-backdrop-filter:none !important;backdrop
 .ph-ringp{position:absolute;inset:0;display:grid;place-items:center}
 .ph-ring circle{fill:none;stroke-width:4}
 .ph-ring .tr{stroke:rgba(255,255,255,.22)}
-#phone[data-theme="light"] .ph-gb .ph-ring .tr,#phone[data-theme="light"] .ph-rbtn .ph-ring .tr{stroke:rgba(11,18,32,.16)}
-.ph-ring .pr{stroke:#34F2E8;stroke-linecap:round;transform:rotate(-90deg);transform-origin:50% 50%;transition:stroke-dashoffset 220ms linear}
+#phone[data-theme="light"] .ph-gb .ph-ring .tr,#phone[data-theme="light"] .ph-rbtn .ph-ring .tr{stroke:rgba(23,20,16,.16)}
+.ph-ring .pr{stroke:#3ED9B6;stroke-linecap:round;transform:rotate(-90deg);transform-origin:50% 50%;transition:stroke-dashoffset 220ms linear}
 .ph-empty{margin:24px var(--gr) 0 var(--gl);padding:30px 20px;border-radius:22px;border:1px dashed var(--edge2);text-align:center;color:var(--mut);line-height:1.5;display:flex;flex-direction:column;align-items:center;gap:10px}
 .ph-ei{width:52px;height:52px;border-radius:99px;display:grid;place-items:center;background:var(--accbg);color:var(--acc)}
 .ph-box{margin:14px var(--gr) 0 var(--gl);padding:16px}
@@ -210,7 +215,7 @@ body #phone.ph-solid .ph-glassy{-webkit-backdrop-filter:none !important;backdrop
    little lower to make room. */
 .ph-land:not(.ph-flip) .ph-hhd>div{padding-right:calc(30px + var(--pnr))}
 .ph-land:not(.ph-flip) .ph-nav{top:calc(50% + 26px)}
-.ph-avatar{background:linear-gradient(135deg,#34F2E8,#377BB6);color:#06202a;font-weight:800;font-size:16px;overflow:hidden;text-shadow:none}
+.ph-avatar{background:linear-gradient(135deg,#3ED9B6,#2BAE8F);color:#152019;font-weight:800;font-size:16px;overflow:hidden;text-shadow:none}
 .ph-avatar img{width:100%;height:100%;object-fit:cover}
 .ph-avatar.big{width:52px;height:52px;font-size:20px}
 .ph-avatar.huge{width:76px;height:76px;font-size:30px}
@@ -230,14 +235,14 @@ body #phone.ph-solid .ph-glassy{-webkit-backdrop-filter:none !important;backdrop
 .ph-dots{display:flex;justify-content:center;gap:6px;margin-top:-28px;margin-bottom:22px;position:relative;z-index:2}
 .ph-dots i{width:6px;height:6px;border-radius:9px;background:var(--edge2);transition:width 380ms var(--soft),background 250ms}
 .ph-dots i.on{width:20px;background:var(--acc)}
-.ph-wide{width:236px;height:128px;border-radius:20px;position:relative;overflow:hidden;box-shadow:0 0 0 1px var(--edge);background:var(--p3);color:#F4F8FC}
+.ph-wide{width:236px;height:128px;border-radius:20px;position:relative;overflow:hidden;box-shadow:0 0 0 1px var(--edge);background:var(--p3);color:#F5EFE3}
 /* Wide art on a short card keeps its upper part (faces, the title), not just its middle. */
 .ph-wide img.bg,.ph-jump img.bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 28%}
-.ph-shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(11,18,32,0) 25%,rgba(11,18,32,.93) 100%)}
+.ph-shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(23,20,16,0) 25%,rgba(23,20,16,.93) 100%)}
 .ph-wide .foot{position:absolute;left:14px;right:12px;bottom:12px;display:flex;align-items:center;gap:10px}
 .ph-wide .ph-gname{font-size:15px;font-weight:700}
-.ph-wide .ph-gsub{color:rgba(244,248,252,.78);font-size:11.5px}
-.ph-playdot{width:38px;height:38px;border-radius:99px;display:grid;place-items:center;background:#F4F8FC;color:#0B1220;flex:none}
+.ph-wide .ph-gsub{color:rgba(245,239,227,.78);font-size:11.5px}
+.ph-playdot{width:38px;height:38px;border-radius:99px;display:grid;place-items:center;background:#F5EFE3;color:#171410;flex:none}
 .ph-rk{display:flex;align-items:flex-end}
 .ph-rk .num{font:900 92px/0.74 Archivo,Figtree,sans-serif;font-stretch:90%;color:transparent;-webkit-text-stroke:2px var(--dim);margin-right:-8px;letter-spacing:-.06em;min-width:44px;text-align:right}
 .ph-rk:nth-child(1) .num{-webkit-text-stroke-color:var(--acc)}
@@ -270,7 +275,7 @@ body #phone.ph-solid .ph-glassy{-webkit-backdrop-filter:none !important;backdrop
 .ph-sw{width:50px;height:30px;border-radius:99px;background:var(--p3);border:1px solid var(--edge2);position:relative;flex:none;transition:background 320ms,box-shadow 320ms}
 .ph-sw i{position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:99px;background:var(--mut);transition:transform 520ms var(--spring),background 260ms,width 200ms var(--ease);box-shadow:0 2px 6px rgba(0,0,0,.3)}
 .ph-sw:active i{width:28px}
-.ph-sw[aria-checked="true"]{background:linear-gradient(90deg,#34F2E8,#377BB6);box-shadow:0 0 18px -4px rgba(52,242,232,.6)}
+.ph-sw[aria-checked="true"]{background:linear-gradient(90deg,#3ED9B6,#2BAE8F);box-shadow:0 0 18px -4px rgba(62,217,182,.6)}
 .ph-sw[aria-checked="true"] i{transform:translateX(20px);background:#fff}
 .ph-sw[aria-checked="true"]:active i{transform:translateX(14px)}
 .ph-sw:disabled{opacity:.45}
@@ -312,9 +317,9 @@ body #phone.ph-solid .ph-glassy{-webkit-backdrop-filter:none !important;backdrop
 .ph-lp{display:flex;align-items:flex-start;will-change:transform}
 .ph-lp.anim{transition:transform 520ms var(--soft)}
 .ph-lp>div{flex:none;width:100%;min-height:300px}
-.ph-jump{display:block;width:calc(100% - var(--gl) - var(--gr));margin:16px var(--gr) 0 var(--gl);height:160px;border-radius:24px;position:relative;overflow:hidden;box-shadow:0 0 0 1px var(--edge);background:var(--p3);color:#F4F8FC}
+.ph-jump{display:block;width:calc(100% - var(--gl) - var(--gr));margin:16px var(--gr) 0 var(--gl);height:160px;border-radius:24px;position:relative;overflow:hidden;box-shadow:0 0 0 1px var(--edge);background:var(--p3);color:#F5EFE3}
 .ph-jump .foot{position:absolute;left:18px;right:16px;bottom:16px;display:flex;align-items:center;gap:12px}
-.ph-jump .eye{font:700 11px var(--ff);letter-spacing:.1em;text-transform:uppercase;color:#34F2E8}
+.ph-jump .eye{font:700 11px var(--ff);letter-spacing:.1em;text-transform:uppercase;color:#3ED9B6}
 .ph-jump .ph-disp{font-size:21px;margin:3px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ph-jump small{font-size:12.5px;opacity:.8}
 .ph-jump .ph-btn{height:44px}
@@ -423,7 +428,7 @@ body #phone.ph-solid .ph-glassy{-webkit-backdrop-filter:none !important;backdrop
 .ph-dl{flex:1;min-width:0;height:50px;border-radius:999px;background:var(--p2);border:1px solid var(--edge2);position:relative;overflow:hidden;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 20px;font:700 14.5px var(--ff);animation:ph-dlin 420ms var(--soft)}
 .ph-dl.mid{justify-content:center}
 @keyframes ph-dlin{from{transform:scaleX(.9);opacity:.5}to{transform:none;opacity:1}}
-.ph-dl i{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(90deg,#34F2E8,#377BB6);transition:width 240ms linear;opacity:.85}
+.ph-dl i{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(90deg,#3ED9B6,#2BAE8F);transition:width 240ms linear;opacity:.85}
 .ph-dl i::before{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.5) 50%,transparent 70%);background-size:200% 100%;animation:ph-shine 1.5s linear infinite}
 @keyframes ph-shine{from{background-position:120% 0}to{background-position:-80% 0}}
 .ph-dl span{position:relative;z-index:1;white-space:nowrap;text-shadow:0 1px 6px rgba(var(--bgc),.5)}
@@ -432,7 +437,7 @@ body #phone.ph-solid .ph-glassy{-webkit-backdrop-filter:none !important;backdrop
    (no total known yet) stays empty rather than showing a share nobody knows. */
 .ph-segbar{display:flex;gap:3px;height:8px}
 .ph-seg{flex:1 1 0;min-width:0;border-radius:99px;background:var(--edge2);overflow:hidden}
-.ph-seg>i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--acc),#377bb6);transition:width 240ms linear}
+.ph-seg>i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--acc),#2BAE8F);transition:width 240ms linear}
 .ph-seg.done>i{background:var(--acc)}
 .ph-seg.indet>i{background:transparent}
 .ph-dlrow .ph-segbar{margin:7px 0 5px}
@@ -477,7 +482,7 @@ body #phone.ph-solid .ph-glassy{-webkit-backdrop-filter:none !important;backdrop
 .ph-play svg{width:13px;height:13px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .ph-play b{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ph-bpinfo .ph-play{width:100%;max-width:440px;gap:6px;margin:4px 0 2px}
-.ph-bpinfo .ph-play>div{padding:8px 10px;border-radius:14px;background:rgba(15,24,41,.78);border-color:rgba(244,248,252,.12)}
+.ph-bpinfo .ph-play>div{padding:8px 10px;border-radius:14px;background:rgba(33,29,23,.78);border-color:rgba(245,239,227,.12)}
 .ph-bpinfo .ph-play span{font-size:10.5px}
 .ph-bpinfo .ph-play b{font-size:13px}
 .ph-bpgtop .ph-bpinfo h1{font-size:36px;-webkit-line-clamp:3}
@@ -514,7 +519,7 @@ body #phone.ph-solid .ph-glassy{-webkit-backdrop-filter:none !important;backdrop
 .ph-accout{padding:4px var(--gr) 0 var(--gl)}
 .ph-space{padding:10px 0 6px}
 .ph-bar{height:8px;border-radius:99px;background:var(--edge2);overflow:hidden}
-.ph-bar>i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--acc),#377bb6)}
+.ph-bar>i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--acc),#2BAE8F)}
 .ph-space>span{display:block;margin-top:7px;font-size:12.5px;color:var(--mut)}
 .ph-devname{border-bottom:0!important;padding-bottom:4px}
 .ph-devin{display:flex;gap:8px;padding:0 0 14px}
@@ -609,7 +614,7 @@ body.no-art #phone .ph-cover img,body.no-art #phone .ph-hero img,body.no-art #ph
 .ph-meter{display:flex;gap:3px;margin:14px 0 10px}
 .ph-meter i{flex:1;height:10px;border-radius:3px;background:var(--p3)}
 .ph-meter i.on{animation:ph-pop 520ms var(--spring) both}
-.ph-meter.a i.on{background:linear-gradient(180deg,#34F2E8,#2bb8c9)}
+.ph-meter.a i.on{background:linear-gradient(180deg,#3ED9B6,#2bb8c9)}
 .ph-meter.b i.on{background:linear-gradient(180deg,#8fb2ff,#5b84e8)}
 @keyframes ph-pop{from{opacity:0;transform:scale(.5)}to{opacity:1;transform:none}}
 .ph-svn{justify-content:space-between;align-items:baseline;gap:8px}
@@ -659,7 +664,7 @@ body.no-art #phone .ph-cover img,body.no-art #phone .ph-hero img,body.no-art #ph
 .ph-md td,.ph-md th{border:1px solid var(--edge2);padding:4px 8px}
 /* The launcher's own short messages, as a pill above the menu. */
 body.phone-on #toasts{position:fixed;left:0;right:0;top:auto;bottom:calc(var(--ph-toast,120) * 1px);z-index:170;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;padding:0 16px}
-body.phone-on #toasts .toast{max-width:100%;padding:11px 18px;border-radius:22px;border:0;background:#F4F8FC;color:#0B1220;font:600 13.5px/1.35 var(--ff);box-shadow:0 14px 34px rgba(0,0,0,.45);text-align:center;animation:ph-toast 420ms cubic-bezier(.34,1.56,.64,1) both}
+body.phone-on #toasts .toast{max-width:100%;padding:11px 18px;border-radius:22px;border:0;background:#F5EFE3;color:#171410;font:600 13.5px/1.35 var(--ff);box-shadow:0 14px 34px rgba(0,0,0,.45);text-align:center;animation:ph-toast 420ms cubic-bezier(.34,1.56,.64,1) both}
 body.phone-on #toasts .toast.bad{background:#ffe1e1;color:#7a1218}
 body.phone-on #toasts .toast.out{opacity:0;transition:opacity 220ms}
 @keyframes ph-toast{from{opacity:0;transform:translateY(30px) scale(.9)}to{opacity:1;transform:none}}
@@ -688,7 +693,7 @@ body.phone-on .uw-auto{min-height:44px}
 .ph-land.ph-flip .ph-safe-s{left:auto;right:0;transform:scaleX(-1)}
 
 /* ---------- starting up ---------- */
-.ph-boot{position:absolute;inset:0;z-index:100;background:#0B1220;color:#F4F8FC;overflow:hidden;transition:opacity 520ms,transform 620ms var(--ease)}
+.ph-boot{position:absolute;inset:0;z-index:100;background:#171410;color:#F5EFE3;overflow:hidden;transition:opacity 520ms,transform 620ms var(--ease)}
 .ph-boot.out{opacity:0;transform:scale(1.08);pointer-events:none}
 /* As it fades, everything in it stands still. A fading layer is drawn as one picture, and with the
    wall's columns, the glow and the bar still moving that picture was drawn again every frame: the
@@ -701,29 +706,29 @@ body.phone-on .uw-auto{min-height:44px}
    It is dimmed by the veil over it instead (the same look as at 52%), and shown by fading out the veil's
    solid cover. */
 .ph-wall{position:absolute;inset:-35% -45%;display:flex;gap:14px;justify-content:center;transform:rotate(-12deg)}
-.ph-boot .veil::before{content:"";position:absolute;inset:0;background:#0B1220;transition:opacity 420ms ease}
+.ph-boot .veil::before{content:"";position:absolute;inset:0;background:#171410;transition:opacity 420ms ease}
 .ph-wall.on~.veil::before{opacity:0}
 .ph-wall .c{flex:none;width:118px;display:flex;flex-direction:column;gap:14px;animation:ph-up 12s linear infinite;will-change:transform}
 .ph-wall .c:nth-child(even){animation-name:ph-down}
-.ph-wall .c img{display:block;width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:12px;background:#141f33}
+.ph-wall .c img{display:block;width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:12px;background:#282219}
 @keyframes ph-up{from{transform:translateY(0)}to{transform:translateY(-50%)}}
 @keyframes ph-down{from{transform:translateY(-50%)}to{transform:translateY(0)}}
-.ph-boot .veil{position:absolute;inset:0;background:radial-gradient(75% 55% at 50% 47%,rgba(11,18,32,.42) 0%,rgba(11,18,32,.7) 62%,rgba(11,18,32,.9) 100%) rgba(11,18,32,.48)}
-.ph-boot .glow{position:absolute;left:50%;top:44%;width:300px;height:300px;margin:-150px 0 0 -150px;border-radius:50%;background:radial-gradient(circle,rgba(52,242,232,.36) 0%,rgba(55,123,182,.18) 45%,rgba(11,18,32,0) 70%);animation:ph-glow 2.4s ease-in-out infinite}
+.ph-boot .veil{position:absolute;inset:0;background:radial-gradient(75% 55% at 50% 47%,rgba(23,20,16,.42) 0%,rgba(23,20,16,.7) 62%,rgba(23,20,16,.9) 100%) rgba(23,20,16,.48)}
+.ph-boot .glow{position:absolute;left:50%;top:44%;width:300px;height:300px;margin:-150px 0 0 -150px;border-radius:50%;background:radial-gradient(circle,rgba(62,217,182,.36) 0%,rgba(43,174,143,.18) 45%,rgba(23,20,16,0) 70%);animation:ph-glow 2.4s ease-in-out infinite}
 @keyframes ph-glow{0%,100%{opacity:.5;transform:scale(1)}50%{opacity:.9;transform:scale(1.1)}}
 .ph-boot .mid{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding-bottom:40px}
 .ph-boot svg{animation:ph-mark 900ms 250ms var(--spring) both}
 @keyframes ph-mark{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}
 /* The name settles in by moving, not by its letter spacing: spacing is laid out again every frame, so
    the name hitched whenever the start-up work below it was busy. */
-.ph-boot .w{font-size:27px;letter-spacing:.01em;text-shadow:0 2px 18px rgba(11,18,32,.9);animation:ph-word 900ms 550ms cubic-bezier(.2,.8,.2,1) both}
+.ph-boot .w{font-size:27px;letter-spacing:.01em;text-shadow:0 2px 18px rgba(23,20,16,.9);animation:ph-word 900ms 550ms cubic-bezier(.2,.8,.2,1) both}
 @keyframes ph-word{from{opacity:0;transform:scaleX(1.3)}to{opacity:1;transform:none}}
 /* The loading bar and its words (not .ld: that marks a picture that has loaded). */
-.ph-bootbar{position:absolute;left:50%;bottom:calc(17% + 30px + var(--sb));width:140px;height:4px;margin-left:-70px;border-radius:99px;background:rgba(244,248,252,.12);overflow:hidden}
+.ph-bootbar{position:absolute;left:50%;bottom:calc(17% + 30px + var(--sb));width:140px;height:4px;margin-left:-70px;border-radius:99px;background:rgba(245,239,227,.12);overflow:hidden}
 .ph-land .ph-bootbar{bottom:calc(14% + 26px)}
-.ph-bootsay{position:absolute;left:0;right:0;bottom:calc(17% + var(--sb));text-align:center;font:600 12.5px var(--ff);color:rgba(244,248,252,.62);letter-spacing:.02em}
+.ph-bootsay{position:absolute;left:0;right:0;bottom:calc(17% + var(--sb));text-align:center;font:600 12.5px var(--ff);color:rgba(245,239,227,.62);letter-spacing:.02em}
 .ph-land .ph-bootsay{bottom:14%}
-.ph-bootbar i{position:absolute;top:0;bottom:0;left:0;width:40%;border-radius:99px;background:linear-gradient(90deg,rgba(52,242,232,0),#34F2E8,rgba(55,123,182,0));animation:ph-sweep 1.2s cubic-bezier(.4,0,.2,1) infinite}
+.ph-bootbar i{position:absolute;top:0;bottom:0;left:0;width:40%;border-radius:99px;background:linear-gradient(90deg,rgba(62,217,182,0),#3ED9B6,rgba(43,174,143,0));animation:ph-sweep 1.2s cubic-bezier(.4,0,.2,1) infinite}
 @keyframes ph-sweep{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
 
 @media (prefers-reduced-motion:reduce){
@@ -831,10 +836,10 @@ body.phone-on .uw-auto{min-height:44px}
 
 /* ---------- Big Picture mode (phone.js): sideways, full screen, for a controller and fingers ---------- */
 /* Always dark, whatever the phone layout's theme. Drawn over the phone layout, under the start-up screen. */
-.ph-bp,#phone.ph-bpon .ph-sheet,#phone.ph-bpon .ph-scrim{--bg:#0B1220;--bgc:11,18,32;--p1:#0f1829;--p2:#141f33;--p3:#1b2942;--fg:#F4F8FC;--mut:#a7b3c4;--dim:#7d8aa0;--acc:#34F2E8;--edge:rgba(244,248,252,.09);--edge2:rgba(244,248,252,.17);--glass:rgba(22,33,54,.58);--glass2:rgba(18,27,45,.94);--shadow:rgba(0,0,0,.6);
-  --accbg:rgba(52,242,232,.15)}
+.ph-bp,#phone.ph-bpon .ph-sheet,#phone.ph-bpon .ph-scrim{--bg:#171410;--bgc:23,20,16;--p1:#211D17;--p2:#282219;--p3:#362E24;--fg:#F5EFE3;--mut:#B9AE9C;--dim:#9C9180;--acc:#3ED9B6;--edge:rgba(245,239,227,.09);--edge2:rgba(245,239,227,.17);--glass:rgba(34,29,23,.58);--glass2:rgba(27,23,18,.94);--shadow:rgba(0,0,0,.6);
+  --accbg:rgba(62,217,182,.15)}
 .ph-bp{position:absolute;inset:0;z-index:80;background:var(--bg);color:var(--fg);overflow:hidden;touch-action:pan-y;container:ph-bp/size;animation:ph-bpfade 200ms ease-out both}
-#phone.ph-hc .ph-bp{--mut:#dbe3ee;--dim:#b4c0d2;--edge:rgba(244,248,252,.24);--edge2:rgba(244,248,252,.4)}
+#phone.ph-hc .ph-bp{--mut:#EDE4D0;--dim:#CBC0AA;--edge:rgba(245,239,227,.24);--edge2:rgba(245,239,227,.4)}
 @keyframes ph-bpfade{from{opacity:0}to{opacity:1}}
 @keyframes ph-bpin{from{opacity:0;transform:scale(1.03)}to{opacity:1;transform:none}}
 /* While the screen turns (in or out), only the dark shows: the art and the page wait, then come in. */
@@ -850,14 +855,14 @@ body.phone-on .uw-auto{min-height:44px}
 /* Dimmed by fading only: blurring a full-screen picture on every change made scrolling stutter. */
 .ph-bp.dim .ph-bpbg{opacity:.18}
 .ph-bp .sc1,.ph-bp .sc2{position:absolute;inset:0;pointer-events:none}
-.ph-bp .sc1{background:linear-gradient(90deg,var(--bg) 0%,rgba(11,18,32,.86) 30%,rgba(11,18,32,.2) 68%,rgba(11,18,32,0) 100%)}
-.ph-bp .sc2{background:linear-gradient(180deg,rgba(11,18,32,.6) 0%,rgba(11,18,32,0) 24%,rgba(11,18,32,0) 44%,rgba(11,18,32,.96) 80%)}
+.ph-bp .sc1{background:linear-gradient(90deg,var(--bg) 0%,rgba(23,20,16,.86) 30%,rgba(23,20,16,.2) 68%,rgba(23,20,16,0) 100%)}
+.ph-bp .sc2{background:linear-gradient(180deg,rgba(23,20,16,.6) 0%,rgba(23,20,16,0) 24%,rgba(23,20,16,0) 44%,rgba(23,20,16,.96) 80%)}
 .ph-bpin{position:absolute;inset:0}
 /* The top: the sections (or Back), the controller's buttons, and the way out. */
 .ph-bptop{position:absolute;top:calc(var(--pt) + 12px);left:var(--ol);right:var(--or);display:flex;gap:10px;align-items:center;z-index:4}
 /* The shade under the top bar: what scrolls up goes dark and soft behind it instead of running into
    the tabs and buttons. Light over a page's art, darker once the page has moved (.sct). */
-.ph-bpshade{position:absolute;left:0;right:0;top:0;height:calc(var(--pt) + 86px);z-index:3;pointer-events:none;background:linear-gradient(180deg,rgba(11,18,32,.9) 0%,rgba(11,18,32,.62) 52%,rgba(11,18,32,0) 100%);opacity:.55;transition:opacity 260ms ease}
+.ph-bpshade{position:absolute;left:0;right:0;top:0;height:calc(var(--pt) + 86px);z-index:3;pointer-events:none;background:linear-gradient(180deg,rgba(23,20,16,.9) 0%,rgba(23,20,16,.62) 52%,rgba(23,20,16,0) 100%);opacity:.55;transition:opacity 260ms ease}
 body .ph-bp .ph-bpshade{-webkit-backdrop-filter:blur(12px) !important;backdrop-filter:blur(12px) !important;-webkit-mask-image:linear-gradient(180deg,#000 55%,transparent);mask-image:linear-gradient(180deg,#000 55%,transparent)}
 .ph-bp.sct .ph-bpshade,.ph-bp.dim .ph-bpshade{opacity:1}
 body #phone.ph-lite .ph-bp .ph-bpshade,body #phone.ph-solid .ph-bp .ph-bpshade{-webkit-backdrop-filter:none !important;backdrop-filter:none !important}
@@ -868,14 +873,14 @@ body #phone.ph-lite .ph-bp .ph-bpshade,body #phone.ph-solid .ph-bp .ph-bpshade{-
 .ph-bpghost,.ph-bpghost *{animation:none !important;transition:none !important}
 .ph-bptabs{display:flex;align-items:center;gap:6px}
 .ph-bptabs .in{position:relative;display:flex;padding:4px;border-radius:999px;background:var(--glass2);border:1px solid rgba(255,255,255,.12)}
-.ph-bptabs .th{position:absolute;left:4px;top:4px;bottom:4px;width:44px;border-radius:999px;background:#F4F8FC;transition:transform 460ms var(--soft),width 460ms var(--soft)}
-.ph-bptabs .in button{position:relative;z-index:1;height:38px;min-width:44px;padding:0 11px;display:flex;align-items:center;justify-content:center;gap:7px;font:700 13.5px var(--ff);color:#F4F8FC;border-radius:999px;transition:color 240ms;white-space:nowrap}
+.ph-bptabs .th{position:absolute;left:4px;top:4px;bottom:4px;width:44px;border-radius:999px;background:#F5EFE3;transition:transform 460ms var(--soft),width 460ms var(--soft)}
+.ph-bptabs .in button{position:relative;z-index:1;height:38px;min-width:44px;padding:0 11px;display:flex;align-items:center;justify-content:center;gap:7px;font:700 13.5px var(--ff);color:#F5EFE3;border-radius:999px;transition:color 240ms;white-space:nowrap}
 .ph-bptabs .in button span{display:none}
-.ph-bptabs .in button.on{color:#0B1220;padding:0 16px 0 13px}
+.ph-bptabs .in button.on{color:#171410;padding:0 16px 0 13px}
 .ph-bptabs .in button.on span{display:inline}
-.ph-bptabs .in button em{position:absolute;top:3px;right:3px;min-width:16px;height:16px;padding:0 4px;border-radius:99px;background:#34F2E8;color:#06202a;font:800 10px/16px var(--ff);font-style:normal}
+.ph-bptabs .in button em{position:absolute;top:3px;right:3px;min-width:16px;height:16px;padding:0 4px;border-radius:99px;background:#3ED9B6;color:#152019;font:800 10px/16px var(--ff);font-style:normal}
 .ph-bptabs .in button.on em{position:static}
-.ph-bp .glyph{width:24px;height:24px;color:#F4F8FC}
+.ph-bp .glyph{width:24px;height:24px;color:#F5EFE3}
 .ph-bphints{display:flex;gap:14px;font:600 12.5px var(--ff);margin-right:6px;white-space:nowrap}
 .ph-bphints span{display:flex;align-items:center;gap:6px}
 .ph-bpback{background:var(--glass2);padding-left:12px}
@@ -888,18 +893,18 @@ body #phone.ph-lite .ph-bp .ph-bpshade,body #phone.ph-solid .ph-bp .ph-bpshade{-
 .ph-bpinfo>:first-child{margin-top:auto}
 .ph-bpinfo>:nth-child(2){animation-delay:40ms}.ph-bpinfo>:nth-child(3){animation-delay:80ms}.ph-bpinfo>:nth-child(4){animation-delay:120ms}
 .ph-bpinfo .tags{display:flex;gap:6px}
-.ph-bpinfo .ph-tag.lt{background:#F4F8FC;color:#0B1220}
+.ph-bpinfo .ph-tag.lt{background:#F5EFE3;color:#171410}
 .ph-bpinfo .logo{display:block;max-width:190px;max-height:64px;object-fit:contain;object-position:0 50%;filter:drop-shadow(0 6px 18px rgba(0,0,0,.7))}
 .ph-bpinfo h1{font-size:30px;line-height:1.05;text-shadow:0 2px 18px rgba(0,0,0,.6);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.ph-bpinfo .line{font-size:13px;color:rgba(244,248,252,.86);text-shadow:0 1px 10px rgba(0,0,0,.6)}
+.ph-bpinfo .line{font-size:13px;color:rgba(245,239,227,.86);text-shadow:0 1px 10px rgba(0,0,0,.6)}
 .ph-bpinfo .ph-bpacts{gap:8px;margin-top:4px;width:100%}
 .ph-bpinfo .ph-cta{flex:1;max-width:330px;display:flex;gap:8px;min-width:0}
 .ph-bpinfo .ph-cta .ph-btn.pri{flex:1}
 .ph-bpinfo .ph-bpab{font-size:13px;line-height:1.5;color:var(--mut);max-width:400px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .ph-bpinfo .ph-bpchips{gap:6px;flex-wrap:wrap}
 .ph-bpinfo .ph-chip{height:28px;font-size:12px;background:var(--glass2)}
-.ph-bp .ph-btn.sec,.ph-bp .ph-ibtn.solid,.ph-bp .ph-rbtn,.ph-bp .ph-dl{background:rgba(20,31,51,.92)}
-.ph-bpinfo .ph-tag.acc,.ph-bp .ph-tag.acc{background:rgba(52,242,232,.18);color:#34F2E8}
+.ph-bp .ph-btn.sec,.ph-bp .ph-ibtn.solid,.ph-bp .ph-rbtn,.ph-bp .ph-dl{background:rgba(40,34,25,.92)}
+.ph-bpinfo .ph-tag.acc,.ph-bp .ph-tag.acc{background:rgba(62,217,182,.18);color:#3ED9B6}
 .ph-bpscore{font:700 12.5px var(--ff);color:#3ddc97;text-shadow:0 1px 8px rgba(0,0,0,.6)}
 .ph-bpscore.mid{color:#f5b53d}.ph-bpscore.low{color:#ff8a8d}
 /* Home: the first screen is the focused game over the shelf; the rows are a press of down away. */
@@ -920,7 +925,7 @@ body #phone.ph-lite .ph-bp .ph-bpshade,body #phone.ph-solid .ph-bp .ph-bpshade{-
 .ph-bpshelf::-webkit-scrollbar{display:none}
 .ph-bpshelf button{flex:none;width:72px;border-radius:8px;transition:width 460ms var(--soft),box-shadow 300ms}
 .ph-bpshelf button .ph-cover{border-radius:8px}
-.ph-bpshelf button.f{width:92px;box-shadow:0 0 0 3px #34F2E8,0 18px 40px -10px rgba(52,242,232,.6)}
+.ph-bpshelf button.f{width:92px;box-shadow:0 0 0 3px #3ED9B6,0 18px 40px -10px rgba(62,217,182,.6)}
 .ph-bphero .ph-bpinfo{bottom:calc(var(--sb) + 172px)}
 /* A taller screen (a big phone): the design's own, bigger shelf. */
 @container ph-bp (min-height:500px){
@@ -935,17 +940,17 @@ body #phone.ph-lite .ph-bp .ph-bpshade,body #phone.ph-solid .ph-bp .ph-bpshade{-
 .ph-bpgtop{display:flex;gap:24px;align-items:flex-start;min-height:calc(100% - 20px);padding-bottom:18px}
 .ph-bpgtop .ph-bpinfo{position:static;flex:1;min-width:0;width:auto;max-width:460px}
 .ph-bpgtop .ph-bpinfo>:first-child{margin-top:0}
-.ph-bpside{flex:none;width:250px;margin-left:auto;padding:8px 16px;border-radius:22px;background:rgba(15,24,41,.88);border:1px solid rgba(244,248,252,.12);box-shadow:0 20px 50px rgba(0,0,0,.55);animation:ph-rise 520ms 100ms var(--ease) both}
+.ph-bpside{flex:none;width:250px;margin-left:auto;padding:8px 16px;border-radius:22px;background:rgba(33,29,23,.88);border:1px solid rgba(245,239,227,.12);box-shadow:0 20px 50px rgba(0,0,0,.55);animation:ph-rise 520ms 100ms var(--ease) both}
 .ph-bpside div{display:flex;justify-content:space-between;gap:12px;align-items:center;min-height:36px;font-size:13px}
-.ph-bpside div+div{border-top:1px solid rgba(244,248,252,.1)}
+.ph-bpside div+div{border-top:1px solid rgba(245,239,227,.1)}
 .ph-bpside span{display:block;color:var(--mut)}
 .ph-bpside span::first-letter{text-transform:uppercase}
 .ph-bpside b{text-align:right;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ph-bpgbody{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px;align-items:start}
 .ph-bpgbody>.ph-col{gap:14px;min-width:0}
-.ph-bpgbody .ph-about{padding:16px;border-radius:22px;background:rgba(20,31,51,.92);border:1px solid var(--edge)}
-.ph-bpgbody .ph-panel{background:rgba(20,31,51,.92)}
-.ph-bpgbody .ph-about p{color:#c9d3e0}
+.ph-bpgbody .ph-about{padding:16px;border-radius:22px;background:rgba(40,34,25,.92);border:1px solid var(--edge)}
+.ph-bpgbody .ph-panel{background:rgba(40,34,25,.92)}
+.ph-bpgbody .ph-about p{color:#D8CFBB}
 .ph-bpscroll.game>.ph-bpsec{margin:10px calc(-1 * var(--or)) 0 calc(-1 * var(--ol))}
 .ph-bpachg{padding:16px;display:flex;flex-direction:column;gap:8px}
 .ph-bpachg h2{font-size:17px}
@@ -974,7 +979,7 @@ body #phone.ph-lite .ph-bp .ph-bpshade,body #phone.ph-solid .ph-bp .ph-bpshade{-
 .ph-bplist .ph-lrow{padding:8px 0;--gl:0px;--gr:0px}
 .ph-bplist .ph-bprow{margin-bottom:8px}
 .ph-bplead{font-size:14px;line-height:1.5;margin-bottom:14px}
-.ph-bpempty{display:flex;align-items:center;gap:14px;padding:16px 18px;border-radius:18px;background:rgba(20,31,51,.92);border:1px solid var(--edge);color:var(--mut);font-size:14px;text-align:left;width:100%}
+.ph-bpempty{display:flex;align-items:center;gap:14px;padding:16px 18px;border-radius:18px;background:rgba(40,34,25,.92);border:1px solid var(--edge);color:var(--mut);font-size:14px;text-align:left;width:100%}
 .ph-bpempty small{display:block;color:var(--acc);font:600 12.5px var(--ff);margin-top:2px}
 .ph-bpq{display:flex;align-items:center;gap:8px;height:40px;padding:0 14px;border-radius:999px;background:var(--glass2);border:1px solid var(--edge2);width:min(330px,46%);color:var(--mut)}
 .ph-bpq input{flex:1;min-width:0;background:none;border:0;outline:0;color:var(--fg);font:500 14px var(--ff)}
@@ -997,7 +1002,7 @@ body #phone.ph-lite .ph-bp .ph-bpshade,body #phone.ph-solid .ph-bp .ph-bpshade{-
 .ph-fc .ph-cover{border-radius:12px;box-shadow:0 22px 36px -18px rgba(0,0,0,.85),0 0 0 1px var(--edge)}
 .ph-fc:not(.f) .ph-cover img{filter:brightness(.72)}
 .ph-bp.pad .ph-fc.ph-bpon{outline:0;box-shadow:none}
-.ph-bp.pad .ph-fc.ph-bpon .ph-cover{box-shadow:0 0 0 3px #34F2E8,0 22px 40px -14px rgba(52,242,232,.5)}
+.ph-bp.pad .ph-fc.ph-bpon .ph-cover{box-shadow:0 0 0 3px #3ED9B6,0 22px 40px -14px rgba(62,217,182,.5)}
 .ph-flowcap{flex:none;text-align:center;padding:6px 16px 12px;min-height:46px}
 .ph-flowcap b{display:block;font:700 17px var(--ff);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ph-flowcap small{display:block;margin-top:2px;font-size:12.5px;color:var(--mut)}
@@ -1005,32 +1010,32 @@ body #phone.ph-lite .ph-bp .ph-bpshade,body #phone.ph-solid .ph-bp .ph-bpshade{-
 .ph-bpsort .ph-ic{width:16px;height:16px;color:var(--acc)}
 .ph-bpbar{flex:none;width:1px;margin:6px 2px;background:var(--edge2)}
 .ph-bpfeats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:14px}
-.ph-bpfeats .ph-panel{padding:16px;background:rgba(20,31,51,.92)}
+.ph-bpfeats .ph-panel{padding:16px;background:rgba(40,34,25,.92)}
 .ph-bpfeats .ph-ic{color:#f5c84b}
 .ph-bpfeats b{display:block;margin:8px 0 4px;font-size:14px}
 .ph-bpfeats p{font-size:12.5px;line-height:1.45;color:var(--mut)}
-.ph-bpnote{font-size:13.5px;line-height:1.5;color:var(--mut);padding:12px 16px;border-radius:16px;background:rgba(20,31,51,.92);margin-bottom:12px}
+.ph-bpnote{font-size:13.5px;line-height:1.5;color:var(--mut);padding:12px 16px;border-radius:16px;background:rgba(40,34,25,.92);margin-bottom:12px}
 .ph-bplist>.ph-btn{align-self:flex-start}
-.ph-bpstats{display:grid;grid-template-columns:repeat(4,1fr);padding:14px 6px;background:rgba(20,31,51,.92)}
+.ph-bpstats{display:grid;grid-template-columns:repeat(4,1fr);padding:14px 6px;background:rgba(40,34,25,.92)}
 .ph-bpstats div{text-align:center}
 .ph-bpstats b{display:block;font:800 22px var(--ff)}
 .ph-bpstats span{font-size:12px;color:var(--mut)}
 .ph-bplist .ph-bpline{margin:0 calc(-1 * var(--or)) 0 calc(-1 * var(--ol))}
-.ph-bplb{padding:6px 16px;background:rgba(20,31,51,.92)}
+.ph-bplb{padding:6px 16px;background:rgba(40,34,25,.92)}
 .ph-bplb>div,.ph-bplb>button{display:flex;gap:12px;align-items:center;min-height:36px;font-size:13.5px}
 .ph-bplb>button{width:100%;border:0;background:none;color:inherit;font-family:inherit;text-align:left;border-radius:10px;padding:0 6px;margin:0 -6px;width:calc(100% + 12px)}
 .ph-bplb>*+*{border-top:1px solid var(--edge)}
-.ph-bp.pad .ph-bplb>button.ph-bpon{background:#F4F8FC;color:#0B1220}
-.ph-bp.pad .ph-bplb>button.ph-bpon span{color:#0B1220}
+.ph-bp.pad .ph-bplb>button.ph-bpon{background:#F5EFE3;color:#171410}
+.ph-bp.pad .ph-bplb>button.ph-bpon span{color:#171410}
 /* Another player's profile in Big Picture (bpPlayerHTML) */
-.ph-bppf{border-radius:18px;overflow:hidden;border:1px solid rgba(244,248,252,.12);flex:none}
+.ph-bppf{border-radius:18px;overflow:hidden;border:1px solid rgba(245,239,227,.12);flex:none}
 .ph-bppvrep{align-self:flex-start;margin:6px 0 24px}
 .ph-bplb span{width:26px;color:var(--mut)}
 .ph-bplb b{flex:1}
 .ph-bplb em{font-style:normal;color:var(--acc);font-weight:700}
 .ph-bplb .you b{color:var(--acc)}
 .ph-bprow .ph-ic{flex:none}
-.ph-bprow{display:flex;align-items:center;gap:14px;min-height:54px;padding:0 18px;border-radius:16px;background:rgba(20,31,51,.92);border:1px solid rgba(244,248,252,.1);font:600 15px var(--ff);color:#F4F8FC;width:100%;flex:none;animation:ph-rise 420ms var(--ease) both}
+.ph-bprow{display:flex;align-items:center;gap:14px;min-height:54px;padding:0 18px;border-radius:16px;background:rgba(40,34,25,.92);border:1px solid rgba(245,239,227,.1);font:600 15px var(--ff);color:#F5EFE3;width:100%;flex:none;animation:ph-rise 420ms var(--ease) both}
 .ph-bprow .ph-ic{color:var(--mut)}
 .ph-bprow.red,.ph-bprow.red .ph-ic{color:#ff6b6f}
 .ph-bprow.set{padding:10px 18px}
@@ -1045,29 +1050,29 @@ body #phone.ph-lite .ph-bp .ph-bpshade,body #phone.ph-solid .ph-bp .ph-bpshade{-
 .ph-bpmenu .rows{flex:1;display:flex;flex-direction:column;gap:8px;max-height:100%;overflow-y:auto;scrollbar-width:none;padding:4px}
 .ph-bpmenu .rows::-webkit-scrollbar{display:none}
 /* The controller's highlight: only while a controller (or keyboard) is in use. */
-.ph-bp.pad .ph-bpon{outline:3px solid #F4F8FC;outline-offset:3px;box-shadow:0 0 0 7px rgba(52,242,232,.55)}
-.ph-bp.pad .ph-bpshelf .ph-bpon{outline:0;box-shadow:0 0 0 3px #34F2E8,0 18px 40px -10px rgba(52,242,232,.6)}
+.ph-bp.pad .ph-bpon{outline:3px solid #F5EFE3;outline-offset:3px;box-shadow:0 0 0 7px rgba(62,217,182,.55)}
+.ph-bp.pad .ph-bpshelf .ph-bpon{outline:0;box-shadow:0 0 0 3px #3ED9B6,0 18px 40px -10px rgba(62,217,182,.6)}
 .ph-bp.pad .ph-bptabs .in .ph-bpon{outline-offset:-1px}
-.ph-bp.pad .ph-bprow.set:has(.ph-bpon){outline:3px solid #F4F8FC;outline-offset:2px}
+.ph-bp.pad .ph-bprow.set:has(.ph-bpon){outline:3px solid #F5EFE3;outline-offset:2px}
 .ph-bp.pad .ph-bprow.set .ph-bpon{outline:0;box-shadow:none}
-.ph-bp.pad .ph-bprow.ph-bpon{background:#F4F8FC;color:#0B1220;outline:0}
-.ph-bp.pad .ph-bprow.ph-bpon .ph-ic,.ph-bp.pad .ph-bprow.ph-bpon small{color:#0B1220}
+.ph-bp.pad .ph-bprow.ph-bpon{background:#F5EFE3;color:#171410;outline:0}
+.ph-bp.pad .ph-bprow.ph-bpon .ph-ic,.ph-bp.pad .ph-bprow.ph-bpon small{color:#171410}
 .ph-bp.pad .ph-bpgrid .ph-bpon,.ph-bp.pad .ph-bpline .ph-bpon{outline:0;box-shadow:none}
-.ph-bp.pad .ph-bpline .ph-bpon .ph-cover{box-shadow:0 0 0 3px #34F2E8}
+.ph-bp.pad .ph-bpline .ph-bpon .ph-cover{box-shadow:0 0 0 3px #3ED9B6}
 .ph-bp.pad .ph-bpline .ph-bpon{transform:scale(1.05)}
-.ph-bp.pad [data-f].ph-bpon{outline:3px solid #F4F8FC;outline-offset:3px;box-shadow:0 0 0 7px rgba(52,242,232,.4)}
+.ph-bp.pad [data-f].ph-bpon{outline:3px solid #F5EFE3;outline-offset:3px;box-shadow:0 0 0 7px rgba(62,217,182,.4)}
 .ph-bp.pad .ph-bptabs .in button.ph-bpon{outline-offset:-1px}
-.ph-bp.pad .ph-chip.ph-bpon{outline:3px solid #F4F8FC;outline-offset:2px}
+.ph-bp.pad .ph-chip.ph-bpon{outline:3px solid #F5EFE3;outline-offset:2px}
 /* Sheets (a README, reviews, writing one) come up over Big Picture mode, dark like it. */
 #phone.ph-bpon .ph-scrim{z-index:86}
 #phone.ph-bpon .ph-sheet{z-index:87;left:0;right:0;margin:0 auto;max-width:600px;max-height:92%;background:var(--p1);color:var(--fg)}
-#phone.ph-bppad .ph-sheet .ph-bpon{outline:3px solid #F4F8FC;outline-offset:2px;box-shadow:0 0 0 6px rgba(52,242,232,.45)}
-.ph-bp.pad .ph-bpgrid .ph-bpon .ph-cover{box-shadow:0 0 0 3px #34F2E8}
+#phone.ph-bppad .ph-sheet .ph-bpon{outline:3px solid #F5EFE3;outline-offset:2px;box-shadow:0 0 0 6px rgba(62,217,182,.45)}
+.ph-bp.pad .ph-bpgrid .ph-bpon .ph-cover{box-shadow:0 0 0 3px #3ED9B6}
 .ph-bp.pad .ph-bpgrid .ph-bpon{transform:scale(1.04);transition:transform 260ms var(--soft)}
 .ph-bp button:focus-visible{outline:0}
 #phone.ph-lite .ph-bp .ph-bpbg img.blur{filter:none;transform:none}
 /* Performance mode has no shadows: the rings are outlines instead. */
-#phone.ph-lite .ph-bpshelf button.f,#phone.ph-lite .ph-bp.pad .ph-bpgrid .ph-bpon .ph-cover{outline:3px solid #34F2E8;outline-offset:2px}
+#phone.ph-lite .ph-bpshelf button.f,#phone.ph-lite .ph-bp.pad .ph-bpgrid .ph-bpon .ph-cover{outline:3px solid #3ED9B6;outline-offset:2px}
 #phone.ph-lite .ph-bp.dim .ph-bpbg{opacity:.14}
 
 /* ---------- Accessibility (Settings) ---------- */
@@ -1082,8 +1087,8 @@ body #phone.ph-lite .ph-glassy{-webkit-backdrop-filter:none !important;backdrop-
 #phone.ph-still .ph-press:active{transform:none}
 #phone.ph-still .ph-wall .c{animation:none}
 /* High contrast: brighter secondary text and stronger edges. */
-#phone.ph-hc{--mut:#dbe3ee;--dim:#b4c0d2;--edge:rgba(244,248,252,.24);--edge2:rgba(244,248,252,.4)}
-#phone.ph-hc[data-theme="light"]{--mut:#26324a;--dim:#3b4860;--edge:rgba(11,18,32,.26);--edge2:rgba(11,18,32,.42);--acc:#05606a}
+#phone.ph-hc{--mut:#EDE4D0;--dim:#CBC0AA;--edge:rgba(245,239,227,.24);--edge2:rgba(245,239,227,.4)}
+#phone.ph-hc[data-theme="light"]{--mut:#26324a;--dim:#3b4860;--edge:rgba(23,20,16,.26);--edge2:rgba(23,20,16,.42);--acc:#05606a}
 
 /* A game's versions: the pill under its name, and the sheet that lists them */
 .ph-verpill{display:inline-flex;align-self:flex-start;align-items:center;gap:6px;margin-top:8px;padding:6px 10px 6px 9px;border-radius:99px;background:var(--p3);color:var(--fg);font:600 12.5px var(--ff)}
@@ -1185,8 +1190,8 @@ body #phone.ph-lite .ph-glassy{-webkit-backdrop-filter:none !important;backdrop-
 .ph-con img{border-radius:4px}
 .ph-wide,.ph-con,.ph-cons.list .ph-con,.ph-panel,.ph-note,.ph-play{border-radius:12px}
 .ph-score b,.ph-fly{border-radius:6px}
-.ph-btn.pri{background:#34F2E8;box-shadow:none}
-.ph-avatar{background:#34F2E8}
+.ph-btn.pri{background:#3ED9B6;box-shadow:none}
+.ph-avatar{background:#3ED9B6}
 /* Console and genre: one quiet line, not two pills */
 .ph-gpt .tags{gap:0 8px;align-items:center}
 .ph-gpt .tags .ph-tag{height:auto;padding:0;border-radius:0;background:none;color:var(--acc);font:800 10.5px/1.4 var(--ff);letter-spacing:.11em;text-transform:uppercase}

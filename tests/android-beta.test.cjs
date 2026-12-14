@@ -50,7 +50,7 @@ test('the phone\'s Big Picture mode turns sideways and hides the system bars, an
 });
 
 test('Big Picture mode is always dark, whatever the phone layout\'s theme', () => {
-  assert.match(css, /\.ph-bp,#phone\.ph-bpon \.ph-sheet,#phone\.ph-bpon \.ph-scrim\{--bg:#0B1220;/);
+  assert.match(css, /\.ph-bp,#phone\.ph-bpon \.ph-sheet,#phone\.ph-bpon \.ph-scrim\{--bg:#171410;/);
   assert.match(css, /#phone\.ph-bpon \.ph-safe-t,#phone\.ph-bpon \.ph-safe-s\{display:none\}/);
 });
 

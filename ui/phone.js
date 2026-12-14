@@ -148,7 +148,7 @@
   // Arrows that point along the reading direction (back, and the chevron that opens a row) turn round
   // when the page reads right to left.
   const ic = (k, cls = '') => `<svg class="ph-ic ${cls}${k === 'back' || k === 'chev' ? ' ph-dir' : ''}" viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
-  const MARK = '<svg width="W" height="W" viewBox="0 0 256 256" role="img" aria-label="RecompDeck"><defs><linearGradient id="ph-mg" x1="0" y1="38" x2="0" y2="218" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#34f2e8"/><stop offset="1" stop-color="#377bb6"/></linearGradient></defs><g fill="url(#ph-mg)" transform="translate(4 -2)"><path d="M40 40H88V168H116L64 220L12 168H40Z"/><path d="M104 40H172L216 84V116L180 152H104V116H164L180 100V92L164 76H104Z"/><path d="M132 168H184L236 220H184Z"/></g></svg>';
+  const MARK = '<svg width="W" height="W" viewBox="0 0 256 256" role="img" aria-label="RecompDeck"><defs><linearGradient id="ph-mg" x1="0" y1="38" x2="0" y2="218" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#3ED9B6"/><stop offset="1" stop-color="#2BAE8F"/></linearGradient></defs><g fill="url(#ph-mg)" transform="translate(4 -2)"><path d="M40 40H88V168H116L64 220L12 168H40Z"/><path d="M104 40H172L216 84V116L180 152H104V116H164L180 100V92L164 76H104Z"/><path d="M132 168H184L236 220H184Z"/></g></svg>';
   const mark = (w) => MARK.replace(/W/g, w);
   const RANK_COLORS = ['#f5c518', '#c0c8d4', '#d08a4e'];
   // Android and the web engine drawing this (Android System WebView), for telling what a phone has.
@@ -503,14 +503,14 @@
   }
   function libLine(a) {
     const st = stateOf(a);
-    if (st === 'update') return `<i class="ph-dot" style="--c:#34F2E8"></i> ${esc(t('Update Ready'))}`;
+    if (st === 'update') return `<i class="ph-dot" style="--c:#3ED9B6"></i> ${esc(t('Update Ready'))}`;
     if (st === 'busy') return esc(S.library[a.id] ? t('Updating') : t('Downloading'));
     if (st === 'paused') return esc(t('Paused'));
     return esc(playedFor(S.library[a.id]));
   }
   function libOver(a) {
     if (isBusy(a)) return `<span class="ph-ringp">${ring(a.id, 46)}</span>`;
-    if (stateOf(a) === 'update') return `<span class="ph-badge"><i class="ph-dot" style="--c:#34F2E8"></i>${esc(t('Update'))}</span>`;
+    if (stateOf(a) === 'update') return `<span class="ph-badge"><i class="ph-dot" style="--c:#3ED9B6"></i>${esc(t('Update'))}</span>`;
     return '';
   }
   // The original game downloaded for a recomp (S.twinOf: source id -> recomp id, set in app.js
