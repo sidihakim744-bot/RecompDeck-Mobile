@@ -4054,5 +4054,8 @@
  "1 install finished": "1 installatie klaar",
  "{n} installs finished": "{n} installaties klaar",
  "1 install didn't finish": "1 installatie is niet afgemaakt",
- "{n} installs didn't finish": "{n} installaties zijn niet afgemaakt"
+ "{n} installs didn't finish": "{n} installaties zijn niet afgemaakt",
+ "Add a Download Source?": "Add a Download Source?",
+ "Add the download source at {host}?": "Add the download source at {host}?",
+ "Nothing is fetched until you confirm. Its games then join the Catalog.": "Nothing is fetched until you confirm. Its games then join the Catalog."
 }

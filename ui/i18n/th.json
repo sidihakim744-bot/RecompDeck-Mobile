@@ -4054,5 +4054,8 @@
  "1 install finished": "ติดตั้งเสร็จ 1 รายการ",
  "{n} installs finished": "ติดตั้งเสร็จ {n} รายการ",
  "1 install didn't finish": "ติดตั้งไม่เสร็จ 1 รายการ",
- "{n} installs didn't finish": "ติดตั้งไม่เสร็จ {n} รายการ"
+ "{n} installs didn't finish": "ติดตั้งไม่เสร็จ {n} รายการ",
+ "Add a Download Source?": "Add a Download Source?",
+ "Add the download source at {host}?": "Add the download source at {host}?",
+ "Nothing is fetched until you confirm. Its games then join the Catalog.": "Nothing is fetched until you confirm. Its games then join the Catalog."
 }

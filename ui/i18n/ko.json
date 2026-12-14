@@ -4054,5 +4054,8 @@
  "1 install finished": "설치 1개가 끝났습니다",
  "{n} installs finished": "설치 {n}개가 끝났습니다",
  "1 install didn't finish": "설치 1개가 끝나지 않았습니다",
- "{n} installs didn't finish": "설치 {n}개가 끝나지 않았습니다"
+ "{n} installs didn't finish": "설치 {n}개가 끝나지 않았습니다",
+ "Add a Download Source?": "Add a Download Source?",
+ "Add the download source at {host}?": "Add the download source at {host}?",
+ "Nothing is fetched until you confirm. Its games then join the Catalog.": "Nothing is fetched until you confirm. Its games then join the Catalog."
 }

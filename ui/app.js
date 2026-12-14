@@ -11270,17 +11270,7 @@ async function act(el, e) {
     case 'catalog-save': return saveCatalogSettings();
     case 'source-add': {
       const input = document.getElementById('src-url');
-      const url = input ? input.value.trim() : '';
-      if (!url) return;
-      try {
-        const r = await invoke('source_add', { url });
-        S.settings.ui = Object.assign({}, S.settings.ui, { sources: r.sources });
-        S.sources = await invoke('source_list'); srcTwinReset();
-        await loadCatalog(true);
-        toast(tf('{n} games added from the source.', { n: r.games }));
-        if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
-      } catch (err) { fail(err); }
-      return;
+      return addSourceByUrl(input ? input.value : '');
     }
     case 'debrid-signin': {
       const cidEl = document.getElementById('db-client');
@@ -12832,6 +12822,75 @@ T.event.listen('goto', ({ payload: p }) => {
   if (p.view === 'shots') { S.shotsGame = p.id || ''; go('shots'); }
 });
 T.event.listen('toast', ({ payload }) => toast(t(String(payload)), true));
+// Adding a source by its link, typed in Settings → Download sources or followed from a browser
+// link (recompdeck://source?url=…): fetched now, so its games are there at once, and the Catalog
+// is read again with them in it. One road for both: the typed link and the followed one fetch and
+// fail in exactly the same way.
+async function addSourceByUrl(url) {
+  url = String(url || '').trim();
+  if (!url) return;
+  try {
+    const r = await invoke('source_add', { url });
+    S.settings.ui = Object.assign({}, S.settings.ui, { sources: r.sources });
+    S.sources = await invoke('source_list'); srcTwinReset();
+    await loadCatalog(true);
+    toast(tf('{n} games added from the source.', { n: r.games }));
+    if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
+  } catch (err) { fail(err); }
+}
+// A link that starts the launcher: its ask or page waits out the first-time setup, like a game
+// link waits for the catalog — either would open behind it. Neither the source ask nor a search
+// needs the catalog itself (the ask fetches, Discover shows its loading until the catalog is in).
+async function waitForLink() {
+  const started = Date.now();
+  while (document.querySelector('.oob') && Date.now() - started < 120000) await new Promise((ok) => setTimeout(ok, 400));
+}
+// A source link from a browser (recompdeck://source?url=<encoded>): the core already refused
+// anything that isn't a plain http(s) list address, and this checks the same before asking —
+// a refused link gets no dialog at all. Nothing is fetched until the player confirms here, with
+// the host and the full address in front of them; confirming follows the typed link's own road.
+async function openLinkedSource(url) {
+  url = String(url || '');
+  if (url.length > 2048 || url.includes('#') || url.includes('\\') || /\s/.test(url)) return;
+  // The host as written must be there: URL parsers forgive extra slashes and a missing `//`.
+  const sep = url.indexOf('://');
+  if (sep < 0 || !url.slice(sep + 3).split(/[/?#]/)[0]) return;
+  let host = '';
+  try {
+    const u = new URL(url);
+    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !u.hostname || u.username || u.password || u.hash) return;
+    host = u.host;
+  } catch (e) { return; }
+  invoke('take_link').catch(() => {});
+  await waitForLink();
+  const question = tf('Add the download source at {host}?', { host });
+  const text = `<p>${esc(question)}</p><p>${esc(url)}</p><p>${esc(t('Nothing is fetched until you confirm. Its games then join the Catalog.'))}</p>`;
+  const tvHead = `<h3>${esc(t('Add a Download Source?'))}</h3><p class="tv-sreq-p">${esc(question)}</p><p class="tv-sreq-p">${esc(url)}</p>`;
+  const picked = await ask(t('Add a Download Source?'), text,
+    [{ label: t('Add'), v: 'add', main: true }, { label: t('Cancel'), v: null }], false, tvHead);
+  if (picked !== 'add') return;
+  await addSourceByUrl(url);
+}
+// A search link from a browser (recompdeck://search?q=<text>): Discover's own search, its field
+// filled from S.q as it always is when the page draws — so the words are already applied when
+// the page opens, no second search screen of its own.
+async function openLinkedSearch(q) {
+  q = String(q || '').trim();
+  if (!q || q.length > 200 || /[\x00-\x1f\x7f]/.test(q)) return;
+  invoke('take_link').catch(() => {});
+  await waitForLink();
+  S.q = q;
+  if (document.body.classList.contains('tv-on') && window.tvGoto) window.tvGoto('discover');
+  else go('discover');
+}
+// The route a link that started the launcher asked for (take_link's answer), routed exactly like
+// the events a link clicked while it runs in.
+function openLinkedRoute(route) {
+  if (!route || typeof route !== 'object') return;
+  if (route.kind === 'game') openLinkedGame(route.id);
+  else if (route.kind === 'source') openLinkedSource(route.url);
+  else if (route.kind === 'search') openLinkedSearch(route.q);
+}
 // A game link from the website (recompdeck://game/<id>): that game's page, once the catalog is
 // in and the first-time setup is done. A game the catalog doesn't have: Discover, with a word on why.
 // Only the page opens: installing and playing stay the player's own presses.
@@ -12862,6 +12921,8 @@ function openLinkedGame(id) {
   tryOpen();
 }
 T.event.listen('open-game', ({ payload }) => openLinkedGame(payload));
+T.event.listen('open-source', ({ payload }) => openLinkedSource(payload));
+T.event.listen('open-search', ({ payload }) => openLinkedSearch(payload));
 // Something on its way that takes a while (a Flatpak installing before its game starts).
 T.event.listen('note', ({ payload }) => toast(t(String(payload)), false, null, 9000));
 // The game started on a PC older than it says it needs: once per start, the desktop and Big Picture
@@ -13033,8 +13094,8 @@ function pageError(what, e) {
   requestAnimationFrame(() => requestAnimationFrame(ready));
   setTimeout(ready, 150);
   confirmDrawing();
-  // Started by a game link from the website: that game's page.
-  invoke('take_link').then((id) => { if (id) setTimeout(() => openLinkedGame(id), window.startTV && startsInTV() ? 1600 : 0); }).catch(() => {});
+  // Started by a link from the website: its game's page, the source ask, or Discover on its search.
+  invoke('take_link').then((route) => { if (route) setTimeout(() => openLinkedRoute(route), window.startTV && startsInTV() ? 1600 : 0); }).catch(() => {});
   // A shortcut asked to play a recomp that still needs setting up: its Set Up window.
   // The same for a game with new setup options to answer before it plays.
   invoke('take_options_asked').then((id) => { if (id) setTimeout(() => newOptsFromShortcut(id), window.startTV && startsInTV() ? 1600 : 0); }).catch(() => {});

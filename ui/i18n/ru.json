@@ -4055,5 +4055,8 @@
  "1 install finished": "1 установка завершена",
  "{n} installs finished": "{n} установка завершена|{n} установки завершены|{n} установок завершено",
  "1 install didn't finish": "1 установка не завершена",
- "{n} installs didn't finish": "{n} установка не завершена|{n} установки не завершены|{n} установок не завершено"
+ "{n} installs didn't finish": "{n} установка не завершена|{n} установки не завершены|{n} установок не завершено",
+ "Add a Download Source?": "Add a Download Source?",
+ "Add the download source at {host}?": "Add the download source at {host}?",
+ "Nothing is fetched until you confirm. Its games then join the Catalog.": "Nothing is fetched until you confirm. Its games then join the Catalog."
 }

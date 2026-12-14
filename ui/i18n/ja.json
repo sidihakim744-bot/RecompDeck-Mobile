@@ -4054,5 +4054,8 @@
  "1 install finished": "1 件のインストールが完了",
  "{n} installs finished": "{n} 件のインストールが完了",
  "1 install didn't finish": "1 件のインストールが完了しませんでした",
- "{n} installs didn't finish": "{n} 件のインストールが完了しませんでした"
+ "{n} installs didn't finish": "{n} 件のインストールが完了しませんでした",
+ "Add a Download Source?": "Add a Download Source?",
+ "Add the download source at {host}?": "Add the download source at {host}?",
+ "Nothing is fetched until you confirm. Its games then join the Catalog.": "Nothing is fetched until you confirm. Its games then join the Catalog."
 }

@@ -4054,5 +4054,8 @@
  "1 install finished": "1 kurulum bitti",
  "{n} installs finished": "{n} kurulum bitti",
  "1 install didn't finish": "1 kurulum bitmedi",
- "{n} installs didn't finish": "{n} kurulum bitmedi"
+ "{n} installs didn't finish": "{n} kurulum bitmedi",
+ "Add a Download Source?": "Add a Download Source?",
+ "Add the download source at {host}?": "Add the download source at {host}?",
+ "Nothing is fetched until you confirm. Its games then join the Catalog.": "Nothing is fetched until you confirm. Its games then join the Catalog."
 }

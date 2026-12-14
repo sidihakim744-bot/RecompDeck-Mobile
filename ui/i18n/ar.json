@@ -4055,5 +4055,8 @@
  "1 install finished": "اكتمل تثبيت واحد",
  "{n} installs finished": "اكتمل تثبيتان|اكتمل {n} تثبيتات|اكتمل {n} تثبيتًا|اكتمل {n} تثبيت",
  "1 install didn't finish": "لم يكتمل تثبيت واحد",
- "{n} installs didn't finish": "لم يكتمل تثبيتان|لم يكتمل {n} تثبيتات|لم يكتمل {n} تثبيتًا|لم يكتمل {n} تثبيت"
+ "{n} installs didn't finish": "لم يكتمل تثبيتان|لم يكتمل {n} تثبيتات|لم يكتمل {n} تثبيتًا|لم يكتمل {n} تثبيت",
+ "Add a Download Source?": "Add a Download Source?",
+ "Add the download source at {host}?": "Add the download source at {host}?",
+ "Nothing is fetched until you confirm. Its games then join the Catalog.": "Nothing is fetched until you confirm. Its games then join the Catalog."
 }

@@ -4054,5 +4054,8 @@
  "1 install finished": "1 installazione completata",
  "{n} installs finished": "{n} installazioni completate",
  "1 install didn't finish": "1 installazione non è terminata",
- "{n} installs didn't finish": "{n} installazioni non sono terminate"
+ "{n} installs didn't finish": "{n} installazioni non sono terminate",
+ "Add a Download Source?": "Add a Download Source?",
+ "Add the download source at {host}?": "Add the download source at {host}?",
+ "Nothing is fetched until you confirm. Its games then join the Catalog.": "Nothing is fetched until you confirm. Its games then join the Catalog."
 }

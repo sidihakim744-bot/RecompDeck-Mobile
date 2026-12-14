@@ -81,6 +81,13 @@
   },
   "plugins": {
     "deep-link": {
+      "mobile": [
+        {
+          "scheme": [
+            "recompdeck"
+          ]
+        }
+      ],
       "desktop": {
         "schemes": [
           "recompdeck"

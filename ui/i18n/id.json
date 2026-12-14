@@ -4054,5 +4054,8 @@
  "1 install finished": "1 instalasi selesai",
  "{n} installs finished": "{n} instalasi selesai",
  "1 install didn't finish": "1 instalasi belum selesai",
- "{n} installs didn't finish": "{n} instalasi belum selesai"
+ "{n} installs didn't finish": "{n} instalasi belum selesai",
+ "Add a Download Source?": "Add a Download Source?",
+ "Add the download source at {host}?": "Add the download source at {host}?",
+ "Nothing is fetched until you confirm. Its games then join the Catalog.": "Nothing is fetched until you confirm. Its games then join the Catalog."
 }

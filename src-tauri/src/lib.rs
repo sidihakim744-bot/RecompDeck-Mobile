@@ -12738,43 +12738,166 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-/// A game link from the website: recompdeck://game/<id>, with a plain catalog id (letters,
-/// numbers, dashes). Anything else in the link is ignored, and any other link is no link at all.
-/// It only ever opens the game's page: nothing is installed or started from a link.
-fn link_game(link: &str) -> Option<String> {
-    let link = link.trim();
-    let (scheme, rest) = link.split_once("://")?;
-    if !scheme.eq_ignore_ascii_case("recompdeck") {
-        return None;
-    }
-    let rest = rest.split(['?', '#']).next().unwrap_or("");
-    let mut parts = rest.split('/').filter(|p| !p.is_empty());
-    if !parts.next()?.eq_ignore_ascii_case("game") {
-        return None;
-    }
-    let id = parts.next()?;
-    (id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).then(|| id.to_string())
+/// What a recompdeck:// link asks for, from the website or a player's own page. A link only ever
+/// opens a page, opens the Catalog on a search, or asks in the window before a source is added:
+/// nothing is installed, started or fetched from a link itself. Anything that doesn't read as one
+/// of these routes is no link at all.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LinkRoute {
+    Game(String),
+    Source(String),
+    Search(String),
+    Reject,
 }
 
-/// The game a link asked for while the window was still starting: the page takes it once the
-/// catalog is in.
-static LINK_WAITING: Mutex<Option<String>> = Mutex::new(None);
+impl LinkRoute {
+    /// The route as one string: the game's id for a game (as it always was in the log and the
+    /// twice-at-once guard), and the kind with its value for the other routes.
+    fn key(&self) -> String {
+        match self {
+            LinkRoute::Game(id) => id.clone(),
+            LinkRoute::Source(url) => format!("source:{url}"),
+            LinkRoute::Search(q) => format!("search:{q}"),
+            LinkRoute::Reject => String::new(),
+        }
+    }
+}
+
+/// One query value of a link (its raw text after `name=`), decoded once: a `+` is a space (as a
+/// form encoding writes it) and `%XX` folds back, so a value encoded twice still reads encoded
+/// and fails the checks on the decoded text instead of sneaking through them.
+fn link_query_value(query: &str, name: &str) -> Option<String> {
+    for pair in query.split('&') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        if key.eq_ignore_ascii_case(name) {
+            return Some(media::decode(&value.replace('+', " ")));
+        }
+    }
+    None
+}
+
+/// A source link's address, once decoded: an http(s) page with a host, no sign-in tucked into it
+/// and no fragment (a fragment never leaves the PC, so the list it rides on isn't the list that
+/// would be fetched). Kept to a sane length, like every other link value.
+fn link_source(url: &str) -> LinkRoute {
+    if url.len() > 2048 || url.contains('\\') || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return LinkRoute::Reject;
+    }
+    // The authority as written must be there: the URL parser forgives extra slashes after the
+    // scheme (`https:///list.json` reads as host `list.json` to it), which is not the host the
+    // player was shown in the link.
+    let authority = url.split_once("://").map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or("")).unwrap_or("");
+    if authority.is_empty() {
+        return LinkRoute::Reject;
+    }
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return LinkRoute::Reject;
+    };
+    let web = matches!(parsed.scheme(), "http" | "https");
+    let plain = parsed.username().is_empty() && parsed.password().is_none() && parsed.fragment().is_none();
+    let hosted = parsed.host_str().is_some_and(|h| !h.is_empty());
+    if web && plain && hosted {
+        LinkRoute::Source(url.to_string())
+    } else {
+        LinkRoute::Reject
+    }
+}
+
+/// A search link's text, once decoded: some words, kept short (the Catalog's field is for a
+/// game's name, not a paragraph pasted into it).
+fn link_search(q: &str) -> LinkRoute {
+    let q = q.trim();
+    if q.is_empty() || q.chars().count() > 200 || q.chars().any(|c| c.is_control()) {
+        return LinkRoute::Reject;
+    }
+    LinkRoute::Search(q.to_string())
+}
+
+/// A recompdeck:// link, read once here so every way in (a second launch, a Mac's open-url, the
+/// first launch's own arguments) takes the same routes. A game link keeps its plain catalog id
+/// (letters, numbers, dashes, at most 80) and the rest of the link is ignored, as it always was.
+/// A source or search link carries its value in the query and nothing else: an extra path part
+/// or a literal `#` (which would silently cut the value) is no route at all.
+fn link_route(link: &str) -> LinkRoute {
+    let link = link.trim();
+    let Some((scheme, rest)) = link.split_once("://") else {
+        return LinkRoute::Reject;
+    };
+    if !scheme.eq_ignore_ascii_case("recompdeck") {
+        return LinkRoute::Reject;
+    }
+    // The game route, exactly as it read before the other routes existed.
+    let base = rest.split(['?', '#']).next().unwrap_or("");
+    let mut parts = base.split('/').filter(|p| !p.is_empty());
+    if matches!(parts.next(), Some(word) if word.eq_ignore_ascii_case("game")) {
+        return match parts.next() {
+            Some(id) if id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => LinkRoute::Game(id.to_string()),
+            _ => LinkRoute::Reject,
+        };
+    }
+    if rest.contains('#') {
+        return LinkRoute::Reject;
+    }
+    let Some((path, query)) = rest.split_once('?') else {
+        return LinkRoute::Reject;
+    };
+    let mut parts = path.split('/').filter(|p| !p.is_empty());
+    let word = parts.next().unwrap_or("");
+    if parts.next().is_some() {
+        return LinkRoute::Reject;
+    }
+    if word.eq_ignore_ascii_case("source") {
+        match link_query_value(query, "url") {
+            Some(url) => link_source(&url),
+            None => LinkRoute::Reject,
+        }
+    } else if word.eq_ignore_ascii_case("search") {
+        match link_query_value(query, "q") {
+            Some(q) => link_search(&q),
+            None => LinkRoute::Reject,
+        }
+    } else {
+        LinkRoute::Reject
+    }
+}
+
+/// What a link asked for while the window was still starting: the page takes it once it is ready.
+static LINK_WAITING: Mutex<Option<LinkRoute>> = Mutex::new(None);
 /// The last link handled, and when: the same link arriving twice at once (two ways in) opens once.
 static LINK_LAST: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 
-/// A game link for the launcher that's running: its window to the front, on that game's page.
-fn open_link(app: &AppHandle, id: String) {
+/// A link for the launcher that's running: its window to the front, and the page told what it
+/// asks for (a game's page, the source ask, or the Catalog on its search). The source is only
+/// ever asked about here, never fetched: fetching waits for the player's confirm in the window.
+fn open_link(app: &AppHandle, route: LinkRoute) {
+    if route == LinkRoute::Reject {
+        return;
+    }
+    let key = route.key();
     {
         let mut last = LINK_LAST.lock().unwrap();
-        if matches!(&*last, Some((l, at)) if *l == id && at.elapsed() < std::time::Duration::from_secs(3)) {
+        if matches!(&*last, Some((l, at)) if l.as_str() == key.as_str() && at.elapsed() < std::time::Duration::from_secs(3)) {
             return;
         }
-        *last = Some((id.clone(), Instant::now()));
+        *last = Some((key.clone(), Instant::now()));
     }
-    trail::note(format!("Link: open game {id}"));
+    trail::note(format!("Link: open {key}"));
     show_main(app);
-    *LINK_WAITING.lock().unwrap() = Some(id.clone());
-    let _ = app.emit("open-game", id);
+    *LINK_WAITING.lock().unwrap() = Some(route.clone());
+    match route {
+        LinkRoute::Game(id) => {
+            let _ = app.emit("open-game", id);
+        }
+        LinkRoute::Source(url) => {
+            let _ = app.emit("open-source", url);
+        }
+        LinkRoute::Search(q) => {
+            let _ = app.emit("open-search", q);
+        }
+        LinkRoute::Reject => {}
+    }
 }
 
 /// The game folders the player's emulators know about, that aren't among their game folders yet.
@@ -12834,10 +12957,17 @@ fn games_rom_folder() -> Res<String> {
     Ok(dir.to_string_lossy().to_string())
 }
 
-/// For the page as it starts: a game a link asked for before it was ready, once.
+/// For the page as it starts: what a link asked for before it was ready, once, as the kind of
+/// route it is and its value (`{"kind": "game", "id": …}`, `"source"` with `"url"`, `"search"`
+/// with `"q"`), so the page routes it the same way as a link clicked while it runs.
 #[tauri::command]
-fn take_link() -> Option<String> {
-    LINK_WAITING.lock().unwrap().take()
+fn take_link() -> Option<Value> {
+    LINK_WAITING.lock().unwrap().take().and_then(|route| match route {
+        LinkRoute::Game(id) => Some(json!({ "kind": "game", "id": id })),
+        LinkRoute::Source(url) => Some(json!({ "kind": "source", "url": url })),
+        LinkRoute::Search(q) => Some(json!({ "kind": "search", "q": q })),
+        LinkRoute::Reject => None,
+    })
 }
 
 fn play_arg(args: &[String]) -> Option<String> {
@@ -13080,12 +13210,12 @@ fn second_launch(app: &AppHandle, argv: Vec<String>) {
         return;
     }
     match play_arg(&argv) {
-        // A game link from the website, clicked while the launcher is open (or by the clock).
+        // A link from the website, clicked while the launcher is open (or by the clock).
         _ if argv.iter().skip(1).any(|a| a.to_ascii_lowercase().starts_with("recompdeck:")) => {
-            if let Some(id) = argv.iter().skip(1).find_map(|a| link_game(a)) {
-                open_link(app, id);
-            } else {
-                show_main(app);
+            let route = argv.iter().skip(1).map(|a| link_route(a)).find(|r| *r != LinkRoute::Reject);
+            match route {
+                Some(route) => open_link(app, route),
+                None => show_main(app),
             }
         }
         Some(id) => {
@@ -13288,22 +13418,25 @@ pub fn run() {
                 let h = app.handle().clone();
                 install::playing_probe(move || h.try_state::<App>().map(|s| !s.running.lock().unwrap().is_empty()).unwrap_or(false));
             }
-            // Started by a game link: the page opens that game once it's ready.
+            // Started by a link: the page takes its route once it's ready.
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 let first = app.deep_link().get_current().ok().flatten().into_iter().flatten().map(|u| u.to_string())
                     .chain(std::env::args().skip(1))
-                    .find_map(|a| link_game(&a));
-                if let Some(id) = first {
-                    trail::note(format!("Link: started for game {id}"));
-                    *LINK_WAITING.lock().unwrap() = Some(id.clone());
-                    *LINK_LAST.lock().unwrap() = Some((id, Instant::now()));
+                    .map(|a| link_route(&a))
+                    .find(|r| *r != LinkRoute::Reject);
+                if let Some(route) = first {
+                    let key = route.key();
+                    trail::note(format!("Link: started for {key}"));
+                    *LINK_WAITING.lock().unwrap() = Some(route);
+                    *LINK_LAST.lock().unwrap() = Some((key, Instant::now()));
                 }
                 // A Mac hands links to the running launcher this way.
                 let h = app.handle().clone();
                 app.deep_link().on_open_url(move |ev| {
-                    if let Some(id) = ev.urls().iter().find_map(|u| link_game(u.as_str())) {
-                        open_link(&h, id);
+                    let route = ev.urls().iter().map(|u| link_route(u.as_str())).find(|r| *r != LinkRoute::Reject);
+                    if let Some(route) = route {
+                        open_link(&h, route);
                     }
                 });
                 // Windows (a portable copy too) and Linux (an AppImage, the .deb, a build of its
@@ -14714,14 +14847,79 @@ mod tests {
 
     #[test]
     fn only_plain_game_links_open_anything() {
-        assert_eq!(super::link_game("recompdeck://game/recompia").as_deref(), Some("recompia"));
-        assert_eq!(super::link_game("RecompDeck://Game/zelda64-recomp/").as_deref(), Some("zelda64-recomp"));
-        assert_eq!(super::link_game("recompdeck://game/recompia?play=1#x").as_deref(), Some("recompia"));
-        assert_eq!(super::link_game("recompdeck://game/recompia/extra").as_deref(), Some("recompia"));
+        use super::LinkRoute;
+        assert_eq!(super::link_route("recompdeck://game/recompia"), LinkRoute::Game("recompia".into()));
+        assert_eq!(super::link_route("RecompDeck://Game/zelda64-recomp/"), LinkRoute::Game("zelda64-recomp".into()));
+        assert_eq!(super::link_route("recompdeck://game/recompia?play=1#x"), LinkRoute::Game("recompia".into()));
+        assert_eq!(super::link_route("recompdeck://game/recompia/extra"), LinkRoute::Game("recompia".into()));
         for bad in ["recompdeck://game/", "recompdeck://game/../x", "recompdeck://game/a%20b", "recompdeck://install/recompia", "https://recomplauncher.com/game/recompia", "recompdeck:game/x", "recompdeck://game/a.exe", "--play"] {
-            assert_eq!(super::link_game(bad), None, "{bad}");
+            assert_eq!(super::link_route(bad), LinkRoute::Reject, "{bad}");
         }
-        assert_eq!(super::link_game(&format!("recompdeck://game/{}", "a".repeat(81))), None);
+        assert_eq!(super::link_route(&format!("recompdeck://game/{}", "a".repeat(81))), LinkRoute::Reject);
+    }
+
+    #[test]
+    fn source_links_read_once_and_keep_their_address() {
+        use super::LinkRoute;
+        let https = "recompdeck://source?url=https%3A%2F%2Fexample.com%2Fsources%2Flist.json";
+        assert_eq!(super::link_route(https), LinkRoute::Source("https://example.com/sources/list.json".into()));
+        let lan = "recompdeck://source?url=http%3A%2F%2F192.168.1.20%3A8080%2Flist.json";
+        assert_eq!(super::link_route(lan), LinkRoute::Source("http://192.168.1.20:8080/list.json".into()));
+        let with_query = "recompdeck://SOURCE?URL=https%3A%2F%2Fexample.com%2Flist.json%3Fkey%3D1";
+        assert_eq!(super::link_route(with_query), LinkRoute::Source("https://example.com/list.json?key=1".into()));
+    }
+
+    #[test]
+    fn source_links_refuse_anything_that_isnt_a_plain_http_list() {
+        use super::LinkRoute;
+        for bad in [
+            // A sign-in in the address: the list would be fetched as that user.
+            "recompdeck://source?url=https%3A%2F%2Fuser%3Apass%40example.com%2Flist.json",
+            "recompdeck://source?url=https%3A%2F%2Fuser%40example.com%2Flist.json",
+            // A fragment never leaves the PC, so it isn't part of the list that would be fetched.
+            "recompdeck://source?url=https%3A%2F%2Fexample.com%2Flist.json%23frag",
+            "recompdeck://source?url=https%3A%2F%2Fexample.com%2Flist.json#frag",
+            "recompdeck://source?url=javascript%3Aalert(1)",
+            "recompdeck://source?url=data%3Atext%2Fplain%2Cx",
+            "recompdeck://source?url=ftp%3A%2F%2Fexample.com%2Flist.json",
+            "recompdeck://source?url=https%3A%2F%2F%2Flist.json",
+            "recompdeck://source?url=",
+            "recompdeck://source",
+            "recompdeck://source/extra?url=https%3A%2F%2Fexample.com%2Flist.json",
+            // Encoded twice: decoded once it still reads encoded, so it isn't an http address.
+            "recompdeck://source?url=https%253A%252F%252Fexample.com%252Flist.json",
+            "recompdeck://source?url=https%3A%2F%2Fuser%2540example.com%2Flist.json",
+        ] {
+            assert_eq!(super::link_route(bad), LinkRoute::Reject, "{bad}");
+        }
+        let long = format!("recompdeck://source?url=https://example.com/{}", "a".repeat(2040));
+        assert_eq!(super::link_route(&long), LinkRoute::Reject);
+    }
+
+    #[test]
+    fn search_links_read_their_words_once() {
+        use super::LinkRoute;
+        assert_eq!(super::link_route("recompdeck://search?q=zelda%20ocarina"), LinkRoute::Search("zelda ocarina".into()));
+        assert_eq!(super::link_route("recompdeck://search?q=hello+world"), LinkRoute::Search("hello world".into()));
+        assert_eq!(super::link_route("recompdeck://SEARCH?q=%20metroid%20"), LinkRoute::Search("metroid".into()));
+    }
+
+    #[test]
+    fn search_links_refuse_empty_or_endless_words() {
+        use super::LinkRoute;
+        for bad in [
+            "recompdeck://search?q=",
+            "recompdeck://search?q=%20%20",
+            "recompdeck://search",
+            "recompdeck://search?x=zelda",
+            "recompdeck://search/extra?q=zelda",
+            "recompdeck://install/recompia",
+            "recompdeck://unknown?q=zelda",
+        ] {
+            assert_eq!(super::link_route(bad), LinkRoute::Reject, "{bad}");
+        }
+        let long = format!("recompdeck://search?q={}", "a".repeat(201));
+        assert_eq!(super::link_route(&long), LinkRoute::Reject);
     }
 
     #[test]

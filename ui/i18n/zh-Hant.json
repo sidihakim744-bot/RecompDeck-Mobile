@@ -4055,5 +4055,8 @@
  "1 install finished": "1 個安裝已完成",
  "{n} installs finished": "{n} 個安裝已完成",
  "1 install didn't finish": "1 個安裝未能完成",
- "{n} installs didn't finish": "{n} 個安裝未能完成"
+ "{n} installs didn't finish": "{n} 個安裝未能完成",
+ "Add a Download Source?": "Add a Download Source?",
+ "Add the download source at {host}?": "Add the download source at {host}?",
+ "Nothing is fetched until you confirm. Its games then join the Catalog.": "Nothing is fetched until you confirm. Its games then join the Catalog."
 }

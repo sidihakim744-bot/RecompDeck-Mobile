@@ -4174,5 +4174,8 @@
  "1 install finished": "1 cài đặt đã xong",
  "{n} installs finished": "{n} cài đặt đã xong",
  "1 install didn't finish": "1 cài đặt chưa hoàn tất",
- "{n} installs didn't finish": "{n} cài đặt chưa hoàn tất"
+ "{n} installs didn't finish": "{n} cài đặt chưa hoàn tất",
+ "Add a Download Source?": "Add a Download Source?",
+ "Add the download source at {host}?": "Add the download source at {host}?",
+ "Nothing is fetched until you confirm. Its games then join the Catalog.": "Nothing is fetched until you confirm. Its games then join the Catalog."
 }
