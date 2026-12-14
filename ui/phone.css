@@ -1376,3 +1376,43 @@ body .ph-mini.ph-glassy{-webkit-backdrop-filter:none;backdrop-filter:none;backgr
 .ph-svi{border-radius:10px}
 .ph-pf{border-radius:12px}
 .ph-acct>b{font-family:Archivo,sans-serif;font-weight:800;letter-spacing:-.01em}
+
+/* ---------- states, sheets, first-run and starting up ---------- */
+/* Empty, loading and error states are flat panels with a square icon tile, never pills. */
+.ph-empty{border-radius:12px}
+.ph-ei{border-radius:12px}
+/* Sheets keep the pull-down handle, wider and flatter; the scrim is warm black. */
+.ph-scrim{background:rgba(10,8,6,.62)}
+.ph-sheet{border-radius:20px 20px 0 0}
+.ph-grab{border-radius:20px 20px 0 0}
+.ph-grab::before{width:56px;height:4px;margin-left:-28px;border-radius:2px;background:var(--dim)}
+.ph-step{min-height:52px}
+/* The launcher's own windows and toasts on a phone follow the same corners. */
+body.phone-on #toasts .toast{border-radius:12px}
+body.phone-on .modal{border-radius:16px}
+/* First-time setup: the wordmark voice at full size, progress as ruled segments. */
+.ph-ftsbody h1{font-family:Archivo,sans-serif;font-weight:800;font-size:30px;letter-spacing:-.01em}
+.ph-ftsdots i{border-radius:2px}
+.ph-ftsdots i.on{width:26px}
+/* Starting up: warm ink under the wall, the glow a quiet verdigris, the name in Archivo. */
+.ph-boot .glow{background:radial-gradient(circle,rgba(62,217,182,.26) 0%,rgba(43,174,143,.12) 45%,rgba(23,20,16,0) 70%)}
+.ph-boot .w{font-family:Archivo,sans-serif;font-weight:800}
+.ph-bootbar{border-radius:2px}
+.ph-bootbar i{border-radius:2px;background:linear-gradient(90deg,rgba(62,217,182,0),#3ED9B6,rgba(43,174,143,0))}
+/* Reduced motion at the OS level: the app's own still setting does the same from Settings, and
+   this covers a phone whose system asks for it before any setting is read. */
+@media (prefers-reduced-motion:reduce){
+  .ph-ui *,.ph-ui *::before,.ph-ui *::after{animation-duration:1ms !important;animation-delay:0s !important;animation-iteration-count:1 !important;transition-duration:1ms !important;transition-delay:0s !important;scroll-behavior:auto !important}
+  .ph-press:active{transform:none}
+  .ph-wall .c,.ph-boot .glow,.ph-dl i::before{animation:none}
+}
+/* Big Picture on the phone: the same warm ink, square tab bar, and a controller ring that is
+   a paper outline with a verdigris halo, readable from the couch. */
+.ph-bptabs .in{border-radius:12px}
+.ph-bptabs .th{border-radius:9px}
+.ph-bptabs .in button{border-radius:9px}
+.ph-bptabs .in button em{border-radius:6px}
+.ph-bpq{border-radius:12px}
+.ph-bp.pad .ph-bpon{outline:3px solid #F5EFE3;outline-offset:3px;box-shadow:0 0 0 7px rgba(62,217,182,.5)}
+.ph-bp.pad [data-f].ph-bpon{outline:3px solid #F5EFE3;outline-offset:3px;box-shadow:0 0 0 7px rgba(62,217,182,.45)}
+#phone.ph-bppad .ph-sheet .ph-bpon{outline:3px solid #F5EFE3;outline-offset:2px;box-shadow:0 0 0 6px rgba(62,217,182,.5)}
