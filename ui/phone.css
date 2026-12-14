@@ -1353,3 +1353,26 @@ body .ph-mini.ph-glassy{-webkit-backdrop-filter:none;backdrop-filter:none;backgr
 .ph-facts span{text-transform:uppercase;letter-spacing:.08em;font-size:10.5px}
 .ph-achbar{border-radius:3px}
 .ph-revbar{border-radius:3px}
+
+/* ---------- Library, Downloads, Sources and Accounts ---------- */
+.ph-jump{border-radius:14px}
+.ph-libh b{font:800 16px Archivo,sans-serif;letter-spacing:-.01em}
+.ph-cnt{border-radius:6px}
+/* One install per line (recomp and original game together): a ruled ledger row, the move and
+   cancel buttons as flat bordered tiles, the count of its segments told by the delimited bar. */
+.ph-dlrow{padding-top:12px;padding-bottom:12px}
+.ph-dlacts .ph-ibtn{background:var(--p2);border:1px solid var(--edge2)}
+/* Personal sources are the player's own register: numbered lines in order, in a flat panel.
+   Nothing here invents a list for them; the rows are only the sources they added, in their order. */
+.ph-set[data-key="srclist"]{counter-reset:ph-src}
+.ph-set[data-key="srclist"] .ph-srow{counter-increment:ph-src}
+.ph-set[data-key="srclist"] .ph-srow::before{content:counter(ph-src,decimal-leading-zero);font:800 11px Archivo,sans-serif;color:var(--acc);flex:none;min-width:18px}
+/* Settings and account panels: headings tracked wider, inputs ruled boxes at finger height. */
+.ph-set h3{letter-spacing:.16em}
+.ph-srow{min-height:56px}
+.ph-devin input{border-radius:12px;height:48px}
+.ph-stor{border-radius:4px}
+.ph-stor i{border-radius:2px}
+.ph-svi{border-radius:10px}
+.ph-pf{border-radius:12px}
+.ph-acct>b{font-family:Archivo,sans-serif;font-weight:800;letter-spacing:-.01em}
