@@ -1,5 +1,6 @@
 package com.recompdeck.mobile
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
@@ -26,6 +27,15 @@ class MainActivity : TauriActivity() {
   // a phone in a grip) got nothing until they touched the screen. The page takes focus as soon as
   // it's made, and again whenever the window comes back to the front.
   private var web: WebView? = null
+  // Text shared to the launcher from another app (Share → RecompDeck): kept here until the page
+  // asks for it once (ScreenPlugin's sharedText). The WebView can't see intent extras itself.
+  var sharedText: String? = null
+
+  private fun captureShared(intent: Intent?) {
+    if (intent?.action != Intent.ACTION_SEND) return
+    val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
+    if (text.isNotEmpty()) sharedText = text.take(8192)
+  }
 
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
@@ -38,6 +48,7 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    captureShared(intent)
     // With three buttons at the bottom, Android would put its own grey strip behind them.
     if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
     showBars()
@@ -68,6 +79,12 @@ class MainActivity : TauriActivity() {
       onInsets?.invoke()
       insets
     }
+  }
+
+  // Shared to the launcher while it was already open (singleTask brings this activity forward).
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    captureShared(intent)
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {

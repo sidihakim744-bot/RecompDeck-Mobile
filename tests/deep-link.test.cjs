@@ -47,7 +47,7 @@ function harness({ answer = 'add', tv = false } = {}) {
     fail: (e) => seen.push(`fail:${e}`),
   };
   vm.createContext(c);
-  for (const name of ['addSourceByUrl', 'waitForLink', 'openLinkedSource', 'openLinkedSearch', 'openLinkedGame', 'openLinkedRoute']) {
+  for (const name of ['addSourceByUrl', 'waitForLink', 'openLinkedSource', 'openLinkedSearch', 'openLinkedGame', 'openLinkedRoute', 'classifySharedText', 'routeSharedText']) {
     vm.runInContext(fn(name), c);
   }
   const sourceAdds = () => invokes.filter(([cmd]) => cmd === 'source_add');
@@ -136,4 +136,50 @@ test('the route a starting link asked for is routed like a clicked one', async (
   game.c.openLinkedRoute({ kind: 'game', id: 'recompia' });
   await flush();
   assert.deepEqual(game.seen.filter((s) => s.startsWith('go:')), ['go:game:recompia']);
+});
+
+// Text shared from another app (Android Share → RecompDeck): classified like a browser link —
+// a game link opens its page, a source still asks before anything is fetched, other words search.
+test('shared text is classified like a browser link', () => {
+  const h = harness();
+  // Field by field: the route is built inside the vm, so its prototype is not this realm's.
+  const kind = (text) => { const r = h.c.classifySharedText(text); return r && [r.kind, r.id || r.url || r.q]; };
+  assert.deepEqual(kind('recompdeck://game/recompia'), ['game', 'recompia']);
+  assert.deepEqual(kind('recompdeck://game/recompia?play=1#x'), ['game', 'recompia']);
+  assert.deepEqual(kind('recompdeck://source?url=https%3A%2F%2Fexample.com%2Flist.json'), ['source', 'https://example.com/list.json']);
+  assert.deepEqual(kind('recompdeck://search?q=zelda+ocarina'), ['search', 'zelda ocarina']);
+  assert.deepEqual(kind('https://example.com/list.json'), ['source', 'https://example.com/list.json']);
+  assert.deepEqual(kind('zelda ocarina'), ['search', 'zelda ocarina']);
+});
+
+test('shared text that is empty, oversized or no link at all routes nowhere', () => {
+  const h = harness();
+  for (const bad of ['', '   ', null, 'recompdeck://install/recompia', 'recompdeck://game/', `https://example.com/${'a'.repeat(3000)}`]) {
+    assert.equal(h.c.classifySharedText(bad), null, JSON.stringify(bad));
+  }
+});
+
+test('shared words too long are trimmed to a search, never fetched', async () => {
+  const h = harness();
+  const route = h.c.classifySharedText('a'.repeat(5000));
+  assert.equal(route.kind, 'search');
+  assert.equal(route.q.length, 200);
+  h.c.routeSharedText('a'.repeat(5000));
+  await flush();
+  assert.equal(h.c.S.q.length, 200);
+  assert.deepEqual(h.sourceAdds(), []);
+});
+
+test('a shared source link asks before any fetch, like a followed one', async () => {
+  const cancelled = harness({ answer: null });
+  cancelled.c.routeSharedText('recompdeck://source?url=https%3A%2F%2Fexample.com%2Flist.json');
+  await flush();
+  assert.ok(cancelled.seen.includes('ask'));
+  assert.deepEqual(cancelled.sourceAdds(), []);
+
+  const confirmed = harness();
+  confirmed.c.routeSharedText('https://example.com/list.json');
+  await flush();
+  assert.equal(confirmed.sourceAdds().length, 1);
+  assert.ok(confirmed.seen.indexOf('ask') >= 0 && confirmed.seen.indexOf('ask') < confirmed.seen.indexOf('source_add'), confirmed.seen.join(','));
 });

@@ -184,6 +184,17 @@ class ScreenPlugin(private val activity: Activity) : Plugin(activity) {
     else -> HapticFeedbackConstants.VIRTUAL_KEY
   }
 
+  // Text shared from another app, once: MainActivity kept it from the intent, and reading it
+  // here clears it, so the page never follows the same share twice.
+  @Command
+  fun sharedText(invoke: Invoke) {
+    val ret = JSObject()
+    val text = main?.sharedText
+    main?.sharedText = null
+    if (text != null) ret.put("text", text)
+    invoke.resolve(ret)
+  }
+
   // Back on the phone layout's Home: the launcher goes to the background, as other apps do.
   @Command
   fun toBack(invoke: Invoke) {

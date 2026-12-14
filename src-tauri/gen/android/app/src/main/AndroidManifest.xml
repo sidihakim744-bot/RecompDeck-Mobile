@@ -59,6 +59,13 @@
                 
             </intent-filter>
             <!-- DEEP LINK PLUGIN. AUTO-GENERATED. DO NOT REMOVE. -->
+            <!-- Text shared from another app (Share → RecompDeck): a link to follow, or words for
+                 a search. MainActivity keeps it for the page (ScreenPlugin's sharedText). -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
 
         <!-- Easy Setup: the player's own game copies in Android's file picker (CopiesProvider.kt). -->

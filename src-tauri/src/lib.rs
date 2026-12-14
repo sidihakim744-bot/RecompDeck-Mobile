@@ -1600,6 +1600,15 @@ fn android_device() -> Res<Value> {
     Ok(Value::Null)
 }
 
+/// Android: text shared from another app, once (a link or words for a search). Nothing on a PC.
+#[tauri::command(async)]
+fn shared_text() -> Option<String> {
+    #[cfg(target_os = "android")]
+    return android::shared_text().ok().flatten();
+    #[cfg(not(target_os = "android"))]
+    None
+}
+
 /// Android: a light tick under the finger ("tick" for scrolling past something, "tap", "ok").
 #[tauri::command(async)]
 fn android_haptic(kind: String) -> Res<()> {
@@ -13791,7 +13800,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            take_link, ui_ready, ui_drew, ui_note, pause, android_sync, android_files_access, android_ask_files_access, android_back, android_orientation, android_edges, android_insets, android_device, android_haptic, android_to_back, android_played, android_apps, android_add_app, android_install_allowed, download_limits,
+            take_link, shared_text, ui_ready, ui_drew, ui_note, pause, android_sync, android_files_access, android_ask_files_access, android_back, android_orientation, android_edges, android_insets, android_device, android_haptic, android_to_back, android_played, android_apps, android_add_app, android_install_allowed, download_limits,
             emulator_folders,
             games_rom_folder,
             console_folders_make,

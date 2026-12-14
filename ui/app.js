@@ -12891,6 +12891,57 @@ function openLinkedRoute(route) {
   else if (route.kind === 'source') openLinkedSource(route.url);
   else if (route.kind === 'search') openLinkedSearch(route.q);
 }
+// Text shared from another app (Share → RecompDeck, Android): what it asks for, read here — the
+// same routes a browser link takes (link_route's laws, kept small): a recompdeck:// link routes
+// as it does, a lone http(s) address is a source to ask about, and any other words search. The
+// route only opens the same pages: a source is still only asked before anything is fetched.
+function classifySharedText(text) {
+  const s = String(text || '').trim();
+  if (!s) return null;
+  // A game link keeps the rest of the link ignored, as link_route does.
+  const gameLink = s.match(/^recompdeck:\/\/game\/([A-Za-z0-9-]{1,80})(?:[/?#]|$)/i);
+  if (gameLink) return { kind: 'game', id: gameLink[1] };
+  const link = s.match(/^recompdeck:\/\/([^?#]*)(?:\?([^#]*))?$/i);
+  if (/^recompdeck:\/\//i.test(s) && !link) return null;
+  if (link) {
+    const parts = link[1].split('/').filter((p) => p);
+    const query = (name) => {
+      if (!link[2]) return null;
+      for (const pair of link[2].split('&')) {
+        const eq = pair.indexOf('=');
+        if (eq > 0 && pair.slice(0, eq).toLowerCase() === name) {
+          try { return decodeURIComponent(pair.slice(eq + 1).replace(/\+/g, ' ')); } catch (e) { return null; }
+        }
+      }
+      return null;
+    };
+    if (parts[0] && parts[0].toLowerCase() === 'game') return null;
+    if (parts.length === 1 && parts[0].toLowerCase() === 'source') {
+      const url = query('url');
+      return url ? { kind: 'source', url } : null;
+    }
+    if (parts.length === 1 && parts[0].toLowerCase() === 'search') {
+      const q = query('q');
+      return q && q.trim() ? { kind: 'search', q: q.trim() } : null;
+    }
+    return null;
+  }
+  if (/^https?:\/\//i.test(s) && !/\s/.test(s)) return s.length <= 2048 ? { kind: 'source', url: s } : null;
+  const q = s.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 200);
+  return q ? { kind: 'search', q } : null;
+}
+function routeSharedText(text) {
+  const route = classifySharedText(text);
+  if (route) openLinkedRoute(route);
+}
+// Shared text waiting for the page: at startup, and again whenever the window comes back (a
+// share brings the running launcher forward). The core hands it over once and forgets it.
+async function takeSharedText() {
+  let text = null;
+  try { text = await invoke('shared_text'); } catch (e) { return; }
+  if (text) routeSharedText(text);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) takeSharedText(); });
 // A game link from the website (recompdeck://game/<id>): that game's page, once the catalog is
 // in and the first-time setup is done. A game the catalog doesn't have: Discover, with a word on why.
 // Only the page opens: installing and playing stay the player's own presses.
@@ -13096,6 +13147,8 @@ function pageError(what, e) {
   confirmDrawing();
   // Started by a link from the website: its game's page, the source ask, or Discover on its search.
   invoke('take_link').then((route) => { if (route) setTimeout(() => openLinkedRoute(route), window.startTV && startsInTV() ? 1600 : 0); }).catch(() => {});
+  // Text shared from another app when the launcher was closed: its route, once it's ready.
+  takeSharedText();
   // A shortcut asked to play a recomp that still needs setting up: its Set Up window.
   // The same for a game with new setup options to answer before it plays.
   invoke('take_options_asked').then((id) => { if (id) setTimeout(() => newOptsFromShortcut(id), window.startTV && startsInTV() ? 1600 : 0); }).catch(() => {});

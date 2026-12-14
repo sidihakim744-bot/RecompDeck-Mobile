@@ -68,6 +68,14 @@ pub fn haptic(kind: &str) -> Res<()> {
     screen_call("haptic", json!({ "kind": kind }))
 }
 
+/// Text shared from another app (Share → RecompDeck), once: MainActivity took it from the intent
+/// and ScreenPlugin hands it over and forgets it, so a share is followed once, never twice.
+pub fn shared_text() -> Res<Option<String>> {
+    let h = SCREEN.get().ok_or_else(|| Error::Msg("The window isn't ready yet.".into()))?;
+    let v: Value = h.run_mobile_plugin("sharedText", json!({})).map_err(|e| Error::Msg(e.to_string()))?;
+    Ok(v.get("text").and_then(Value::as_str).map(str::to_string))
+}
+
 /// Back on the phone layout's Home: the launcher goes to the background, as other apps do.
 pub fn to_back() -> Res<()> {
     screen_call("toBack", json!({}))
