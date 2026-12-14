@@ -1279,9 +1279,11 @@ body .ph-mini.ph-glassy{-webkit-backdrop-filter:none;backdrop-filter:none;backgr
 .ph-vhd::before{content:"";display:block;width:36px;height:3px;background:var(--acc);margin-bottom:10px}
 .ph-vhd::after{content:"0" counter(ph-tab);position:absolute;right:calc(var(--gr) - 2px);top:calc(var(--pt) + 4px);font:900 52px/1 Archivo,sans-serif;color:transparent;-webkit-text-stroke:1.5px var(--edge2);opacity:.6;pointer-events:none}
 [dir=rtl] .ph-vhd::after{right:auto;left:calc(var(--gl) - 2px)}
-.ph-vt{position:relative;z-index:1;font-size:30px;letter-spacing:-.01em;text-transform:uppercase}
+.ph-vt{position:relative;z-index:1;font-size:30px;letter-spacing:-.01em;text-transform:uppercase;overflow-wrap:anywhere}
 .ph-vs{position:relative;z-index:1}
 .ph-sech{align-items:center}
+.ph-sech h2{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ph-sech button{flex:none}
 .ph-sech h2{font:800 13px var(--ff);letter-spacing:.14em;text-transform:uppercase}
 .ph-sech h2::before{content:"";display:inline-block;width:8px;height:8px;background:var(--acc);margin-right:9px;vertical-align:1px}
 [dir=rtl] .ph-sech h2::before{margin-right:0;margin-left:9px}
