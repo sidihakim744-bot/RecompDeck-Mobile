@@ -12483,6 +12483,47 @@ async function catchUpInstalls() {
 }
 setInterval(catchUpInstalls, 2000);
 
+// When an install ends (install, update or from a source: all three come through the handler
+// below), the player gets one system notification — but a batch of updates finishing together
+// is one summary, not one per game. Ends within the window are gathered and told once;
+// cancelling never counts, and neither do plugin jobs (plugins.js has its own messages) or a
+// job with no clear name to put in it. The Notifications setting (Settings → General, on by
+// default) decides, and the core checks it again before showing anything.
+const END_NOTIF_MS = 4000;
+let endNotifItems = [];
+let endNotifTimer = null;
+function endNotifItem(p, name) {
+  if (!name || !p) return null;
+  if (p.phase === 'done') return { name, ok: true };
+  if (p.phase !== 'error') return null;
+  const m = String(p.msg || '');
+  // A cancelled source install ends as an error saying "Cancelled"; PICK_BUILD isn't a failure,
+  // it's the build picker the handler below opens.
+  if (m === 'Cancelled' || m === 'PAUSED' || m.startsWith('PICK_BUILD|')) return null;
+  return { name, ok: false, msg: m };
+}
+function endNotifPlan(items, enabled) {
+  if (!enabled || !items.length) return [];
+  const ok = items.filter((i) => i.ok), bad = items.filter((i) => !i.ok);
+  const out = [];
+  if (ok.length === 1) out.push({ title: tf('{name} is ready to play.', { name: ok[0].name }), body: '' });
+  else if (ok.length > 1) out.push({ title: tn(ok.length, '1 install finished', '{n} installs finished'), body: ok.map((i) => i.name).join(', ').slice(0, 160) });
+  if (bad.length === 1) out.push({ title: tf("{name} didn't finish", { name: bad[0].name }), body: String(bad[0].msg || '').slice(0, 160) });
+  else if (bad.length > 1) out.push({ title: tn(bad.length, "1 install didn't finish", "{n} installs didn't finish"), body: bad.map((i) => i.name).join(', ').slice(0, 160) });
+  return out;
+}
+function noteEndNotif(item) {
+  if (!item || !item.name) return;
+  if (!endNotifItems.length) endNotifTimer = setTimeout(flushEndNotif, END_NOTIF_MS);
+  endNotifItems.push(item);
+}
+function flushEndNotif() {
+  if (endNotifTimer) { clearTimeout(endNotifTimer); endNotifTimer = null; }
+  const items = endNotifItems;
+  endNotifItems = [];
+  for (const n of endNotifPlan(items, (S.settings || {}).notify !== false)) invoke('show_notification', n).catch(() => {});
+}
+
 onInstall(({ payload: p }) => {
   const id = p.id;
   // Paused: stopped where it got to, shown with Resume until the player carries on or cancels.
@@ -12494,10 +12535,16 @@ onInstall(({ payload: p }) => {
     return;
   }
   if (['done', 'error', 'cancelled'].includes(p.phase)) {
+    const wasPlug = !!((S.jobs[id] || {}).plug);
     if (S.paused) delete S.paused[id];
     delete S.jobs[id];
     delete DLSPD[id];
     ENDED[id] = Date.now();
+    // The end-of-install notification (grouped above): only with a name the player knows it by.
+    if (!wasPlug) {
+      const endItem = endNotifItem(p, (byId(id) || {}).name || (S.library[id] || {}).name || '');
+      if (endItem) { if (!endItem.ok) endItem.msg = cleanMsg(p.msg); noteEndNotif(endItem); }
+    }
     // Over, one way or another: an update waiting its turn may go now.
     setTimeout(pumpUpdates, 0);
     S.recent = [p].concat(S.recent.filter((r) => r.id !== id)).slice(0, 20);

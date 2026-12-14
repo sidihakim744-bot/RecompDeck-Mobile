@@ -4049,5 +4049,10 @@
   "Epic is busy right now. Try again in a minute.": "Epic is busy right now. Try again in a minute.",
   "Epic is limiting requests right now. Try again in a few minutes.": "Epic is limiting requests right now. Try again in a few minutes.",
   "Epic sent something unexpected.": "Epic sent something unexpected.",
-  "That doesn't look like an Epic code. Paste the code, or the full text Epic shows after signing in, and try again.": "That doesn't look like an Epic code. Paste the code, or the full text Epic shows after signing in, and try again."
+  "That doesn't look like an Epic code. Paste the code, or the full text Epic shows after signing in, and try again.": "That doesn't look like an Epic code. Paste the code, or the full text Epic shows after signing in, and try again.",
+ "{name} didn't finish": "{name} non è terminato",
+ "1 install finished": "1 installazione completata",
+ "{n} installs finished": "{n} installazioni completate",
+ "1 install didn't finish": "1 installazione non è terminata",
+ "{n} installs didn't finish": "{n} installazioni non sono terminate"
 }

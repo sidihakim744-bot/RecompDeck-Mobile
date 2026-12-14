@@ -4050,5 +4050,10 @@
   "Epic is busy right now. Try again in a minute.": "Epic is busy right now. Try again in a minute.",
   "Epic is limiting requests right now. Try again in a few minutes.": "Epic is limiting requests right now. Try again in a few minutes.",
   "Epic sent something unexpected.": "Epic sent something unexpected.",
-  "That doesn't look like an Epic code. Paste the code, or the full text Epic shows after signing in, and try again.": "That doesn't look like an Epic code. Paste the code, or the full text Epic shows after signing in, and try again."
+  "That doesn't look like an Epic code. Paste the code, or the full text Epic shows after signing in, and try again.": "That doesn't look like an Epic code. Paste the code, or the full text Epic shows after signing in, and try again.",
+ "{name} didn't finish": "{name} لم يكتمل",
+ "1 install finished": "اكتمل تثبيت واحد",
+ "{n} installs finished": "اكتمل تثبيتان|اكتمل {n} تثبيتات|اكتمل {n} تثبيتًا|اكتمل {n} تثبيت",
+ "1 install didn't finish": "لم يكتمل تثبيت واحد",
+ "{n} installs didn't finish": "لم يكتمل تثبيتان|لم يكتمل {n} تثبيتات|لم يكتمل {n} تثبيتًا|لم يكتمل {n} تثبيت"
 }

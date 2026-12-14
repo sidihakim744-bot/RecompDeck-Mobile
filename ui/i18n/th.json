@@ -4049,5 +4049,10 @@
   "Epic is busy right now. Try again in a minute.": "Epic is busy right now. Try again in a minute.",
   "Epic is limiting requests right now. Try again in a few minutes.": "Epic is limiting requests right now. Try again in a few minutes.",
   "Epic sent something unexpected.": "Epic sent something unexpected.",
-  "That doesn't look like an Epic code. Paste the code, or the full text Epic shows after signing in, and try again.": "That doesn't look like an Epic code. Paste the code, or the full text Epic shows after signing in, and try again."
+  "That doesn't look like an Epic code. Paste the code, or the full text Epic shows after signing in, and try again.": "That doesn't look like an Epic code. Paste the code, or the full text Epic shows after signing in, and try again.",
+ "{name} didn't finish": "{name} ยังไม่เสร็จ",
+ "1 install finished": "ติดตั้งเสร็จ 1 รายการ",
+ "{n} installs finished": "ติดตั้งเสร็จ {n} รายการ",
+ "1 install didn't finish": "ติดตั้งไม่เสร็จ 1 รายการ",
+ "{n} installs didn't finish": "ติดตั้งไม่เสร็จ {n} รายการ"
 }
