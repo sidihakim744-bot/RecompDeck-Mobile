@@ -1223,3 +1223,77 @@ body #phone.ph-lite .ph-glassy{-webkit-backdrop-filter:none !important;backdrop-
 
 /* Our brand as text (the old logo's pictures are gone). */
 .ph-hhd .ph-wm{display:block;height:auto;width:auto;margin-left:0;font:800 18px/1 Archivo,sans-serif;letter-spacing:-.02em;color:var(--ink);white-space:nowrap}
+
+/* ============================================================================================
+   The archive identity (2026 look for the phone). The rules above stay as the layout's working
+   parts; this last layer restates the look: a solid instrument dock instead of a frosted pill,
+   square-cornered controls, dossier headings with a ruled index number, and press/focus motion
+   of 120-220ms. Page pushes keep their longer gesture-settled springs above, because phone.js
+   times its picture wakes to them.
+   ============================================================================================ */
+
+/* ---------- navigation dock and shared controls ---------- */
+/* Solid, not frosted: a flat bar with a verdigris rule along its top edge and a square slot for
+   the tab in use (the slot's top edge is the accent, so selection never rests on colour alone). */
+body .ph-nav.ph-glassy{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--p1);border-radius:18px;border:1px solid var(--edge2);box-shadow:0 16px 36px -18px var(--shadow),inset 0 1px 0 var(--glasshi)}
+.ph-nav::before{content:"";position:absolute;left:16px;right:16px;top:0;height:3px;border-radius:0 0 3px 3px;background:var(--acc);pointer-events:none}
+.ph-land .ph-nav::before{display:none}
+.ph-nav button{border-radius:12px;transition:color 180ms}
+.ph-ind{border-radius:12px;background:var(--accbg);box-shadow:inset 0 2px 0 var(--acc),inset 0 0 0 1px var(--edge2);transition:transform 220ms var(--soft)}
+.ph-nav button .ph-ic{transition:transform 200ms var(--ease),color 180ms}
+.ph-nav button.on .ph-ic{transform:scale(1.12)}
+/* The download pill above the dock follows the same flat bar shape. */
+body .ph-mini.ph-glassy{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--p1);border-radius:16px}
+/* Presses answer in 120-200ms; nothing bounces further than a small settle. */
+.ph-press{transition:transform 180ms var(--ease)}
+.ph-press:active{transform:scale(.96);transition-duration:120ms}
+.ph-btn{border-radius:12px;height:52px;transition:background 180ms,color 180ms,transform 180ms var(--ease)}
+.ph-btn:active{transform:scale(.97)}
+.ph-btn.pri{background:var(--acc);color:#152019}
+#phone[data-theme="light"] .ph-btn.pri{color:#FFFDF8}
+.ph-btn.sec{background:var(--p2)}
+.ph-btn.sm{height:44px;border-radius:10px}
+.ph-ibtn{border-radius:12px}
+.ph-gb{border-radius:10px;height:44px}
+.ph-chip{border-radius:10px;height:40px;transition:background 180ms,color 180ms,border-color 180ms}
+.ph-tag{border-radius:6px}
+.ph-sortb{border-radius:10px;height:44px;background:var(--p2)}
+.ph-sfield{border-radius:12px;height:52px}
+.ph-sg{border-radius:12px}
+.ph-sg .th{border-radius:9px;transition:transform 220ms var(--soft)}
+.ph-sg button{height:42px;transition:color 180ms}
+.ph-sg.big button{height:48px}
+.ph-sw{transition:background 200ms,box-shadow 200ms}
+.ph-sw i{transition:transform 220ms var(--ease),background 180ms,width 180ms var(--ease)}
+.ph-sw[aria-checked="true"]{background:var(--acc);box-shadow:none}
+.ph-sw[aria-checked="true"] i{background:#FFFDF8}
+#phone[data-theme="light"] .ph-sw[aria-checked="true"] i{background:#FFFDF8}
+.ph-ui button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+
+/* ---------- page and section headings: the dossier header ---------- */
+/* Each tab counts its place in the pager; the heading carries that number as a ruled watermark
+   at the far edge, a short accent rule over the title, and a hairline under the whole header. */
+.ph-pager{counter-reset:ph-tab}
+.ph-view{counter-increment:ph-tab}
+.ph-vhd{border-bottom:1px solid var(--edge);padding-bottom:14px;overflow:hidden}
+.ph-vhd::before{content:"";display:block;width:36px;height:3px;background:var(--acc);margin-bottom:10px}
+.ph-vhd::after{content:"0" counter(ph-tab);position:absolute;right:calc(var(--gr) - 2px);top:calc(var(--pt) + 4px);font:900 52px/1 Archivo,sans-serif;color:transparent;-webkit-text-stroke:1.5px var(--edge2);opacity:.6;pointer-events:none}
+[dir=rtl] .ph-vhd::after{right:auto;left:calc(var(--gl) - 2px)}
+.ph-vt{position:relative;z-index:1;font-size:30px;letter-spacing:-.01em;text-transform:uppercase}
+.ph-vs{position:relative;z-index:1}
+.ph-sech{align-items:center}
+.ph-sech h2{font:800 13px var(--ff);letter-spacing:.14em;text-transform:uppercase}
+.ph-sech h2::before{content:"";display:inline-block;width:8px;height:8px;background:var(--acc);margin-right:9px;vertical-align:1px}
+[dir=rtl] .ph-sech h2::before{margin-right:0;margin-left:9px}
+.ph-sech button{min-height:44px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+
+/* ---------- Home ---------- */
+.ph-hhd .ph-wm{letter-spacing:-.03em}
+.ph-hero .ht{font-size:30px}
+.ph-hero .ph-tag.dark{border-radius:6px}
+.ph-hero .ph-btn{height:50px}
+.ph-dots i{transition:width 220ms var(--soft),background 180ms}
+.ph-wide{border-radius:14px}
+.ph-rk .num{font-size:84px}
+.ph-playdot{border-radius:12px}
+.ph-mini{border-radius:16px}
