@@ -1321,3 +1321,35 @@ body .ph-mini.ph-glassy{-webkit-backdrop-filter:none;backdrop-filter:none;backgr
 .ph-sfield{border-radius:12px}
 .ph-sfield.live{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
 .ph-sobar .ph-sfield{height:54px}
+
+/* ---------- a game's page ---------- */
+/* The title block sets like a cover's printed name: Archivo, large, tight. The numbers row is a
+   ruled strip with tracked capital labels. */
+.ph-gpt h1{font-family:Archivo,sans-serif;font-weight:800;font-size:26px;line-height:1.08;letter-spacing:-.015em}
+.ph-gpt .ph-cover{border-radius:8px}
+.ph-stats b{font-family:Archivo,sans-serif;font-weight:800;font-size:17px}
+.ph-stats span{text-transform:uppercase;letter-spacing:.08em;font-size:10.5px;color:var(--dim)}
+/* The original-game note (painted by app.js into data-src-badge): one flat panel, finger-sized
+   button, no pill. */
+.ph-src .src-note{background:var(--p2);border:1px solid var(--edge2);border-radius:12px;padding:12px 14px}
+.ph-src .src-note .btn{min-height:44px;border-radius:10px}
+.ph-verpill{border-radius:8px}
+/* The main action and its installing form: square corners, the segmented bar's segments shown
+   as separate delimited blocks filled solid, the travelling shine gone. */
+.ph-cta .ph-btn{height:54px}
+.ph-dl{border-radius:12px}
+.ph-dl i{background:var(--accbg);animation:none}
+.ph-dl i::before{display:none}
+.ph-segbar{height:10px;gap:3px}
+.ph-seg{border-radius:3px;background:var(--p3)}
+.ph-seg>i{background:var(--acc)}
+.ph-seg.done>i{background:var(--acc)}
+.ph-rbtn{border-radius:12px;border:1px solid var(--edge2)}
+.ph-onpc{border-radius:12px}
+.ph-note{border-radius:12px}
+.ph-note .ib{border-radius:10px}
+/* Section heads on the page follow the section heads elsewhere: tracked capitals. */
+.ph-about h2,.ph-win h2,.ph-ach h2,.ph-rev h2{font:800 13px var(--ff);letter-spacing:.14em;text-transform:uppercase}
+.ph-facts span{text-transform:uppercase;letter-spacing:.08em;font-size:10.5px}
+.ph-achbar{border-radius:3px}
+.ph-revbar{border-radius:3px}
