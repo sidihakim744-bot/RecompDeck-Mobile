@@ -1530,3 +1530,17 @@ body .ph-mini.ph-glassy{border-radius:12px}
 .ph-bp.pad [data-f].ph-bpon{box-shadow:0 0 0 7px rgba(255,122,77,.45)}
 .ph-bpinfo .ph-tag.acc,.ph-bp .ph-tag.acc{background:rgba(255,122,77,.18);color:#FF7A4D}
 #phone.ph-lite .ph-bpshelf button.f,#phone.ph-lite .ph-bp.pad .ph-bpgrid .ph-bpon .ph-cover{outline-color:#FF7A4D}
+
+/* ---------- motion: one curve, two speeds, nothing runs forever ---------- */
+/* Presses answer at 180ms on --ease; things that open settle at 220ms on the same curve. The
+   longer page pushes above keep their gesture springs: phone.js times its picture wakes to
+   them, and a swipe already in the finger's hand should land soft, not snap. Transform and
+   opacity only, so no new repaint cost; ph-still and the OS reduced-motion rule above already
+   flatten every duration here, and Performance mode drops the texture and shadows. */
+.ph-ind{transition:transform 220ms var(--ease)}
+.ph-dots i{transition:width 220ms var(--ease),background 180ms}
+.ph-sheet>*:nth-child(2){animation-delay:40ms}
+.ph-sheet>*:nth-child(3){animation-delay:80ms}
+.ph-sheet>*:nth-child(4){animation-delay:120ms}
+.ph-sheet>*:nth-child(5){animation-delay:160ms}
+.ph-sheet>*:nth-child(n+6){animation-delay:200ms}
