@@ -94,6 +94,7 @@ pub mod gog;
 pub mod steam;
 pub mod steam_sync;
 pub mod swap;
+pub mod torrent;
 pub mod trail;
 #[cfg(desktop)]
 pub mod tray;
@@ -444,6 +445,31 @@ fn replacement<'a>(fresh: &'a [Release], was_pre: bool, have: &str, fits: impl F
     (!same_tag(&r.tag_name, have)).then_some(r)
 }
 
+/// One download at a time, shared by a release install and a source install: free slot at
+/// once, otherwise the job waits visibly in the queued phase, answering a cancel (or a
+/// pause, which sets the same flag) at once instead of when its turn comes.
+async fn acquire_download_slot(st: &App, id: &str, report: &(dyn Fn(Progress) + Send + Sync), cancel: &AtomicBool) -> Res<tokio::sync::OwnedSemaphorePermit> {
+    match st.download_slot.clone().try_acquire_owned() {
+        Ok(p) => Ok(p),
+        Err(_) => {
+            report(Progress::new(id, "queued", 0, 0));
+            let slot = st.download_slot.clone();
+            let wait = slot.acquire_owned();
+            tokio::pin!(wait);
+            loop {
+                tokio::select! {
+                    p = &mut wait => break p.map_err(|e| Error::Msg(e.to_string())),
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(300)) => {
+                        if cancel.load(Ordering::Relaxed) {
+                            return Err(Error::Cancelled);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg_attr(target_os = "android", allow(unreachable_code, unused_variables))]
 async fn do_install(app: &AppHandle, st: &App, id: &str, dir: Option<PathBuf>, tag: Option<String>, file: Option<String>, cancel: Arc<AtomicBool>) -> Res<()> {
     // Android installs the game's app through Android itself.
@@ -640,27 +666,8 @@ async fn do_install(app: &AppHandle, st: &App, id: &str, dir: Option<PathBuf>, t
         trail::note(format!("Install {id}: {} isn't one of its own project's files, so it wasn't downloaded", asset.name));
         return Err(Error::Msg("That file isn't in this recomp's own releases, so it wasn't downloaded.".into()));
     }
-    // One download at a time; this one waits its turn.
-    let permit = match st.download_slot.clone().try_acquire_owned() {
-        Ok(p) => p,
-        Err(_) => {
-            report(Progress::new(id, "queued", 0, 0));
-            // Waiting its turn: cancelling (or pausing) answers at once, not when its turn comes.
-            let slot = st.download_slot.clone();
-            let wait = slot.acquire_owned();
-            tokio::pin!(wait);
-            loop {
-                tokio::select! {
-                    p = &mut wait => break p.map_err(|e| Error::Msg(e.to_string()))?,
-                    _ = tokio::time::sleep(std::time::Duration::from_millis(300)) => {
-                        if cancel.load(Ordering::Relaxed) {
-                            return Err(Error::Cancelled);
-                        }
-                    }
-                }
-            }
-        }
-    };
+    // One download at a time; this one waits its turn (queued, cancelling at once).
+    let permit = acquire_download_slot(st, id, &report, &cancel).await?;
     let started = std::time::Instant::now();
     if cancel.load(Ordering::Relaxed) {
         return Err(Error::Cancelled);
@@ -7264,12 +7271,24 @@ async fn install_source(app: AppHandle, st: State<'_, App>, id: String, option: 
         let report = |p: Progress| tell_install(&app2, p);
         let run = install_from_source(&st, &g, option, host.as_deref(), &report, cancel.clone()).await;
         st.jobs.lock().unwrap().remove(&id);
-        let mut p = Progress::new(&id, "done", 0, 0);
-        if let Err(e) = &run {
-            p = Progress::new(&id, "error", 0, 0);
-            p.msg = Some(e.to_string());
+        // Paused (while downloading, or still waiting its turn): stopped with what came
+        // kept, answered as a pause and not as a failure — the same distinction the
+        // release install's wrapper makes.
+        let run = match run {
+            Err(_) if install::paused(&id) => Err(Error::Msg("PAUSED".into())),
+            r => r,
+        };
+        install::unpause(&id);
+        match run {
+            Ok(()) => tell_install(&app2, Progress::new(&id, "done", 0, 0)),
+            Err(Error::Msg(m)) if m == "PAUSED" => tell_install(&app2, Progress::new(&id, "paused", 0, 0)),
+            Err(Error::Cancelled) => tell_install(&app2, Progress::new(&id, "cancelled", 0, 0)),
+            Err(e) => {
+                let mut p = Progress::new(&id, "error", 0, 0);
+                p.msg = Some(e.to_string());
+                tell_install(&app2, p);
+            }
         }
-        tell_install(&app2, p);
     });
     Ok(())
 }
@@ -7358,6 +7377,243 @@ fn place_source_download(file: &Path, target: &Path, staging: &Path) -> Result<V
     Ok(vec![PathBuf::from(name)])
 }
 
+/// One downloaded thing a group is placed from: a single file (an HTTP download, or a
+/// torrent's one file), or a whole folder already on disk (a torrent's own folder,
+/// downloaded whole under `bt-{infohash}/`).
+#[derive(Debug, Clone)]
+enum GroupFile {
+    File(PathBuf),
+    Folder(PathBuf),
+}
+
+/// What placing one group's files did: the paths it put in the game folder (relative to
+/// it, for the installed record and for taking a failed group's files back out), and the
+/// downloaded paths it placed from (after kind renaming), for the record's asset name and
+/// for removing them again when downloads are not kept.
+struct PlacedGroup {
+    placed: Vec<PathBuf>,
+    downloads: Vec<PathBuf>,
+}
+
+/// Place every file one group downloaded into the game folder: the one place both ways a
+/// group can arrive — direct URLs downloaded over HTTP, and a torrent already on disk —
+/// go through. A file is renamed to what its bytes say it is, then placed the way a source
+/// file always was (`place_source_download`); a folder goes in whole at the game's top
+/// (`install::place_folder`). Placing is all-or-nothing from the game's side: a refusal
+/// part way takes the files this call already placed back out, so the next group starts
+/// clean and two copies never merge into one install.
+fn place_group_files(files: &[GroupFile], target: &Path, staging: &Path) -> Result<PlacedGroup, Error> {
+    let mut placed = vec![];
+    let mut downloads = vec![];
+    for f in files {
+        let got = match f {
+            GroupFile::Folder(dir) => {
+                downloads.push(dir.clone());
+                install::place_folder(dir, target, staging)
+            }
+            GroupFile::File(file) => {
+                // The name the unpacker goes by: what the file really is, not what the
+                // link said. A file that is no archive keeps its name: it may be the
+                // player's copy itself (a disc image, a cartridge), which
+                // `place_source_download` puts in whole.
+                let k = sources::kind_of(file);
+                let path = if k.is_empty() {
+                    file.clone()
+                } else {
+                    let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("game").to_string();
+                    let to = file.with_file_name(format!("{stem}.{k}"));
+                    if to != *file {
+                        let _ = std::fs::rename(file, &to);
+                    }
+                    to
+                };
+                downloads.push(path.clone());
+                place_source_download(&path, target, staging)
+            }
+        };
+        match got {
+            Ok(list) => placed.extend(list),
+            Err(e) => {
+                remove_placed(target, &placed);
+                return Err(e);
+            }
+        }
+    }
+    Ok(PlacedGroup { placed, downloads })
+}
+
+/// A downloaded torrent as placement items: one file stays one file; several files are the
+/// torrent's own folder (a multi-file torrent always carries one root folder), placed
+/// whole at the game's top. Loose files with no shared top folder are the downloads
+/// folder's own contents, placed as that folder.
+fn torrent_group_files(out_dir: &Path, meta: &torrent::TorrentMeta, paths: &[PathBuf]) -> Vec<GroupFile> {
+    if paths.len() == 1 {
+        return vec![GroupFile::File(paths[0].clone())];
+    }
+    let tops: Vec<Option<std::ffi::OsString>> = paths
+        .iter()
+        .map(|p| p.strip_prefix(out_dir).ok().and_then(|r| r.components().next()).map(|c| c.as_os_str().to_os_string()))
+        .collect();
+    let shared = tops.first().cloned().flatten().filter(|top| tops.iter().all(|t| t.as_deref() == Some(top.as_os_str())));
+    match shared {
+        Some(top) if meta.files.len() > 1 => vec![GroupFile::Folder(out_dir.join(top))],
+        _ => vec![GroupFile::Folder(out_dir.to_path_buf())],
+    }
+}
+
+/// Bytes of a torrent already on disk under `out_dir`, for the space guard: what a resumed
+/// download still needs is what it has not got yet, not its whole size again.
+fn torrent_bytes_on_disk(out_dir: &Path, meta: &torrent::TorrentMeta) -> u64 {
+    meta.files
+        .iter()
+        .map(|f| {
+            let p = out_dir.join(&f.relative_path);
+            std::fs::metadata(&p).map(|m| m.len().min(f.len)).unwrap_or(0)
+        })
+        .sum()
+}
+
+/// The guards checked against a torrent's metadata before any byte of it downloads, so a
+/// refused torrent is a group the install passes over, never a job that fails whole: the
+/// torrent's whole size against the size the source entry shows (when it shows one, within
+/// the tolerance a display size needs, `sources::size_matches`), and what it still needs
+/// against the free space on the downloads folder's drive (when that can be asked).
+fn check_torrent_meta(meta: &torrent::TorrentMeta, shown: Option<u64>, free: Option<u64>, already: u64) -> Result<(), Error> {
+    if let Some(want) = shown.filter(|n| *n > 0) {
+        if !sources::size_matches(want, meta.total_bytes) {
+            return Err(Error::Msg(format!(
+                "That torrent is {} bytes, not the {} the source lists, so it wasn't downloaded.",
+                meta.total_bytes, want
+            )));
+        }
+    }
+    if let Some(free) = free {
+        let still_needed = meta.total_bytes.saturating_sub(already);
+        if still_needed > free {
+            return Err(Error::Msg(format!("There isn't enough space on that drive for that torrent ({} free).", human_size(free))));
+        }
+    }
+    Ok(())
+}
+
+/// A torrent download stopped by the job's own flag, said the way the HTTP downloader says
+/// it: a pause keeps the torrent (paused in the session, its files and journal entry left
+/// for Resume), a cancel forgets it and throws its folder away, bounded to the one
+/// `bt-{infohash}` folder this download made. Either way the answer is the job-level stop
+/// (`PAUSED` or `Cancelled`), never a group failure.
+async fn torrent_stop(id: &str, infohash: Option<&str>, out: Option<&Path>, downloads: &Path) -> Error {
+    // A stop during the metadata wait names neither hash nor folder yet (for a `.torrent`
+    // file), but a resumed run's journal entry does: what this stop must keep or throw
+    // away is that entry's folder, found here so both stops treat it the same.
+    let mut hash: Option<String> = infohash.map(str::to_string);
+    let mut folder: Option<PathBuf> = out.map(Path::to_path_buf);
+    if folder.is_none() {
+        if let Some(e) = install::dl_journal_load(downloads).into_iter().find(|e| e.id == id) {
+            folder = Some(e.part_path.clone());
+            if hash.is_none() {
+                hash = e.bt_infohash.clone();
+            }
+        }
+    }
+    if install::paused(id) {
+        if let Some(h) = &hash {
+            let _ = torrent::pause(h).await;
+        }
+        if let Some(o) = &folder {
+            install::kept(id, o);
+        }
+        Error::Msg("PAUSED".into())
+    } else {
+        if let Some(h) = &hash {
+            let _ = torrent::delete(h, false).await;
+        }
+        if let Some(o) = &folder {
+            let _ = std::fs::remove_dir_all(o);
+        }
+        install::dl_journal_remove(downloads, id);
+        Error::Cancelled
+    }
+}
+
+/// One torrent URI downloaded natively: metadata first (bounded and cancellable, guarded
+/// against the shown size and the free space before any byte lands), journaled under its
+/// infohash from the moment the download starts, then downloaded into
+/// `downloads/bt-{infohash}/` reusing whatever a paused or stopped run left there. The
+/// caller has already had a configured debrid service's turn at this link when there is
+/// one; this is the road after it (or the only road, with no service). `attempted` is set
+/// once the download itself starts, like the HTTP road's.
+async fn download_torrent_uri(
+    st: &App,
+    id: &str,
+    uri: &str,
+    option: usize,
+    downloads: &Path,
+    shown: Option<u64>,
+    cancel: &Arc<AtomicBool>,
+    report: &(dyn Fn(Progress) + Send + Sync),
+    attempted: &mut bool,
+) -> Result<(Vec<GroupFile>, PathBuf), Error> {
+    let known_hash = sources::magnet_hash(uri);
+    if sources::is_magnet(uri) && torrent::v2_only_magnet(uri) {
+        return Err(Error::Msg("That torrent link is a v2-only torrent, which the launcher can't download yet.".into()));
+    }
+    let source = if sources::is_magnet(uri) {
+        torrent::TorrentSource::Magnet(uri.to_string())
+    } else {
+        torrent::TorrentSource::TorrentBytes(sources::torrent_bytes_from_url(&st.http, uri).await?)
+    };
+    if cancel.load(Ordering::Relaxed) {
+        return Err(torrent_stop(id, known_hash.as_deref(), None, downloads).await);
+    }
+    let meta = match torrent::metadata(&source, torrent::DEFAULT_METADATA_TIMEOUT, cancel).await {
+        Ok(m) => m,
+        Err(Error::Cancelled) => return Err(torrent_stop(id, known_hash.as_deref(), None, downloads).await),
+        Err(e) => return Err(e),
+    };
+    let out_dir = downloads.join(torrent::download_dir_name(&meta.infohash)?);
+    let already = torrent_bytes_on_disk(&out_dir, &meta);
+    check_torrent_meta(&meta, shown, manage::free_space(downloads), already)?;
+    install::dl_journal_upsert(
+        downloads,
+        &install::DlEntry {
+            id: id.to_string(),
+            kind: "source".into(),
+            source_id: Some(id.to_string()),
+            option: Some(option),
+            repo: None,
+            bt_infohash: Some(meta.infohash.clone()),
+            asset_name: out_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+            part_path: out_dir.clone(),
+            total_bytes: meta.total_bytes,
+            dest: out_dir.clone(),
+        },
+    );
+    *attempted = true;
+    let progress = |p: torrent::BtProgress| {
+        let mut pg = Progress::new(id, "download", p.done_bytes, p.total_bytes);
+        pg.speed = p.speed_bps;
+        report(pg);
+    };
+    // The player's limit, read the same way the HTTP road reads it (apply_dl_limit, from
+    // settings.ui.dl_limit_kbps) and snapshotted at this start: the torrent applies it for
+    // its whole run, so a setting changed mid-download waits for the next one. The size
+    // and space guards above stay on the whole torrent's total; only the download and its
+    // progress are about the files the torrent itself selects.
+    apply_dl_limit(st);
+    let dl_limit_bps = install::limit_bps();
+    let paths = match torrent::download(&source, &out_dir, cancel, &progress, dl_limit_bps).await {
+        Ok(p) => p,
+        Err(Error::Cancelled) => return Err(torrent_stop(id, Some(&meta.infohash), Some(&out_dir), downloads).await),
+        Err(e) => {
+            install::dl_journal_remove(downloads, id);
+            return Err(e);
+        }
+    };
+    install::dl_journal_remove(downloads, id);
+    let files = torrent_group_files(&out_dir, &meta, &paths);
+    Ok((files, out_dir))
+}
+
 /// What was in the downloads folder before one group was tried: a failed group removes
 /// what it added (its finished files and the part file of the download that stopped),
 /// never files that were already there from something else.
@@ -7416,8 +7672,9 @@ async fn install_from_source(
     std::fs::create_dir_all(&home)?;
     let downloads = home.join(".downloads");
     let staging = home.join(".staging").join(folder_name(id));
-    // One download at a time, like any install: the rest wait their turn.
-    let _permit = st.download_slot.clone().acquire_owned().await.map_err(|e| Error::Msg(e.to_string()))?;
+    // One download at a time, like any install: the rest wait their turn (queued phase,
+    // cancelling at once), the same wait a release install makes.
+    let _permit = acquire_download_slot(st, id, report, &cancel).await?;
     let debrid = sources::debrid(&st.dir);
     // What the service takes, read once from the service itself; empty when it can't say (every
     // link is then tried through it).
@@ -7499,7 +7756,11 @@ async fn install_from_source(
             let mut said = Progress::new(id, "download", 0, 0);
             said.msg = Some(format!("{where_} · {host}"));
             report(said);
-            let mut files: Vec<install::Downloaded> = vec![];
+            let mut files: Vec<GroupFile> = vec![];
+            // The `bt-{infohash}` folders this group downloaded into, for taking a failed
+            // group's torrent back out and for not keeping it when downloads aren't kept.
+            let mut bt_dirs: Vec<PathBuf> = vec![];
+            let mut first_sha = String::new();
             let mut failed = false;
             // Whether a download of this group was actually tried: only then does
             // its failure say anything about the site's health (a link that
@@ -7516,13 +7777,54 @@ async fn install_from_source(
                 // One link may be a folder of files (a PixelDrain list, a Gofile folder):
                 // every file it gives is downloaded, and one failing fails the whole group
                 // below, so two copies never merge into one install.
-                let links = match resolve_links(&st.http, debrid.as_ref(), &hosters, u, &cancel).await {
-                    Ok(l) => l,
-                    Err(e) => {
-                        last_err = Some(e);
-                        failed = true;
+                //
+                // A torrent link's order is the debrid service first when one is
+                // configured (its existing road, unchanged: the magnet is handed over and
+                // its direct links then download over HTTP below exactly as before), and
+                // the launcher's own torrent download only when there is no service or
+                // that service failed — the failure is remembered, then superseded if the
+                // torrent road also fails.
+                let torrent_link = sources::is_magnet(u) || sources::is_torrent_url(u);
+                let mut links: Option<Vec<String>> = None;
+                if torrent_link && debrid.is_some() {
+                    match resolve_links(&st.http, debrid.as_ref(), &hosters, u, &cancel).await {
+                        Ok(l) => links = Some(l),
+                        Err(Error::Cancelled) => return Err(Error::Cancelled),
+                        Err(e) => last_err = Some(e),
+                    }
+                }
+                if torrent_link && links.is_none() {
+                    // The shown size guards a one-torrent group here, before the download:
+                    // a torrent carrying far more than the entry lists is not this copy.
+                    let shown = if fresh.len() == 1 { sources::size_bytes_of(dl) } else { None };
+                    match download_torrent_uri(st, id, u, option, &downloads, shown, &cancel, report, &mut download_attempted).await {
+                        Ok((bt_files, bt_dir)) => {
+                            bt_dirs.push(bt_dir);
+                            files.extend(bt_files);
+                            resolved_count += 1;
+                        }
+                        Err(Error::Cancelled) => return Err(Error::Cancelled),
+                        Err(Error::Msg(m)) if m == "PAUSED" => return Err(Error::Msg("PAUSED".into())),
+                        Err(e) => {
+                            last_err = Some(e);
+                            failed = true;
+                        }
+                    }
+                    if failed {
                         break;
                     }
+                    continue;
+                }
+                let links = match links {
+                    Some(l) => l,
+                    None => match resolve_links(&st.http, debrid.as_ref(), &hosters, u, &cancel).await {
+                        Ok(l) => l,
+                        Err(e) => {
+                            last_err = Some(e);
+                            failed = true;
+                            break;
+                        }
+                    },
                 };
                 resolved_count += links.len();
                 let several = links.len() > 1;
@@ -7554,7 +7856,12 @@ async fn install_from_source(
                         }
                     }
                     match got {
-                        Ok(got) => files.push(got),
+                        Ok(got) => {
+                            if first_sha.is_empty() {
+                                first_sha = got.sha256.clone();
+                            }
+                            files.push(GroupFile::File(got.file));
+                        }
                         Err(Error::Cancelled) => return Err(Error::Cancelled),
                         Err(e) => {
                             last_err = Some(e);
@@ -7570,10 +7877,13 @@ async fn install_from_source(
             // A one-link, one-file copy with a known size: what arrived must be that many
             // bytes, within the tolerance a rounded display size needs (`size_matches`). A
             // short file is a truncated download, and installing it would hand the player a
-            // broken copy that looks complete. Absent size: nothing to check against.
-            if !failed && uris.len() == 1 && resolved_count == 1 {
+            // broken copy that looks complete. Absent size: nothing to check against. A
+            // torrent group was already guarded against the shown size before it
+            // downloaded (`check_torrent_meta`), and its lengths were checked against its
+            // metadata as it finished, so it is not checked twice here.
+            if !failed && bt_dirs.is_empty() && uris.len() == 1 && resolved_count == 1 {
                 if let Some(want) = sources::size_bytes_of(dl) {
-                    let got_bytes = files.first().and_then(|f| std::fs::metadata(&f.file).ok()).map(|m| m.len());
+                    let got_bytes = files.iter().find_map(|f| match f { GroupFile::File(p) => Some(p.clone()), GroupFile::Folder(_) => None }).and_then(|p| std::fs::metadata(&p).ok()).map(|m| m.len());
                     if !got_bytes.is_some_and(|got| sources::size_matches(want, got)) {
                         last_err = Some(Error::Msg(format!(
                             "The download didn't finish: it was {} bytes, not the {} the source lists.",
@@ -7589,57 +7899,32 @@ async fn install_from_source(
                 sources::record_health_failure(&mut health, &host, now());
                 let _ = sources::save_health(&st.dir, &health);
             }
-            let paths: Vec<PathBuf> = files.iter().map(|f| f.file.clone()).collect();
+            let mut paths: Vec<PathBuf> = files.iter().map(|f| match f { GroupFile::File(p) => p.clone(), GroupFile::Folder(p) => p.clone() }).collect();
+            paths.extend(bt_dirs.iter().cloned());
             remove_group_downloads(&downloads, &before_downloads, &paths);
-            continue;
-        }
-        // The name the unpacker goes by: what the file really is, not what the link said.
-        // A file that is no archive keeps its name: it may be the player's copy itself
-        // (a disc image, a cartridge), which `place_source_download` puts in whole.
-        let mut fixed = vec![];
-        for got in files {
-            let k = sources::kind_of(&got.file);
-            if k.is_empty() {
-                fixed.push(got);
-                continue;
-            }
-            let stem = got.file.file_stem().and_then(|s| s.to_str()).unwrap_or("game").to_string();
-            let to = got.file.with_file_name(format!("{stem}.{k}"));
-            if to != got.file {
-                let _ = std::fs::rename(&got.file, &to);
-            }
-            fixed.push(install::Downloaded { file: to, ..got });
-        }
-        if fixed.is_empty() {
             continue;
         }
         report(Progress::step(id, "unpack"));
-        let mut placed = vec![];
-        let mut unpacked = true;
-        for got in &fixed {
-            let (f, t, s) = (got.file.clone(), target.clone(), staging.clone());
-            match tokio::task::spawn_blocking(move || place_source_download(&f, &t, &s)).await.map_err(|e| Error::Msg(e.to_string()))? {
-                Ok(list) => placed.extend(list),
-                Err(e) => {
-                    last_err = Some(e);
-                    unpacked = false;
-                    break;
+        // One placing for both roads in (HTTP files, torrent files/folder): what it placed
+        // is taken back out by the call itself when a later file is refused, so a failed
+        // group here only has to take its downloads back out below.
+        let place_files = files.clone();
+        let (pt, ps) = (target.clone(), staging.clone());
+        let placed_group = match tokio::task::spawn_blocking(move || place_group_files(&place_files, &pt, &ps)).await.map_err(|e| Error::Msg(e.to_string()))? {
+            Ok(p) => p,
+            Err(e) => {
+                if download_attempted {
+                    sources::record_health_failure(&mut health, &host, now());
+                    let _ = sources::save_health(&st.dir, &health);
                 }
+                last_err = Some(e);
+                let mut paths: Vec<PathBuf> = files.iter().map(|f| match f { GroupFile::File(p) => p.clone(), GroupFile::Folder(p) => p.clone() }).collect();
+                paths.extend(bt_dirs.iter().cloned());
+                remove_group_downloads(&downloads, &before_downloads, &paths);
+                continue;
             }
-        }
-        if !unpacked {
-            // This group placed some of its files before one was refused: take both the
-            // placed files and its downloads back out, so the next group starts clean
-            // and the two copies never merge in the game folder.
-            if download_attempted {
-                sources::record_health_failure(&mut health, &host, now());
-                let _ = sources::save_health(&st.dir, &health);
-            }
-            remove_placed(&target, &placed);
-            let paths: Vec<PathBuf> = fixed.iter().map(|f| f.file.clone()).collect();
-            remove_group_downloads(&downloads, &before_downloads, &paths);
-            continue;
-        }
+        };
+        let PlacedGroup { placed, downloads: placed_downloads } = placed_group;
         let os = assets::os_now();
         let names = [g.name.as_str()];
         let exe = install::find_game_exe(&target, os, &names);
@@ -7661,8 +7946,8 @@ async fn install_from_source(
             version: dl.upload_date.chars().take(10).collect(),
             path: target.clone(),
             exe,
-            asset: fixed.first().map(|f| f.file.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string()).unwrap_or_default(),
-            sha256: fixed.first().map(|f| f.sha256.clone()).unwrap_or_default(),
+            asset: placed_downloads.first().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+            sha256: first_sha.clone(),
             files: placed,
             installed_at: now(),
             updated_at: now(),
@@ -7675,8 +7960,15 @@ async fn install_from_source(
         st.lib.lock().unwrap().installed.insert(id.into(), rec);
         st.save();
         if !keep {
-            for got in &fixed {
-                let _ = std::fs::remove_file(&got.file);
+            for p in &placed_downloads {
+                if p.is_dir() {
+                    let _ = std::fs::remove_dir_all(p);
+                } else {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+            for d in &bt_dirs {
+                let _ = std::fs::remove_dir_all(d);
             }
         }
         sources::record_health_success(&mut health, &host, now());
@@ -15448,6 +15740,109 @@ mod tests {
         assert_eq!(placed, vec![PathBuf::from("game.iso")]);
         assert_eq!(std::fs::read(target.join("game.iso")).unwrap(), b"disc bytes");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn torrent_meta(total: u64) -> torrent::TorrentMeta {
+        torrent::TorrentMeta {
+            infohash: "0123456789abcdef0123456789abcdef01234567".into(),
+            files: vec![torrent::TorrentFile { relative_path: PathBuf::from("game.zip"), len: total }],
+            total_bytes: total,
+        }
+    }
+
+    #[test]
+    fn a_torrents_folder_is_placed_at_the_game_top() {
+        // The local-disk half of a native torrent install: a torrent's own folder, already
+        // downloaded under bt-{infohash}/, lands at the game folder's top through the same
+        // placing an HTTP group goes through.
+        let d = std::env::temp_dir().join(format!("rl-bt-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let folder = d.join("bt-abc/Game");
+        std::fs::create_dir_all(folder.join("data")).unwrap();
+        std::fs::write(folder.join("Game.exe"), b"program").unwrap();
+        std::fs::write(folder.join("data/assets.bin"), b"data").unwrap();
+        let target = d.join("lib/game");
+        let placed = place_group_files(&[GroupFile::Folder(folder.clone())], &target, &d.join("staging")).unwrap();
+        assert_eq!(std::fs::read(target.join("Game.exe")).unwrap(), b"program");
+        assert_eq!(std::fs::read(target.join("data/assets.bin")).unwrap(), b"data");
+        assert_eq!(placed.downloads, vec![folder]);
+        assert!(placed.placed.contains(&PathBuf::from("Game.exe")));
+        assert!(placed.placed.contains(&PathBuf::from("data/assets.bin")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn torrent_group_files_keeps_one_file_and_folds_many_under_their_top_folder() {
+        let out = PathBuf::from("/lib/.downloads/bt-abc");
+        let one = torrent_group_files(&out, &torrent_meta(10), &[out.join("game.zip")]);
+        assert!(matches!(&one[..], [GroupFile::File(p)] if p == &out.join("game.zip")));
+        let mut meta = torrent_meta(30);
+        meta.files = vec![
+            torrent::TorrentFile { relative_path: PathBuf::from("Game/a.txt"), len: 10 },
+            torrent::TorrentFile { relative_path: PathBuf::from("Game/sub/b.txt"), len: 20 },
+        ];
+        let many = torrent_group_files(&out, &meta, &[out.join("Game/a.txt"), out.join("Game/sub/b.txt")]);
+        assert!(matches!(&many[..], [GroupFile::Folder(p)] if p == &out.join("Game")));
+    }
+
+    #[test]
+    fn a_torrent_archive_named_wrong_is_renamed_and_unpacked() {
+        use std::io::Write as _;
+        let d = std::env::temp_dir().join(format!("rl-bt-archive-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let bt = d.join("bt-abc");
+        std::fs::create_dir_all(&bt).unwrap();
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        z.start_file("Game/Game.exe", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(b"program").unwrap();
+        let bytes = z.finish().unwrap().into_inner();
+        std::fs::write(bt.join("game.bin"), &bytes).unwrap();
+        let target = d.join("lib/game");
+        let placed = place_group_files(&[GroupFile::File(bt.join("game.bin"))], &target, &d.join("staging")).unwrap();
+        assert_eq!(std::fs::read(target.join("Game.exe")).unwrap(), b"program");
+        assert_eq!(placed.downloads[0].file_name().unwrap(), "game.zip");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_group_refused_part_way_takes_back_what_it_placed() {
+        let d = std::env::temp_dir().join(format!("rl-bt-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let bt = d.join("bt-abc");
+        std::fs::create_dir_all(&bt).unwrap();
+        std::fs::write(bt.join("game.iso"), b"disc bytes").unwrap();
+        std::fs::write(bt.join("notes.txt"), b"hello").unwrap();
+        let target = d.join("lib/game");
+        let files = vec![GroupFile::File(bt.join("game.iso")), GroupFile::File(bt.join("notes.txt"))];
+        assert!(place_group_files(&files, &target, &d.join("staging")).is_err());
+        assert!(!target.join("game.iso").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_torrent_size_guard_refuses_a_torrent_far_bigger_than_the_shown_size() {
+        let meta = torrent_meta(10 * 1024 * 1024 * 1024);
+        let err = check_torrent_meta(&meta, Some(100 * 1024 * 1024), None, 0).unwrap_err().to_string();
+        assert!(err.contains("not the 104857600 the source lists"), "{err}");
+    }
+
+    #[test]
+    fn the_torrent_size_guard_accepts_the_shown_size_and_an_unknown_one() {
+        let meta = torrent_meta(104_857_600);
+        assert!(check_torrent_meta(&meta, Some(104_857_600), None, 0).is_ok());
+        assert!(check_torrent_meta(&meta, None, None, 0).is_ok());
+        assert!(check_torrent_meta(&meta, Some(0), None, 0).is_ok());
+    }
+
+    #[test]
+    fn the_torrent_space_guard_counts_only_what_is_still_needed() {
+        let meta = torrent_meta(100);
+        // 90 of the 100 bytes are already on disk: 10 free is enough, 5 is not.
+        assert!(check_torrent_meta(&meta, None, Some(10), 90).is_ok());
+        let err = check_torrent_meta(&meta, None, Some(5), 90).unwrap_err().to_string();
+        assert!(err.contains("enough space"), "{err}");
+        // Free space that cannot be asked for refuses nothing.
+        assert!(check_torrent_meta(&meta, None, None, 0).is_ok());
     }
 
     #[test]

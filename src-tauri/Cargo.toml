@@ -66,6 +66,9 @@ regex-lite = "0.1"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 plist = "1"
 tauri-plugin-deep-link = "2"
+# BitTorrent client for magnet/.torrent downloads (torrent.rs).
+# Download-only build: no HTTP API server, and `disable-upload` refuses upload requests.
+librqbit = { version = "9.1", default-features = false, features = ["rust-tls", "disable-upload"] }
 
 # Desktop only: Android and iOS have no tray, global shortcuts, second copies, Discord client or
 # desktop clipboard, and read controllers through the window (navigator.getGamepads).

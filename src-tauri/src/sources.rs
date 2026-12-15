@@ -786,10 +786,10 @@ pub fn torrent_to_magnet(data: &[u8]) -> Option<String> {
     Some(magnet)
 }
 
-/// Download a `.torrent` file (bounded to 1 MiB: a torrent file is a few
-/// kilobytes of metadata, and a link answering with a whole game must not be
-/// read into memory to learn that) and read its magnet link out of it.
-async fn torrent_magnet_from_url(http: &reqwest::Client, uri: &str) -> Result<String, Error> {
+/// A `.torrent` file's bytes, bounded to 1 MiB: a torrent file is a few kilobytes of
+/// metadata, and a link answering with a whole game must not be read into memory to learn
+/// that.
+pub(crate) async fn torrent_bytes_from_url(http: &reqwest::Client, uri: &str) -> Result<Vec<u8>, Error> {
     let mut resp = http
         .get(uri)
         .timeout(Duration::from_secs(20))
@@ -806,6 +806,12 @@ async fn torrent_magnet_from_url(http: &reqwest::Client, uri: &str) -> Result<St
             return Err(Error::Msg("That .torrent file is too large to read.".into()));
         }
     }
+    Ok(data)
+}
+
+/// Download a `.torrent` file and read its magnet link out of it.
+async fn torrent_magnet_from_url(http: &reqwest::Client, uri: &str) -> Result<String, Error> {
+    let data = torrent_bytes_from_url(http, uri).await?;
     torrent_to_magnet(&data).ok_or_else(|| Error::Msg("Couldn't read that .torrent file: no magnet link could be found in it.".into()))
 }
 
