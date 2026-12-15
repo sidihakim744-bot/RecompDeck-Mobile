@@ -1420,7 +1420,7 @@ async fn resume_journal_downloads(app: &AppHandle) {
             let st = app.state::<App>();
             let asked = match e.kind.as_str() {
                 "source" => match e.source_id.as_deref() {
-                    Some(sid) => install_source(app.clone(), st, sid.to_string(), e.option).await,
+                    Some(sid) => install_source(app.clone(), st, sid.to_string(), e.option, None).await,
                     None => continue,
                 },
                 _ => install(app.clone(), st, e.id.clone(), None, None, Some(e.asset_name.clone())).await,
@@ -7215,7 +7215,9 @@ async fn debrid_device_poll(st: State<'_, App>, client_id: String, device_code: 
 /// The download options of one source game: each with its title, size, and the sites it's on,
 /// plus what the core decided about them — how many distinct sites it is on, its parsed size
 /// in bytes, whether no link of it is readable without a debrid service, and which one is
-/// recommended. The window shows these answers instead of ranking the copies itself.
+/// recommended. Each host on an option also says whether it needs a service, whether it can
+/// be used now, and whether it is the recommended host (the first usable one of the
+/// recommended option). The window shows these answers instead of ranking the copies itself.
 /// The service's host list is not fetched here (opening options must not wait on the
 /// service): ranking uses the same "no list known" assumption the installer falls back
 /// to, while `needsDebrid` is decided from the links alone.
@@ -7226,32 +7228,17 @@ fn source_options(st: State<'_, App>, id: String) -> Res<Value> {
     let debrid_active = sources::debrid(&st.dir).is_some();
     let health = sources::load_health(&st.dir);
     let recommended = sources::rank_downloads_with_health(&g.downloads, debrid_active, &[], Some(&health)).first().copied();
-    Ok(Value::Array(
-        g.downloads
-            .iter()
-            .enumerate()
-            .map(|(i, d)| {
-                json!({
-                    "index": i,
-                    "title": d.title,
-                    "fileSize": d.file_size,
-                    "uploadDate": d.upload_date,
-                    "hosts": sources::groups(d).iter().map(|(h, l)| json!({"host": h, "links": l.len()})).collect::<Vec<_>>(),
-                    "sites": sources::download_sites(d),
-                    "sizeBytes": sources::size_bytes_of(d),
-                    "needsDebrid": sources::download_needs_debrid(d),
-                    "recommended": Some(i) == recommended,
-                })
-            })
-            .collect(),
-    ))
+    Ok(sources::options_json(&g.downloads, debrid_active, recommended))
 }
 
 /// Install a source game from one of its download options: each site's copy is tried in turn
 /// (all of its parts), the archive is unpacked into the Library and its program found, so the
-/// usual setup reads its recomplauncher.json at the first Play.
+/// usual setup reads its recomplauncher.json at the first Play. `host`, when given, is the
+/// exact label of one of the option's host groups (`source_options`' `hosts[].host`): that
+/// group is tried first and the others follow as fallbacks, exactly as without it — callers
+/// that pass no host install as they always did.
 #[tauri::command]
-async fn install_source(app: AppHandle, st: State<'_, App>, id: String, option: Option<usize>) -> Res<()> {
+async fn install_source(app: AppHandle, st: State<'_, App>, id: String, option: Option<usize>, host: Option<String>) -> Res<()> {
     let ui = st.lib.lock().unwrap().settings.ui.clone();
     let g = sources::find(&st.dir, &ui, &id).ok_or_else(|| Error::Msg("That game isn't in your sources anymore.".into()))?;
     let option = option.unwrap_or(0);
@@ -7275,7 +7262,7 @@ async fn install_source(app: AppHandle, st: State<'_, App>, id: String, option: 
     tauri::async_runtime::spawn(async move {
         let st = app2.state::<App>();
         let report = |p: Progress| tell_install(&app2, p);
-        let run = install_from_source(&st, &g, option, &report, cancel.clone()).await;
+        let run = install_from_source(&st, &g, option, host.as_deref(), &report, cancel.clone()).await;
         st.jobs.lock().unwrap().remove(&id);
         let mut p = Progress::new(&id, "done", 0, 0);
         if let Err(e) = &run {
@@ -7414,6 +7401,7 @@ async fn install_from_source(
     st: &App,
     g: &sources::Game,
     option: usize,
+    chosen_host: Option<&str>,
     report: &(dyn Fn(Progress) + Send + Sync),
     cancel: Arc<AtomicBool>,
 ) -> Res<()> {
@@ -7476,8 +7464,17 @@ async fn install_from_source(
     let mut last_err: Option<Error> = None;
     let mut groups_tried = 0usize;
     let mut tried: std::collections::HashSet<String> = Default::default();
-    for (where_, dl) in &tries {
-        for (host, uris) in sources::groups(dl) {
+    for (try_index, (where_, dl)) in tries.iter().enumerate() {
+        let host_groups = sources::groups(dl);
+        // The player's chosen host goes first on the option they chose — the first try,
+        // by `add` above — and stays a fallback there like every other group; the other
+        // copies keep their usual order. An unknown label changes nothing.
+        let host_groups = if try_index == 0 {
+            sources::order_groups(host_groups, chosen_host)
+        } else {
+            host_groups
+        };
+        for (host, uris) in host_groups {
             // The same link may be in two copies: it's downloaded once. Two spellings
             // of one magnet (same infohash, other trackers) are one torrent, not two
             // parts of it: downloading both would fetch the same files twice.

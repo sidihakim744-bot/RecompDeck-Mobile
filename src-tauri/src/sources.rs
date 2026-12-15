@@ -659,6 +659,12 @@ pub fn is_torrent_url(uri: &str) -> bool {
     path.to_lowercase().ends_with(".torrent")
 }
 
+/// Whether this link is a torrent the launcher downloads itself: a magnet, or a
+/// `.torrent` file it reads for its magnet.
+fn is_torrent_link(uri: &str) -> bool {
+    is_magnet(uri) || is_torrent_url(uri)
+}
+
 /// What a `.torrent` file link answers when nobody can turn it into a magnet:
 /// the launcher installs files, and a torrent file is not one — a magnet alone
 /// is not a direct link either, so the native reading (`resolve_all`) answers
@@ -825,6 +831,22 @@ pub fn groups(d: &Download) -> Vec<(String, Vec<String>)> {
     out
 }
 
+/// The groups of one option in install order, with the group the player chose (by its
+/// `groups` label) first and every other group keeping its usual relative order behind it,
+/// as the fallbacks. No choice, or a label no group carries, leaves the order untouched:
+/// asking for a host that isn't there is never a new way to fail an install.
+pub fn order_groups(mut groups: Vec<(String, Vec<String>)>, chosen: Option<&str>) -> Vec<(String, Vec<String>)> {
+    let Some(chosen) = chosen else {
+        return groups;
+    };
+    let Some(pos) = groups.iter().position(|(host, _)| host == chosen) else {
+        return groups;
+    };
+    let group = groups.remove(pos);
+    groups.insert(0, group);
+    groups
+}
+
 /// The sites one download option is on: its distinct link hosts. A copy on 3 sites can
 /// lose one site and still install; a copy in 10 parts on 1 site cannot.
 pub fn download_sites(d: &Download) -> usize {
@@ -853,6 +875,47 @@ pub fn download_needs_debrid(d: &Download) -> bool {
 /// link anywhere is native or direct. Decided from the links alone, no network.
 pub fn game_needs_debrid(g: &Game) -> bool {
     !g.downloads.is_empty() && g.downloads.iter().all(download_needs_debrid)
+}
+
+/// The `source_options` answer for one game's downloads: each option with its title, size and
+/// sites, and each host group with whether it needs a debrid service, whether it can be used
+/// now, and whether it is the recommended one. A host is recommended only when its option is
+/// the recommended one and it is that option's first usable group, in `groups` order (the
+/// order the installer tries them in): an unavailable group is never the recommended host,
+/// and an option with no usable group recommends no host at all.
+pub fn options_json(downloads: &[Download], debrid_active: bool, recommended: Option<usize>) -> Value {
+    Value::Array(
+        downloads
+            .iter()
+            .enumerate()
+            .map(|(i, d)| {
+                let host_groups = groups(d);
+                let availabilities: Vec<HostAvailability> = host_groups.iter().map(|(h, uris)| group_availability(h, uris, debrid_active)).collect();
+                let recommended_host = if Some(i) == recommended {
+                    availabilities.iter().position(|a| a.available)
+                } else {
+                    None
+                };
+                json!({
+                    "index": i,
+                    "title": d.title,
+                    "fileSize": d.file_size,
+                    "uploadDate": d.upload_date,
+                    "hosts": host_groups.iter().enumerate().map(|(j, (h, l))| json!({
+                        "host": h,
+                        "links": l.len(),
+                        "needsDebrid": availabilities[j].needs_debrid,
+                        "available": availabilities[j].available,
+                        "recommended": Some(j) == recommended_host,
+                    })).collect::<Vec<_>>(),
+                    "sites": download_sites(d),
+                    "sizeBytes": size_bytes_of(d),
+                    "needsDebrid": download_needs_debrid(d),
+                    "recommended": Some(i) == recommended,
+                })
+            })
+            .collect(),
+    )
 }
 
 /// One site's recent record, kept to demote (never exclude) copies on sites that
@@ -972,15 +1035,26 @@ fn download_all_sick(d: &Download, health: &HealthMap, now: u64) -> bool {
 }
 
 /// How usable one option is before sites or size are weighed: 0 has a group the launcher
-/// reads without a debrid key, 1 is debrid-only but a configured service takes it (the
-/// same "takes" test the installer uses), 2 is debrid-only with no service to unlock it.
+/// reads without a debrid key, 1 is downloadable without that key being the thing that
+/// makes it possible — a configured service takes it (the same "takes" test the installer
+/// uses), or the launcher downloads it itself as a torrent — 2 is debrid-only with no
+/// service to unlock it.
 fn download_tier(d: &Download, debrid_active: bool, hosters: &[String]) -> u8 {
     let groups = groups(d);
-    let readable = groups.iter().any(|(_, uris)| uris.iter().any(|u| !needs_debrid(u)));
+    // Readable alone is exactly "not needs_debrid" and not a torrent: neither a magnet or
+    // `.torrent` file (the launcher's own torrent download reads those) nor a site only a
+    // debrid service reads. Spelled from the link helpers here so this ranking and
+    // needs_debrid cannot drift apart on what those words mean.
+    let readable = groups.iter().any(|(_, uris)| uris.iter().any(|u| !is_torrent_link(u) && !debrid_only_host(u)));
     if readable {
         return 0;
     }
-    let takes = |u: &str| hosters.is_empty() || hoster_in(hosters, u) || needs_debrid(u);
+    // A torrent is tier 1 with or without a service: the native torrent download needs no
+    // key, the same level as a copy a configured service can unlock.
+    if d.uris.iter().any(|u| is_torrent_link(u)) {
+        return 1;
+    }
+    let takes = |u: &str| hosters.is_empty() || hoster_in(hosters, u) || debrid_only_host(u);
     if debrid_active && d.uris.iter().any(|u| takes(u)) {
         1
     } else {
@@ -1785,10 +1859,19 @@ async fn ad_fetch_files(http: &reqwest::Client, d: &Debrid, id: &str) -> Result<
     Ok(links)
 }
 
-/// Is this a site the launcher can't read by itself (so a debrid service is the only way)?
-pub fn needs_debrid(uri: &str) -> bool {
+/// Sites only a debrid service reads, named as substrings of the link as they always
+/// were: these are not hosts the launcher resolves natively, so recognising them by
+/// host alone would change answers players with saved links already get.
+fn debrid_only_host(uri: &str) -> bool {
     let low = uri.to_lowercase();
-    low.starts_with("magnet:") || ["1fichier.com", "mega.nz", "mega.co.nz", "rapidgator.net", "nitroflare.com", "turbobit.net", "katfile.com", "ddownload.com"].iter().any(|h| low.contains(h))
+    ["1fichier.com", "mega.nz", "mega.co.nz", "rapidgator.net", "nitroflare.com", "turbobit.net", "katfile.com", "ddownload.com"].iter().any(|h| low.contains(h))
+}
+
+/// Is this a site the launcher can't read by itself (so a debrid service is the only way)?
+/// A magnet or `.torrent` file is not one anymore: the launcher downloads torrents itself,
+/// so only the debrid-only hosts still need a service to be read at all.
+pub fn needs_debrid(uri: &str) -> bool {
+    debrid_only_host(uri)
 }
 
 /// Whether this link's page is one the launcher reads by itself (PixelDrain, MediaFire,
@@ -1797,6 +1880,44 @@ pub fn needs_debrid(uri: &str) -> bool {
 pub fn is_native_host(uri: &str) -> bool {
     let low = uri.to_lowercase();
     low.contains("pixeldrain.com/u/") || low.contains("pixeldrain.com/l/") || low.contains("mediafire.com/") || low.contains("gofile.io/d/")
+}
+
+/// Whether one host group can be used right now, and whether using it needs a debrid
+/// service: the one answer `source_options` gives per host, so the window never has to
+/// work out for itself which sites a configured service unlocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostAvailability {
+    pub needs_debrid: bool,
+    pub available: bool,
+}
+
+/// Whether a link (or a `groups` label, such as a hostname or `torrent:<hash>`) can be
+/// used now: a torrent is usable without a service because the launcher downloads torrents
+/// itself, a native host or a direct link is readable alone, and a site only a service
+/// reads (`needs_debrid`) is usable only while a service is configured. Availability is
+/// not a promise the host answers — that stays the health record's job.
+pub fn host_availability(uri: &str, debrid_active: bool) -> HostAvailability {
+    // `groups` names a magnet group `torrent:<hash>`, so that label takes the torrent road.
+    let torrent = uri.to_lowercase().starts_with("torrent:") || is_torrent_link(uri);
+    if torrent {
+        return HostAvailability { needs_debrid: false, available: true };
+    }
+    let needs = needs_debrid(uri);
+    HostAvailability { needs_debrid: needs, available: !needs || debrid_active }
+}
+
+/// The availability of one whole `groups` group: it needs a service only when every link
+/// in it does, and it is available when any of its links is — the same "readable alone"
+/// reading `download_needs_debrid` gives a whole option, per group.
+pub fn group_availability(label: &str, uris: &[String], debrid_active: bool) -> HostAvailability {
+    if uris.is_empty() {
+        return host_availability(label, debrid_active);
+    }
+    let parts: Vec<HostAvailability> = uris.iter().map(|u| host_availability(u, debrid_active)).collect();
+    HostAvailability {
+        needs_debrid: parts.iter().all(|p| p.needs_debrid),
+        available: parts.iter().any(|p| p.available),
+    }
 }
 
 /// Who is asked first for a link's direct URL, and who is the fallback if it fails.
@@ -1814,6 +1935,12 @@ pub enum ResolveFirst {
 /// fallback when the first fails. `native_failed` drops the native attempt (a caller
 /// that already tried it and failed), leaving the debrid fallback on its own.
 pub fn resolve_order(uri: &str, debrid_active: bool, hosters: &[String], native_failed: bool) -> Vec<ResolveFirst> {
+    // A torrent link is not resolved to direct URLs natively: the installer downloads it
+    // itself (see `torrent.rs`) when no service answers, so the only resolver order a
+    // torrent has here is the service first, or nothing.
+    if is_torrent_link(uri) {
+        return if debrid_active && !native_failed { vec![ResolveFirst::Debrid] } else { vec![] };
+    }
     let needs = needs_debrid(uri);
     let listed = !hosters.is_empty() && hoster_in(hosters, uri);
     let debrid_takes = debrid_active && (hosters.is_empty() || listed || needs);
@@ -2272,12 +2399,187 @@ mod tests {
     }
 
     #[test]
-    fn a_site_only_a_debrid_service_reads_is_known() {
-        assert!(needs_debrid("magnet:?xt=urn:btih:abc"));
+    fn a_magnet_no_longer_needs_a_debrid_service_but_debrid_only_sites_do() {
+        // Intentional change since the launcher downloads torrents itself: a magnet (and a
+        // `.torrent` file) is no longer "needs debrid", while a site only a service reads
+        // still is.
+        assert!(!needs_debrid("magnet:?xt=urn:btih:abc"));
+        assert!(!needs_debrid("https://example.org/game.torrent"));
         assert!(needs_debrid("https://mega.nz/file/abc#k"));
         assert!(needs_debrid("https://1fichier.com/?abc"));
         assert!(!needs_debrid("https://pixeldrain.com/u/abc"));
         assert!(!needs_debrid("https://gofile.io/d/abc"));
+    }
+
+    #[test]
+    fn host_availability_says_native_hosts_are_usable_without_a_debrid_service() {
+        let usable = HostAvailability { needs_debrid: false, available: true };
+        for uri in ["https://gofile.io/d/abc", "https://pixeldrain.com/u/abc", "https://mediafire.com/file/abc"] {
+            assert_eq!(host_availability(uri, false), usable, "{uri}");
+            assert_eq!(host_availability(uri, true), usable, "{uri}");
+        }
+    }
+
+    #[test]
+    fn host_availability_says_debrid_only_hosts_wait_for_a_service() {
+        let waiting = HostAvailability { needs_debrid: true, available: false };
+        let unlocked = HostAvailability { needs_debrid: true, available: true };
+        for uri in ["https://mega.nz/file/abc#k", "https://1fichier.com/?abc", "mega.nz"] {
+            assert_eq!(host_availability(uri, false), waiting, "{uri}");
+            assert_eq!(host_availability(uri, true), unlocked, "{uri}");
+        }
+    }
+
+    #[test]
+    fn host_availability_says_torrents_and_direct_links_are_usable_without_a_debrid_service() {
+        let usable = HostAvailability { needs_debrid: false, available: true };
+        for uri in [
+            "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+            "torrent:0123456789abcdef0123456789abcdef01234567",
+            "https://example.org/game.torrent",
+            "https://example.org/file.zip",
+        ] {
+            assert_eq!(host_availability(uri, false), usable, "{uri}");
+        }
+    }
+
+    #[test]
+    fn an_options_hosts_carry_availability_and_only_the_first_usable_host_of_the_recommended_option_is_recommended() {
+        let downloads = vec![
+            dl("first", "1 GB", "2024-01-01", &["https://mega.nz/file/a", "https://gofile.io/d/a", "https://gofile.io/d/b", "https://pixeldrain.com/u/a"]),
+            dl("second", "1 GB", "2024-01-01", &["https://pixeldrain.com/u/b"]),
+        ];
+        let out = options_json(&downloads, false, Some(0));
+        let options = out.as_array().unwrap();
+        // The existing option-level answers are unchanged.
+        assert_eq!(options[0]["index"], 0);
+        assert_eq!(options[0]["title"], "first");
+        assert_eq!(options[0]["sites"], 3);
+        assert_eq!(options[0]["needsDebrid"], false);
+        assert_eq!(options[0]["recommended"], true);
+        assert_eq!(options[1]["recommended"], false);
+        // Mega needs a service and none is configured, so it is unavailable and cannot be
+        // the recommended host: Gofile, the first usable group, is.
+        let hosts = options[0]["hosts"].as_array().unwrap();
+        assert_eq!(hosts.len(), 3);
+        assert_eq!(hosts[0]["host"], "mega.nz");
+        assert_eq!(hosts[0]["links"], 1);
+        assert_eq!(hosts[0]["needsDebrid"], true);
+        assert_eq!(hosts[0]["available"], false);
+        assert_eq!(hosts[0]["recommended"], false);
+        assert_eq!(hosts[1]["host"], "gofile.io");
+        assert_eq!(hosts[1]["links"], 2);
+        assert_eq!(hosts[1]["needsDebrid"], false);
+        assert_eq!(hosts[1]["available"], true);
+        assert_eq!(hosts[1]["recommended"], true);
+        assert_eq!(hosts[2]["host"], "pixeldrain.com");
+        assert_eq!(hosts[2]["needsDebrid"], false);
+        assert_eq!(hosts[2]["available"], true);
+        assert_eq!(hosts[2]["recommended"], false);
+        // An option that is not the recommended one recommends no host at all.
+        assert_eq!(options[1]["hosts"][0]["recommended"], false);
+    }
+
+    #[test]
+    fn a_recommended_option_with_no_usable_host_recommends_no_host() {
+        let downloads = vec![dl("only mega", "1 GB", "", &["https://mega.nz/file/a"])];
+        let out = options_json(&downloads, false, Some(0));
+        let options = out.as_array().unwrap();
+        assert_eq!(options[0]["recommended"], true);
+        assert_eq!(options[0]["hosts"][0]["available"], false);
+        assert_eq!(options[0]["hosts"][0]["recommended"], false);
+    }
+
+    #[test]
+    fn an_option_without_a_recommendation_recommends_no_host() {
+        let downloads = vec![dl("native", "1 GB", "", &["https://pixeldrain.com/u/a"])];
+        let out = options_json(&downloads, false, None);
+        let options = out.as_array().unwrap();
+        assert_eq!(options[0]["recommended"], false);
+        assert_eq!(options[0]["hosts"][0]["available"], true);
+        assert_eq!(options[0]["hosts"][0]["recommended"], false);
+    }
+
+    #[test]
+    fn a_debrid_only_host_is_available_and_recommended_when_a_service_is_configured() {
+        let downloads = vec![dl("first", "1 GB", "2024-01-01", &["https://mega.nz/file/a", "https://gofile.io/d/a"])];
+        let out = options_json(&downloads, true, Some(0));
+        let options = out.as_array().unwrap();
+        let hosts = options[0]["hosts"].as_array().unwrap();
+        // With a service configured Mega can be used, and as the first usable group of the
+        // recommended option it is the recommended host.
+        assert_eq!(hosts[0]["host"], "mega.nz");
+        assert_eq!(hosts[0]["needsDebrid"], true);
+        assert_eq!(hosts[0]["available"], true);
+        assert_eq!(hosts[0]["recommended"], true);
+        assert_eq!(hosts[1]["available"], true);
+        assert_eq!(hosts[1]["recommended"], false);
+    }
+
+    #[test]
+    fn an_options_magnet_host_is_available_without_a_debrid_service() {
+        let hash = "0123456789abcdef0123456789abcdef01234567";
+        let magnet = format!("magnet:?xt=urn:btih:{hash}");
+        let downloads = vec![dl("torrent", "1 GB", "2024-01-01", &[&magnet])];
+        let out = options_json(&downloads, false, Some(0));
+        let options = out.as_array().unwrap();
+        // The existing option-level answers are unchanged for a magnet option.
+        assert_eq!(options[0]["needsDebrid"], false);
+        assert_eq!(options[0]["recommended"], true);
+        let hosts = options[0]["hosts"].as_array().unwrap();
+        assert_eq!(hosts[0]["host"], format!("torrent:{hash}"));
+        assert_eq!(hosts[0]["needsDebrid"], false);
+        assert_eq!(hosts[0]["available"], true);
+        assert_eq!(hosts[0]["recommended"], true);
+    }
+
+    #[test]
+    fn order_groups_puts_the_chosen_host_first_and_keeps_the_rest_in_order() {
+        let groups: Vec<(String, Vec<String>)> = vec![
+            ("mega.nz".into(), vec!["https://mega.nz/file/a".into()]),
+            ("gofile.io".into(), vec!["https://gofile.io/d/a".into()]),
+            ("pixeldrain.com".into(), vec!["https://pixeldrain.com/u/a".into()]),
+        ];
+        let ordered = order_groups(groups.clone(), Some("pixeldrain.com"));
+        assert_eq!(
+            ordered.iter().map(|(h, _)| h.as_str()).collect::<Vec<_>>(),
+            vec!["pixeldrain.com", "mega.nz", "gofile.io"]
+        );
+        // The chosen group's links ride along with it.
+        assert_eq!(ordered[0].1, vec!["https://pixeldrain.com/u/a".to_string()]);
+        assert_eq!(order_groups(groups, Some("mega.nz")), vec![
+            ("mega.nz".to_string(), vec!["https://mega.nz/file/a".to_string()]),
+            ("gofile.io".to_string(), vec!["https://gofile.io/d/a".to_string()]),
+            ("pixeldrain.com".to_string(), vec!["https://pixeldrain.com/u/a".to_string()]),
+        ]);
+    }
+
+    #[test]
+    fn order_groups_without_a_chosen_host_keeps_the_order() {
+        let groups: Vec<(String, Vec<String>)> = vec![("a.example".into(), vec!["https://a.example/1".into()]), ("b.example".into(), vec!["https://b.example/1".into()])];
+        assert_eq!(order_groups(groups.clone(), None), groups);
+    }
+
+    #[test]
+    fn order_groups_with_an_unknown_host_keeps_the_order() {
+        let groups: Vec<(String, Vec<String>)> = vec![("a.example".into(), vec!["https://a.example/1".into()]), ("b.example".into(), vec!["https://b.example/1".into()])];
+        assert_eq!(order_groups(groups.clone(), Some("elsewhere.example")), groups);
+    }
+
+    #[test]
+    fn groups_never_repeat_a_host_label() {
+        // `order_groups` moves the one group carrying a label: `groups` cannot hand it two,
+        // because links on one site (and spellings of one torrent) merge into one group.
+        let hash = "0123456789abcdef0123456789abcdef01234567";
+        let magnet_a = format!("magnet:?xt=urn:btih:{hash}&tr=udp://one.example");
+        let magnet_b = format!("magnet:?dn=x&xt=urn:btih:{}&tr=udp://two.example", hash.to_uppercase());
+        let d = dl("t", "", "", &["https://pixeldrain.com/u/a", "https://pixeldrain.com/u/b", &magnet_a, &magnet_b, "https://gofile.io/d/a"]);
+        let labels: Vec<String> = groups(&d).iter().map(|(h, _)| h.clone()).collect();
+        assert_eq!(labels, vec!["pixeldrain.com".to_string(), format!("torrent:{hash}"), "gofile.io".to_string()]);
+        let mut unique = labels.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), labels.len());
     }
 
     #[test]
@@ -2596,13 +2898,42 @@ mod tests {
 
     #[test]
     fn a_copy_needs_debrid_only_when_no_link_is_readable_alone() {
-        assert!(download_needs_debrid(&dl("mega", "", "", &["https://mega.nz/file/a", "magnet:?xt=urn:btih:x"])));
+        // A magnet is readable alone now (native torrent download), so it carries a copy
+        // past a debrid-only link; a copy with only debrid-only sites still needs one.
+        assert!(!download_needs_debrid(&dl("mega", "", "", &["https://mega.nz/file/a", "magnet:?xt=urn:btih:x"])));
+        assert!(download_needs_debrid(&dl("mega", "", "", &["https://mega.nz/file/a"])));
         assert!(!download_needs_debrid(&dl("native", "", "", &["https://pixeldrain.com/u/a"])));
         assert!(!download_needs_debrid(&dl("mixed", "", "", &["https://mega.nz/file/a", "https://gofile.io/d/b"])));
         let one_site = dl("parts", "", "", &["https://pixeldrain.com/u/a", "https://pixeldrain.com/u/b"]);
         assert_eq!(download_sites(&one_site), 1);
         let three = dl("sites", "", "", &["https://pixeldrain.com/u/a", "https://gofile.io/d/b", "https://pixeldrain.com/u/c"]);
         assert_eq!(download_sites(&three), 2);
+    }
+
+    #[test]
+    fn download_tier_keeps_its_answers() {
+        let native = dl("native", "", "", &["https://pixeldrain.com/u/a"]);
+        assert_eq!(download_tier(&native, false, &[]), 0);
+        let mixed = dl("mixed", "", "", &["https://mega.nz/file/a", "https://gofile.io/d/b"]);
+        assert_eq!(download_tier(&mixed, false, &[]), 0);
+        let mega = dl("mega", "", "", &["https://mega.nz/file/a"]);
+        assert_eq!(download_tier(&mega, false, &[]), 2);
+        assert_eq!(download_tier(&mega, true, &[]), 1);
+        assert_eq!(download_tier(&mega, true, &["other.example".into()]), 1);
+        let magnet = dl("magnet", "", "", &["magnet:?xt=urn:btih:abc"]);
+        // Intentional change since the launcher downloads torrents itself: a magnet is
+        // tier 1 (the debrid-eligible level) with or without a service, never tier 2.
+        assert_eq!(download_tier(&magnet, false, &[]), 1);
+        assert_eq!(download_tier(&magnet, true, &[]), 1);
+        let torrent_file = dl("torrent file", "", "", &["https://example.org/game.torrent"]);
+        assert_eq!(download_tier(&torrent_file, false, &[]), 1);
+    }
+
+    #[test]
+    fn ranking_puts_a_magnet_before_a_debrid_only_copy_with_no_key() {
+        let mega = dl("mega", "1 GB", "2026-01-01", &["https://mega.nz/file/a"]);
+        let magnet = dl("magnet", "1 GB", "2026-01-01", &["magnet:?xt=urn:btih:abc"]);
+        assert_eq!(rank_downloads_with_health(&[mega, magnet], false, &[], None), vec![1, 0]);
     }
 
     #[test]
@@ -2621,6 +2952,16 @@ mod tests {
     fn resolve_order_puts_debrid_first_when_only_a_service_can_read_the_link() {
         assert_eq!(resolve_order("https://mega.nz/file/a", true, &["mega.nz".into()], false), vec![ResolveFirst::Debrid]);
         assert_eq!(resolve_order("magnet:?xt=urn:btih:abc", true, &[], false), vec![ResolveFirst::Debrid]);
+    }
+
+    #[test]
+    fn resolve_order_gives_a_torrent_link_only_the_debrid_step() {
+        // The native torrent download is the installer's own step, not a resolver: with a
+        // service the order is debrid alone, without one it is empty.
+        assert_eq!(resolve_order("magnet:?xt=urn:btih:abc", true, &[], false), vec![ResolveFirst::Debrid]);
+        assert_eq!(resolve_order("magnet:?xt=urn:btih:abc", false, &[], false), Vec::<ResolveFirst>::new());
+        assert_eq!(resolve_order("https://example.org/game.torrent", true, &[], false), vec![ResolveFirst::Debrid]);
+        assert_eq!(resolve_order("https://example.org/game.torrent", false, &[], false), Vec::<ResolveFirst>::new());
     }
 
     #[test]
@@ -3012,7 +3353,10 @@ mod tests {
             downloads,
         };
         let magnet = dl("m", "", "", &["magnet:?xt=urn:btih:da39a3ee5e6b4b0d3255bfef95601890afd80709"]);
-        assert_eq!(entry(&game(vec![magnet.clone()]))["needsDebrid"], json!(true));
+        // A magnet-only game no longer says needsDebrid: the launcher downloads it itself.
+        assert_eq!(entry(&game(vec![magnet.clone()]))["needsDebrid"], json!(false));
+        let mega = dl("mega", "", "", &["https://mega.nz/file/a"]);
+        assert_eq!(entry(&game(vec![mega]))["needsDebrid"], json!(true));
         let native = dl("n", "", "", &["https://pixeldrain.com/u/abc"]);
         assert_eq!(entry(&game(vec![magnet, native]))["needsDebrid"], json!(false));
         let mixed = dl("x", "", "", &["https://mega.nz/file/a", "https://pixeldrain.com/u/abc"]);
