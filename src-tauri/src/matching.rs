@@ -287,6 +287,12 @@ impl Name {
         Name { words }
     }
 
+    /// The name's meaningful words, sorted (`words` may repeat a word a title says twice).
+    /// A caller indexing many titles by word reads these instead of taking titles apart again.
+    pub fn words(&self) -> &[String] {
+        &self.words
+    }
+
     /// Whether the name has this word.
     fn has(&self, word: &str) -> bool {
         self.words.binary_search_by(|w| w.as_str().cmp(word)).is_ok()
@@ -352,6 +358,14 @@ impl Queries {
     /// Whether there is a name to compare a title with at all.
     pub fn is_empty(&self) -> bool {
         self.list.is_empty()
+    }
+
+    /// Every word any of these names is made of: the keys of `by_word`, which is also the whole
+    /// set `match_title` can ever score against (a title sharing none of them scores 0). A
+    /// caller scanning many recomp against many titles reads these to find the titles that
+    /// could score at all, instead of comparing each title with each recomp.
+    pub fn words(&self) -> Vec<&str> {
+        self.by_word.keys().map(String::as_str).collect()
     }
 
     /// The best of these names for a title, if its score is worth offering.
@@ -744,6 +758,17 @@ mod tests {
         assert_eq!(points, 3);
         assert_eq!(file, strong);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_names_words_are_its_meaningful_words_sorted() {
+        // The same folding `score` uses, readable by a caller indexing titles by word.
+        assert_eq!(Name::new("The Witcher 3: Wild Hunt").words(), ["3", "hunt", "wild", "witcher"]);
+        // And every word any query name is made of, for finding the titles that could score.
+        let queries = Queries::new(&[("game".to_string(), "Original Quest Alpha".to_string()), ("name".to_string(), "Quest Recomp".to_string())]);
+        let mut words = queries.words();
+        words.sort();
+        assert_eq!(words, ["alpha", "original", "quest", "recomp"]);
     }
 
     #[test]

@@ -129,7 +129,14 @@ fn should_save_cache(url: &str, data: &Value) -> bool {
     !parse(url, data).is_empty()
 }
 
-fn save(base: &Path, url: &str, data: &Value) -> std::io::Result<()> {
+/// A list's on-disk copy as (time, size), or None when it was never fetched: the stamp the
+/// kept-apart copies are keyed by, read by anything else that must notice a refetch.
+pub fn cache_stamp(base: &Path, url: &str) -> Option<(SystemTime, u64)> {
+    let meta = std::fs::metadata(cache_file(base, url)).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+pub(crate) fn save(base: &Path, url: &str, data: &Value) -> std::io::Result<()> {
     if !should_save_cache(url, data) {
         return Ok(());
     }
@@ -320,8 +327,7 @@ static PARSED: std::sync::Mutex<Option<std::collections::HashMap<String, (System
 
 pub fn cached_games(base: &Path, url: &str) -> Parsed {
     let empty: Parsed = std::sync::Arc::new(vec![]);
-    let Ok(meta) = std::fs::metadata(cache_file(base, url)) else { return empty };
-    let (Ok(time), len) = (meta.modified(), meta.len()) else { return empty };
+    let Some((time, len)) = cache_stamp(base, url) else { return empty };
     let mut guard = PARSED.lock().unwrap_or_else(|e| e.into_inner());
     let map = guard.get_or_insert_with(Default::default);
     if let Some((t, l, games)) = map.get(url) {
@@ -377,8 +383,7 @@ fn indexed_for(base: &Path, url: &str, games: &Parsed) -> Indexed {
                 .collect(),
         )
     };
-    let Ok(meta) = std::fs::metadata(cache_file(base, url)) else { return build() };
-    let (Ok(time), len) = (meta.modified(), meta.len()) else { return build() };
+    let Some((time, len)) = cache_stamp(base, url) else { return build() };
     let mut guard = INDEXED.lock().unwrap_or_else(|e| e.into_inner());
     let map = guard.get_or_insert_with(Default::default);
     if let Some((t, l, titles)) = map.get(url) {

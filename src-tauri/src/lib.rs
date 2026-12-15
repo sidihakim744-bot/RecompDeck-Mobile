@@ -6808,6 +6808,182 @@ fn source_candidates_for(st: &App, id: &str) -> Res<Value> {
     Ok(json!(out))
 }
 
+/// One source title held for a whole-catalog scan: its name as written (the ranking in
+/// `source_candidates_for` reads the length and spelling of that), and the console it names.
+struct SourceTitle {
+    text: String,
+    console: Option<&'static str>,
+}
+
+/// The recomp-id -> {console, copies} map for every recomp in `cat` (the effective catalog:
+/// on disk, merged with the player's own, as `cached_catalog` hands it over) that has at least
+/// one compatible copy in the player's sources. The rules are `source_candidates_for`'s,
+/// applied to every title at once: the recomp's names on its displayed name (installed, else
+/// catalog), only copies on a console the original ran on, only a strong name match. `console`
+/// is the best copy's console under that same ranking (score, then shorter name, then name),
+/// or null when the best copy names none; `copies` counts every copy kept. Coming Soon
+/// entries, source games and entries with no name to match against take no badge here.
+fn compute_source_twins(base: &Path, ui: &Value, cat: &Value, installed: &HashMap<String, String>) -> Value {
+    // Every source title taken apart once (`each_indexed`), indexed by its words: a title can
+    // score only when it shares a word with one of the recomp's names (`Queries::match_title`
+    // considers only those), so a recomp is compared only with the titles in its words'
+    // buckets. That is the same set a full scan would keep — a title in no bucket scores 0
+    // against every name — without comparing 2,559 recomps with tens of thousands of titles.
+    let mut titles: Vec<SourceTitle> = vec![];
+    let mut by_word: HashMap<String, Vec<usize>> = HashMap::new();
+    sources::each_indexed(base, ui, |source, _name, indexed| {
+        let at = titles.len();
+        titles.push(SourceTitle { text: source.name.clone(), console: indexed.console });
+        // Words come sorted, so a word said twice sits together and is indexed once.
+        let mut last: Option<&str> = None;
+        for word in indexed.name.words() {
+            if last == Some(word.as_str()) {
+                continue;
+            }
+            last = Some(word.as_str());
+            by_word.entry(word.clone()).or_default().push(at);
+        }
+    });
+    let mut out = serde_json::Map::new();
+    if titles.is_empty() {
+        return Value::Object(out);
+    }
+    // A title's words, taken apart the first recomp that looks at it and kept for the rest of
+    // the scan: a title with a common word ("Quest", "Super") is a candidate for many recomps,
+    // and taking it apart for each one was the rest of the cost of asking per recomp.
+    let mut names: Vec<Option<matching::Name>> = titles.iter().map(|_| None).collect();
+    let mut seen: HashSet<&str> = HashSet::new();
+    for entry in cat.get("apps").and_then(Value::as_array).into_iter().flatten() {
+        let id = str_of(entry, "id");
+        if id.is_empty() || !seen.insert(id) {
+            continue;
+        }
+        // A source game's own entry and a Coming Soon recomp are never offered a copy here:
+        // the badge marks a recomp that could take this copy, not a copy already listed.
+        if entry.get("source").and_then(Value::as_str).is_some_and(|s| !s.is_empty()) {
+            continue;
+        }
+        if entry.get("soon").and_then(Value::as_bool).unwrap_or(false) {
+            continue;
+        }
+        let installed_name = installed.get(id).map(String::as_str).filter(|n| !n.is_empty());
+        let display_name = installed_name.unwrap_or_else(|| str_of(entry, "name"));
+        let queries = matching::Queries::new(&matching::recomp_name_queries(entry, display_name));
+        if queries.is_empty() {
+            continue;
+        }
+        let accepted = matching::accepted_consoles(entry);
+        let mut at: Vec<usize> = vec![];
+        for word in queries.words() {
+            if let Some(list) = by_word.get(word) {
+                at.extend(list.iter().copied());
+            }
+        }
+        // Back in title order, each once: the ranking below then keeps the first of two copies
+        // that rank exactly alike, as the stable sort in `source_candidates_for` would.
+        at.sort_unstable();
+        at.dedup();
+        let mut copies: u64 = 0;
+        let mut best: Option<(u32, &str, Option<&'static str>)> = None;
+        for i in at.iter().copied() {
+            let title = &titles[i];
+            if title.text.trim().is_empty() || !matching::console_allows(&accepted, title.console) {
+                continue;
+            }
+            let name = names[i].get_or_insert_with(|| matching::Name::new(&title.text));
+            let Some(hit) = queries.match_title(name) else { continue };
+            if hit.points < matching::NAME_STRONG_MIN {
+                continue;
+            }
+            copies += 1;
+            let better = match best {
+                None => true,
+                Some((points, text, _)) => hit.points > points || (hit.points == points && (title.text.len() < text.len() || (title.text.len() == text.len() && title.text.as_str() < text))),
+            };
+            if better {
+                best = Some((hit.points, title.text.as_str(), title.console));
+            }
+        }
+        if copies > 0 {
+            let console = best.and_then(|(_, _, c)| c);
+            out.insert(id.to_string(), json!({ "console": console, "copies": copies }));
+        }
+    }
+    Value::Object(out)
+}
+
+fn file_stamp(file: &Path) -> Option<(std::time::SystemTime, u64)> {
+    let meta = std::fs::metadata(file).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// What the twins map depends on: the effective source URLs with whether each is on and the
+/// stamp of its copy on disk, the catalog file `catalog_entry_for` reads (and the player's
+/// own list merged into it), and the installed games' names. Those are every input
+/// `source_candidates_for` reads, so a refetched, toggled or installed change cannot leave
+/// the map answering differently from a per-game search made afterwards.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TwinsKey {
+    sources: Vec<(String, bool, Option<(std::time::SystemTime, u64)>)>,
+    catalog: (PathBuf, Option<(std::time::SystemTime, u64)>),
+    mine: Option<(std::time::SystemTime, u64)>,
+    installed: Vec<(String, String)>,
+}
+
+/// The twins map for one set of inputs, kept in memory only (one entry, the last computed):
+/// the window asks once for a whole list of covers, and asking again with the same sources
+/// and catalog would redo the scan for the same answer. Nothing is written to disk for it --
+/// a session-only map is enough for badges, and a stale one on disk would outlive the sources
+/// it came from.
+static SOURCE_TWINS: Mutex<Option<(TwinsKey, Arc<Value>)>> = Mutex::new(None);
+
+fn source_twins_snapshot(base: &Path, ui: &Value, installed: &HashMap<String, String>, catalog_file: &Path) -> Arc<Value> {
+    let key = TwinsKey {
+        sources: sources::urls(ui)
+            .into_iter()
+            .map(|u| {
+                let on = sources::is_enabled(ui, &u);
+                let stamp = sources::cache_stamp(base, &u);
+                (u, on, stamp)
+            })
+            .collect(),
+        catalog: (catalog_file.to_path_buf(), file_stamp(catalog_file)),
+        mine: catalog::mine_stamp(base),
+        installed: installed.iter().map(|(id, name)| (id.clone(), name.clone())).collect::<BTreeMap<_, _>>().into_iter().collect(),
+    };
+    {
+        let held = SOURCE_TWINS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((held_key, value)) = held.as_ref() {
+            if *held_key == key {
+                return value.clone();
+            }
+        }
+    }
+    let cat = catalog::with_mine(base, catalog_on_disk(catalog_file));
+    let value = Arc::new(compute_source_twins(base, ui, &cat, installed));
+    *SOURCE_TWINS.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, value.clone()));
+    value
+}
+
+/// Every recomp with a compatible copy in the player's sources, in one answer (see
+/// `compute_source_twins`): the scan over the whole catalog and sources runs off the window's
+/// thread, and an unchanged answer comes straight back from the kept map.
+#[tauri::command]
+async fn source_twins(st: State<'_, App>) -> Res<Value> {
+    // The catalog file's address is read before the library lock is taken (`catalog_source`
+    // reads the settings itself), then only the settings and installed names are cloned: the
+    // scan itself works on those copies, as `scan_roms` does.
+    let catalog_file = catalog_read_file(&st);
+    let (ui, installed) = {
+        let l = st.lib.lock().unwrap();
+        let installed = l.installed.iter().map(|(id, g)| (id.clone(), g.name.clone())).collect();
+        (l.settings.ui.clone(), installed)
+    };
+    let base = st.dir.clone();
+    let value = tokio::task::spawn_blocking(move || source_twins_snapshot(&base, &ui, &installed, &catalog_file)).await.map_err(|e| Error::Msg(e.to_string()))?;
+    Ok((*value).clone())
+}
+
 /// One recomp a downloaded copy may belong to: its id and name, its manifest, and its
 /// catalog entry (where its consoles and its original game's names are read from).
 struct RecompCandidate {
@@ -14102,7 +14278,7 @@ pub fn run() {
             android_cloud_saves,
             android_log,
             add_github,
-            source_list, source_add, source_add_file, source_remove, source_refresh, source_options, install_source, source_candidates, source_match, source_copy_for, verify_source_copy, source_setup, debrid_state, debrid_set, debrid_device_start, debrid_device_poll,
+            source_list, source_add, source_add_file, source_remove, source_refresh, source_options, install_source, source_candidates, source_twins, source_match, source_copy_for, verify_source_copy, source_setup, debrid_state, debrid_set, debrid_device_start, debrid_device_poll,
             source_meta_set, source_games, source_check, source_export, source_import,
             github_lookup,
             github_art,
@@ -17972,5 +18148,155 @@ mod new_listings_tests {
         assert_eq!((title.as_str(), body.as_str()), ("New recomp for a game you own", "A Recomp is out, and you already have A."));
         let (title, body) = owned_news(&[&a, &b, &c]).unwrap();
         assert_eq!((title.as_str(), body.as_str()), ("3 new recomps for games you own", "A Recomp and 2 more are out."));
+    }
+}
+
+#[cfg(test)]
+mod source_twins_tests {
+    use super::*;
+
+    fn folder(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("rl-twins-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn save_titles(dir: &Path, url: &str, titles: &[&str]) {
+        let data: Vec<Value> = titles.iter().map(|t| json!({ "name": t, "downloads": [{ "title": t, "uris": ["https://example.com/copy"] }] })).collect();
+        sources::save(dir, url, &json!(data)).unwrap();
+    }
+
+    // A catalog entry as `catalog::normalize_catalog` hands it over: the console code in both
+    // `origin` and `about.platforms`, the original game in `game` and `about.name`.
+    fn converted(id: &str, name: &str, game: &str, origin: &str) -> Value {
+        json!({ "id": id, "name": name, "game": game, "origin": origin, "about": { "name": game, "platforms": [origin] } })
+    }
+
+    fn twins(dir: &Path, url: &str, apps: Vec<Value>) -> Value {
+        let ui = json!({ "sources": [url] });
+        compute_source_twins(dir, &ui, &json!({ "apps": apps }), &HashMap::new())
+    }
+
+    #[test]
+    fn a_genesis_recomp_keeps_only_its_genesis_and_unsuffixed_copies() {
+        let dir = folder("genesis");
+        let url = "https://example.com/twins-genesis.json";
+        save_titles(
+            &dir,
+            url,
+            &[
+                "Gunstar Heroes (PS3)",
+                "Gunstar Heroes (Xbox 360)",
+                "Gunstar Heroes (Genesis)",
+                "Gunstar Heroes Anniversary Edition",
+                // Shares a word, so it is looked at, but scores only half: not kept.
+                "Gunstar Turbo",
+                // Shares no word with any name: not even looked at.
+                "Resident Evil 4 (Genesis)",
+            ],
+        );
+        let got = twins(&dir, url, vec![converted("gunstars", "Gunstar Heroes Recomp", "Gunstar Heroes", "genesis")]);
+        assert_eq!(got.as_object().unwrap().len(), 1);
+        // Both kept copies score 100; the Genesis one is the shorter name, so it ranks first.
+        assert_eq!(got["gunstars"], json!({ "console": "genesis", "copies": 2 }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_ps2_recomp_keeps_only_its_ps2_and_unsuffixed_copies() {
+        let dir = folder("ps2");
+        let url = "https://example.com/twins-ps2.json";
+        save_titles(
+            &dir,
+            url,
+            &[
+                "Def Jam Vendetta (Genesis)",
+                "Def Jam Vendetta (3DS)",
+                "Def Jam Vendetta (PS2)",
+                "Def Jam Vendetta Anniversary Edition",
+            ],
+        );
+        let got = twins(&dir, url, vec![converted("vendetta", "Def Jam Vendetta Recomp", "Def Jam Vendetta", "ps2")]);
+        assert_eq!(got["vendetta"], json!({ "console": "ps2", "copies": 2 }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pc_recomp_keeps_copies_on_any_named_console() {
+        let dir = folder("pc");
+        let url = "https://example.com/twins-pc.json";
+        save_titles(
+            &dir,
+            url,
+            &[
+                "Mystery Quest Alpha (PS3)",
+                "Mystery Quest Alpha (Genesis)",
+                "Mystery Quest Alpha (Xbox 360)",
+            ],
+        );
+        let got = twins(&dir, url, vec![converted("mystery", "Mystery Quest Recomp", "Mystery Quest Alpha", "pc")]);
+        // A pc recomp accepts every console, as `accepted_consoles` leaves it empty; the
+        // best-ranked copy (all score 100, the PS3 title is shortest) names the console.
+        assert_eq!(got["mystery"], json!({ "console": "ps3", "copies": 3 }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn coming_soon_and_source_entries_take_no_badge() {
+        let dir = folder("excluded");
+        let url = "https://example.com/twins-excluded.json";
+        save_titles(&dir, url, &["Soon Quest Gamma (PS2)", "Source Quest Delta (PS2)"]);
+        let mut soon = converted("soon-one", "Soon Quest Recomp", "Soon Quest Gamma", "ps2");
+        soon["soon"] = json!(true);
+        // A source game's entry (`sources::entry`), given a game and console here so that it
+        // would match if only the `source` mark didn't leave it out.
+        let source = json!({ "id": "src-one", "name": "Source Quest Delta", "game": "Source Quest Delta", "origin": "ps2", "about": { "platforms": ["ps2"] }, "source": "example.com", "custom": true });
+        let got = twins(&dir, url, vec![soon, source]);
+        assert_eq!(got, json!({}));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_sources_is_an_empty_map() {
+        let dir = folder("none");
+        let ui = json!({ "sources": [] });
+        let cat = json!({ "apps": [converted("gunstars", "Gunstar Heroes Recomp", "Gunstar Heroes", "genesis")] });
+        assert_eq!(compute_source_twins(&dir, &ui, &cat, &HashMap::new()), json!({}));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_entry_with_no_name_to_match_against_is_left_out() {
+        let dir = folder("nameless");
+        let url = "https://example.com/twins-nameless.json";
+        save_titles(&dir, url, &["Ghost Title Zeta"]);
+        let got = twins(&dir, url, vec![json!({ "id": "ghost" })]);
+        assert_eq!(got, json!({}));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unchanged_signature_keeps_the_map_and_a_changed_source_rebuilds_it() {
+        let dir = folder("cache");
+        let url = "https://example.com/twins-cache.json";
+        save_titles(&dir, url, &["Cache Quest Epsilon (Genesis)"]);
+        let catalog_file = dir.join("cache/pc-catalog.json");
+        std::fs::create_dir_all(catalog_file.parent().unwrap()).unwrap();
+        let entry = converted("cache-quest", "Cache Quest Recomp", "Cache Quest Epsilon", "genesis");
+        std::fs::write(&catalog_file, json!({ "apps": [entry] }).to_string()).unwrap();
+        let ui = json!({ "sources": [url] });
+        let installed: HashMap<String, String> = HashMap::new();
+        let first = source_twins_snapshot(&dir, &ui, &installed, &catalog_file);
+        assert_eq!(first["cache-quest"], json!({ "console": "genesis", "copies": 1 }));
+        let second = source_twins_snapshot(&dir, &ui, &installed, &catalog_file);
+        assert!(Arc::ptr_eq(&first, &second), "nothing changed, so the kept map is served");
+        // The same address with new titles on disk is a new signature: a refetch must not
+        // keep serving the old map.
+        save_titles(&dir, url, &["Cache Quest Epsilon (Genesis)", "Cache Quest Epsilon Anniversary Edition"]);
+        let third = source_twins_snapshot(&dir, &ui, &installed, &catalog_file);
+        assert!(!Arc::ptr_eq(&first, &third));
+        assert_eq!(third["cache-quest"], json!({ "console": "genesis", "copies": 2 }));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -790,6 +790,13 @@ pub fn mine(dir: &Path) -> Vec<Value> {
     std::fs::read(mine_file(dir)).ok().and_then(|b| serde_json::from_slice::<Vec<Value>>(&b).ok()).unwrap_or_default()
 }
 
+/// That list's file as (time, size), or None when the player added none: the stamp a caller
+/// that merged the list into a catalog notices a change by, without reading the list back.
+pub(crate) fn mine_stamp(dir: &Path) -> Option<(std::time::SystemTime, u64)> {
+    let meta = std::fs::metadata(mine_file(dir)).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
 /// Written to a new file that then takes the old one's place, so a launcher closed (or updated)
 /// halfway through never leaves the list cut short.
 pub fn save_mine(dir: &Path, list: &[Value]) -> std::io::Result<()> {
