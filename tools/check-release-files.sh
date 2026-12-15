@@ -2,9 +2,9 @@
 # Checks the files of a release against its tag. Reads one "name digest" line per file on stdin
 # (digest as "sha256:<hex>"). Exits 1, with a ::error:: line for each problem, when:
 #   - a file name carries a version that isn't the tag's (Beta 33 once carried Beta 32's installer),
-#   - there isn't exactly one Windows installer (*-setup.exe),
+#   - there is more than one Windows installer (*-setup.exe) when one is published at all,
 #   - there isn't exactly one Android app (*_arm64.apk),
-#   - the installer is byte-identical to another release's (needs GH_TOKEN and GITHUB_REPOSITORY).
+#   - the installer, when present, is byte-identical to another release's (needs GH_TOKEN and GITHUB_REPOSITORY).
 # Usage: tools/check-release-files.sh v0.90.0-beta.33 < list
 set -u
 tag="${1:?usage: check-release-files.sh <tag>}"
@@ -31,9 +31,11 @@ while read -r name digest; do
   done
 done <<< "$list"
 
+# Mobile releases publish only the APK and the source zip: a Windows installer is
+# optional here, but if one is attached it must still be the single one for this tag.
 n=$(echo "$list" | grep -c -- '-setup\.exe ' || true)
-if [ "$n" != "1" ]; then
-  echo "::error::Expected one Windows installer, found $n."
+if [ "$n" -gt "1" ]; then
+  echo "::error::Expected at most one Windows installer, found $n."
   fail=1
 fi
 

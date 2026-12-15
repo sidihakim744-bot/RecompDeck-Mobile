@@ -117,8 +117,12 @@ jobs:
         run: |
           mkdir -p artifacts
           bundle=src-tauri/target/release/bundle
-          codesign --verify --deep --strict "$bundle/macos/RecompDeck.app"
-          ditto -c -k --sequesterRsrc --keepParent "$bundle/macos/RecompDeck.app" artifacts/RecompDeck-macOS-arm64.zip
+          apps=("$bundle"/macos/*.app)
+          [ -e "${apps[0]}" ] || { echo "::error::No macOS .app bundle was built under $bundle/macos."; exit 1; }
+          [ "${#apps[@]}" = "1" ] || { echo "::error::Expected exactly one macOS .app bundle, found ${#apps[@]}: ${apps[*]}"; exit 1; }
+          app="${apps[0]}"
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" artifacts/RecompDeck-macOS-arm64.zip
           cp "$bundle"/dmg/*.dmg artifacts/
           cd artifacts
           shasum -a 256 *.zip *.dmg > SHA256SUMS

@@ -165,7 +165,10 @@ jobs:
             Windows) cp "$b"/nsis/*-setup.exe out/ ;;
             Linux) cp "$b"/deb/*.deb "$b"/appimage/*.AppImage out/ ;;
             macOS)
-              codesign --verify --deep --strict "$b/macos/RecompDeck.app"
+              apps=("$b"/macos/*.app)
+              [ -e "${apps[0]}" ] || { echo "::error::No macOS .app bundle was built under $b/macos."; exit 1; }
+              [ "${#apps[@]}" = "1" ] || { echo "::error::Expected exactly one macOS .app bundle, found ${#apps[@]}: ${apps[*]}"; exit 1; }
+              codesign --verify --deep --strict "${apps[0]}"
               cp "$b"/dmg/*.dmg out/ ;;
           esac
           ls -l out

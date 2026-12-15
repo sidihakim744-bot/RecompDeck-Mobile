@@ -1,10 +1,11 @@
 name: Release check
 
-# Files get attached to a release by hand after the build (the Windows installer). A file from the
-# wrong version once went out under a newer tag (Beta 33 carried Beta 32's installer), and the
-# updater then installed the old version again. This fails, and so shows red on the Actions page,
-# as soon as a release is published or edited with a file whose version isn't the tag's, a
-# missing installer, or an installer that is another release's file.
+# A file from the wrong version once went out under a newer tag (Beta 33 carried Beta 32's
+# installer), and the updater then installed the old version again. This fails, and so shows red
+# on the Actions page, as soon as a release is published or edited with a file whose version
+# isn't the tag's, or an installer (when one is published) that is another release's file.
+# Mobile releases publish only the signed arm64 APK and the source zip, so the Windows
+# installer check below is skipped when the release has no *-setup.exe asset at all.
 on:
   release:
     types: [published, edited, prereleased, released]
@@ -27,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       # The draft is found too (the tags endpoint only knows published releases), so this can be
-      # run from the Actions page on the draft, after the signed installer goes in, before publishing.
+      # run from the Actions page on the draft, before publishing.
       - name: Find the release
         id: rel
         run: |
@@ -41,13 +42,17 @@ jobs:
             | bash tools/check-release-files.sh "$TAG"
       # A file can have the right name and still be another build. The installer names its own
       # version inside (its version resource), and the one players get has to be signed.
-      - name: The Windows installer is this version, and signed
+      # Mobile releases publish no Windows installer, so this runs only when one is attached.
+      - name: The Windows installer, when present, is this version and signed
         env:
           ID: ${{ steps.rel.outputs.id }}
         run: |
           id=$(gh api "repos/$GITHUB_REPOSITORY/releases/$ID" \
             --jq '.assets[] | select(.name | endswith("-setup.exe")) | .id' | head -n1)
-          [ -n "$id" ] || { echo "::error::No Windows installer on $TAG."; exit 1; }
+          if [ -z "$id" ]; then
+            echo "No Windows installer on $TAG; skipping the installer check (mobile releases publish only the APK and the source zip)."
+            exit 0
+          fi
           gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$id" > setup.exe
           python3 - "$TAG" <<'PY'
           import struct, sys
