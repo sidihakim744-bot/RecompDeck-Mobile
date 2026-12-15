@@ -1733,11 +1733,15 @@ function actions(a, size = 'big', { want = false } = {}) {
     // A source game installs straight away: the source is where it comes from, so it needs no saving first.
     // On the game's own page (`want`), a recomp with a copy of its original game in the player's
     // sources gets one Download button instead (see downloadGame): it opens the copies to pick
-    // from, and the chain downloads that copy first. Everywhere else (Home's slides, rows,
-    // retries, updates) Install keeps its direct road to startInstall.
+    // from, and the chain downloads that copy first. Saved or not: saving first would take a
+    // second press for the same road, and downloadGame's chain ends in startInstall, which needs
+    // no saved game (its own first-install questions handle a game that is not in the Library yet).
+    // Everywhere else (Home's slides, rows, retries, updates) Install keeps its direct road.
     default: {
       const twins = want && !a.source && ((S.settings || {}).ui || {}).auto_game_dl !== false && typeof srcTwinsKnown === 'function' ? srcTwinsKnown(a.id) : [];
-      const dlBtn = twins.length && (isSaved(a.id) || a.source) ? b('main', 'dl-game', esc(t('Download')), DOWN, a.size ? ` · ${esc(a.size)}` : '') : '';
+      // Not saved, the button it replaces (Add to Library) carried how many want it: keep that tag.
+      const dlWants = twins.length && !isSaved(a.id) ? wants() : '';
+      const dlBtn = twins.length ? b('main', 'dl-game', esc(t('Download')), DOWN, a.size ? ` · ${esc(a.size)}${dlWants}` : dlWants) : '';
       return (dlBtn || (isSaved(a.id) || a.source ? (turnkey(a) && !a.source ? b('main easy', 'install', esc(t('Easy Setup')), DISC_S.replace(/14/g, '18')) : b('main', 'install', esc(t('Install')), DOWN)) : b('main', 'addlib', esc(t('Add to Library')), PLUS, wants()))) + (needsSetup(a) && size === 'big' ? b('warn-o', 'setupreq', esc(t('Setup Required')), WRENCH) : '') + (size === 'big' && !a.custom ? `<button type="button" class="${sq}" data-act="have-it" data-id="${id}" aria-label="${esc(t('Locate Installed'))}" title="${esc(t('Locate Installed'))}">${FOLDER_OPEN}</button>` : '') + more;
     }
   }

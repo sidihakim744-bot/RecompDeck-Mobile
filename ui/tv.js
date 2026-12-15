@@ -607,11 +607,11 @@
       case 'soon': return a.custom ? `<button type="button" class="tv-btn" data-f data-key="${key}" disabled><span>${esc(t('Coming soon'))}</span></button>` : isSaved(id) ? btn(key, 'unsave', esc(t('Saved')) + wants(), { cls: 'save-on', id, icon: 'heartOn' }) : btn(key, 'addlib', esc(t('Save')) + wants(), { cls: 'main', id, icon: 'heart' });
       case 'nobuild': return `<button type="button" class="tv-btn" data-f data-key="${key}" disabled><span>${esc(tf('No {os} version yet', { os: OS_NAME[S.os] }))}</span></button>`;
       // On the game's page, a copy of its original game in the sources makes this Download,
-      // as on desktop (downloadGame in app.js; its chooser is a sheet here through ask()).
-      // Home's hero button and every other road keep Install.
+      // as on desktop (downloadGame in app.js; its chooser is a sheet here through ask()),
+      // saved or not. Home's hero button and every other road keep Install.
       default: {
         const twins = want && !a.source && ((S.settings || {}).ui || {}).auto_game_dl !== false && typeof srcTwinsKnown === 'function' ? srcTwinsKnown(id) : [];
-        return isSaved(id) && twins.length ? btn(key, 'dlgame', esc(t('Download')) + (a.size ? ` · ${esc(a.size)}` : ''), { cls: 'main', id, g: 'a' })
+        return twins.length ? btn(key, 'dlgame', esc(t('Download')) + (a.size ? ` · ${esc(a.size)}` : '') + (isSaved(id) ? '' : wants()), { cls: 'main', id, g: 'a' })
           : isSaved(id) ? btn(key, 'install', esc(turnkey(a) ? t('Easy Setup') : t('Install')), { cls: turnkey(a) ? 'main easy' : 'main', id, g: 'a' }) : btn(key, 'addlib', esc(t('Add to Library')) + wants(), { cls: 'main', id, g: 'a' });
       }
     }

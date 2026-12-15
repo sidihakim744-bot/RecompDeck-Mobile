@@ -782,7 +782,7 @@ test('a copy that is not in a chain is left to the usual end handling', async ()
 
 // The game's main button (actions): with copies known, Download (dl-game) replaces Install
 // on the game's own page only; every other state and surface keeps its button.
-function actionsContext({ twins = [], saved = true, library = {}, jobs = {}, paused = {}, twinChain = undefined } = {}) {
+function actionsContext({ twins = [], saved = true, library = {}, jobs = {}, paused = {}, twinChain = undefined, wantN = 0 } = {}) {
   const S = {
     running: new Set(), uninstalling: new Set(), setupJobs: {}, jobs, paused, library,
     updates: {}, setup: {}, settings: { ui: {} }, os: 'linux',
@@ -798,7 +798,7 @@ function actionsContext({ twins = [], saved = true, library = {}, jobs = {}, pau
     canSetUpAgain: () => false,
     newPrepOpts: () => [],
     wantTag: (n) => (n ? `[${n}]` : ''),
-    wantCount: () => 0,
+    wantCount: () => wantN,
     canPause: (id) => !!S.jobs[id] && !S.jobs[id].held,
     easyNotReady: () => false,
     isServer: () => false,
@@ -823,6 +823,39 @@ test('with copies in the sources the game page main button is Download (dl-game)
   const html = c.actions({ id: 'recomp', name: "Hell's Gate", size: '850 MB' }, 'big', { want: true });
   assert.match(html, /data-act="dl-game" data-id="recomp"/);
   assert.match(html, />\[down\]Download · 850 MB</);
+  assert.doesNotMatch(html, /data-act="install"/);
+});
+
+test('not saved yet, with copies in the sources, the game page main button is already Download', () => {
+  const c = actionsContext({ twins: [{ id: 'src-1', name: 'X', score: 100 }], saved: false });
+  const html = c.actions({ id: 'recomp', name: "Hell's Gate", size: '850 MB' }, 'big', { want: true });
+  assert.match(html, /data-act="dl-game" data-id="recomp"/);
+  assert.match(html, />\[down\]Download · 850 MB</);
+  assert.doesNotMatch(html, /data-act="addlib"/);
+  assert.doesNotMatch(html, /data-act="install"/);
+});
+
+test('not saved yet, the Download button keeps the wants tag Add to Library carried', () => {
+  const c = actionsContext({ twins: [{ id: 'src-1', name: 'X', score: 100 }], saved: false, wantN: 7 });
+  const html = c.actions({ id: 'recomp', name: "Hell's Gate", size: '850 MB' }, 'big', { want: true });
+  assert.match(html, />\[down\]Download · 850 MB\[7\]</);
+  assert.doesNotMatch(html, /data-act="addlib"/);
+});
+
+test('saved, the Download button carries no wants tag, as before', () => {
+  const c = actionsContext({ twins: [{ id: 'src-1', name: 'X', score: 100 }], saved: true, wantN: 7 });
+  const html = c.actions({ id: 'recomp', name: "Hell's Gate", size: '850 MB' }, 'big', { want: true });
+  assert.match(html, /data-act="dl-game" data-id="recomp"/);
+  assert.match(html, />\[down\]Download · 850 MB</);
+  assert.doesNotMatch(html, /\[7\]/);
+});
+
+test('not saved and without copies, the game page main button is still Add to Library', () => {
+  const c = actionsContext({ saved: false, wantN: 7 });
+  const html = c.actions({ id: 'recomp', name: "Hell's Gate" }, 'big', { want: true });
+  assert.match(html, /data-act="addlib" data-id="recomp"/);
+  assert.match(html, /Add to Library\[7\]/);
+  assert.doesNotMatch(html, /data-act="dl-game"/);
   assert.doesNotMatch(html, /data-act="install"/);
 });
 
@@ -877,4 +910,35 @@ test('while the chain copy is paused, the page resume acts on the copy', () => {
   const html = c.actions({ id: 'recomp', name: "Hell's Gate" }, 'big', { want: true });
   assert.match(html, /data-act="dl-resume" data-id="src-1"/);
   assert.match(html, /data-act="cancel" data-id="src-1"/);
+});
+
+// Big Picture mirrors the game page's main button (mainButton in tv.js): the same Download
+// condition, saved or not, and the same wants tag kept on the not-saved game.
+const tvSrc = fs.readFileSync(path.join(__dirname, '../ui/tv.js'), 'utf8');
+
+function tvActionsContext({ twins = [], saved = true, wantN = 0 } = {}) {
+  const c = context({
+    status: () => 'get',
+    parentId: (id) => id,
+    isSaved: () => saved,
+    turnkey: () => false,
+    wantTag: (n) => (n ? `[${n}]` : ''),
+    wantCount: () => wantN,
+    srcTwinsKnown: () => twins,
+    btn: (key, act, label) => `[btn ${act} ${label}]`,
+  });
+  vm.runInContext(tvSrc.match(/function mainButton\(a, key, want = false\) \{[^]*?\n  \}/)[0], c);
+  return c;
+}
+
+test('Big Picture: not saved yet, with copies known, the main button is already Download', () => {
+  const c = tvActionsContext({ twins: [{ id: 'src-1', name: 'X', score: 100 }], saved: false, wantN: 7 });
+  const html = c.mainButton({ id: 'recomp', name: "Hell's Gate", size: '850 MB' }, 'k', true);
+  assert.equal(html, '[btn dlgame Download · 850 MB[7]]');
+});
+
+test('Big Picture: not saved and without copies, the main button is still Add to Library', () => {
+  const c = tvActionsContext({ saved: false, wantN: 7 });
+  const html = c.mainButton({ id: 'recomp', name: "Hell's Gate" }, 'k', true);
+  assert.equal(html, '[btn addlib Add to Library[7]]');
 });

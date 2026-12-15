@@ -1104,12 +1104,15 @@
     if (st === 'update') return `<button type="button" class="ph-btn pri ph-press" data-act="update" data-id="${id}">${ic('downloads', 's')}${esc(t('Update'))}</button><button type="button" class="ph-btn sec ph-press" data-act="play" data-id="${id}">${ic('play', 's')}${esc(t('Play'))}</button>`;
     if (st === 'uninstalling') return `<div class="ph-dl mid"><span class="ph-spin"></span><span>${esc(t('Uninstalling…'))}</span></div>`;
     if (st === 'soon') return `<button type="button" class="ph-btn pri" disabled>${esc(t('Coming Soon'))}</button>${saveBtn}`;
-    // One main button, as on the desktop page: a saved recomp with a copy of its original
+    // One main button, as on the desktop page: a recomp with a copy of its original
     // game already found in the player's sources (SRC_TWIN, filled by paintSrcBadge) says
     // Download and opens the copies sheet (phoneDownloadGame); until a search has found
-    // one, and everywhere else, Install keeps its direct road. Lists' Get never changes.
+    // one, and everywhere else, Install keeps its direct road. Saved or not: saving first
+    // would take a second press for the same road, and the sheet's chain ends in
+    // startInstall, which needs no saved game (its own first-install questions handle a
+    // game that is not in the Library yet). Lists' Get never changes.
     const twins = !a.source && ((S.settings || {}).ui || {}).auto_game_dl !== false && typeof srcTwinsKnown === 'function' ? srcTwinsKnown(a.id) : [];
-    if (st === 'get' && twins.length && isSaved(a.id)) return `<button type="button" class="ph-btn pri ph-press" data-act="dl-game" data-id="${id}">${ic('downloads', 's')}${esc([t('Download'), sizeOf(a)].filter(Boolean).join(' · '))}</button>${saveBtn}`;
+    if (st === 'get' && twins.length) return `<button type="button" class="ph-btn pri ph-press" data-act="dl-game" data-id="${id}">${ic('downloads', 's')}${esc([t('Download'), sizeOf(a)].filter(Boolean).join(' · '))}</button>${saveBtn}`;
     if (st === 'get') return `<button type="button" class="ph-btn pri ph-press" data-act="install" data-id="${id}">${ic('downloads', 's')}${esc([t('Install'), sizeOf(a)].filter(Boolean).join(' · '))}</button>${saveBtn}`;
     if (a.pc_only) return `<div class="ph-onpc">${ic('tv', 's')}<span class="ph-col"><b>${esc(t('Plays on PC'))}</b><small>${esc(pcWhere(a))}</small></span></div>${saveBtn}`;
     return `<button type="button" class="ph-btn pri" disabled>${esc(tf('No {os} version yet', { os: OS_NAME[S.os] || 'Android' }))}</button>`;

@@ -279,8 +279,8 @@ test("the phone's bar outside a chain keeps recomp first and done beside its cop
   assert.match(html, /aria-label="Recomp 100% · Original Game 25% · Unpack &amp; Set Up 100%"/);
 });
 
-// The phone game page's main button: Download only when a search has already found a copy
-// (SRC_TWIN via srcTwinsKnown) and the game is saved — the desktop rule. Otherwise Install.
+// The phone game page's main button: Download when a search has already found a copy
+// (SRC_TWIN via srcTwinsKnown), saved or not — the desktop rule. Otherwise Install.
 test('the phone main button is Download (dl-game) when copies are known and the game is saved', () => {
   const c = pageContext({ srcTwinsKnown: () => [{ id: 'src1' }], isSaved: () => true, sizeOf: () => '1 GB' });
   const html = c.ctaHTML({ id: 'game-1', name: 'Some Game' });
@@ -296,8 +296,16 @@ test('without known copies the phone main button stays Install', () => {
   assert.doesNotMatch(html, /dl-game/);
 });
 
-test('an unsaved game keeps Install even with copies known, as on the desktop', () => {
-  const c = pageContext({ srcTwinsKnown: () => [{ id: 'src1' }], isSaved: () => false });
+test('not saved yet, with copies known, the phone main button is already Download', () => {
+  const c = pageContext({ srcTwinsKnown: () => [{ id: 'src1' }], isSaved: () => false, sizeOf: () => '1 GB' });
+  const html = c.ctaHTML({ id: 'game-1', name: 'Some Game' });
+  assert.match(html, /data-act="dl-game" data-id="game-1"/);
+  assert.match(html, /Download · 1 GB/);
+  assert.doesNotMatch(html, /data-act="install"/);
+});
+
+test('not saved and without known copies, the phone main button stays Install', () => {
+  const c = pageContext({ srcTwinsKnown: () => [], isSaved: () => false });
   const html = c.ctaHTML({ id: 'game-1', name: 'Some Game' });
   assert.match(html, /data-act="install" data-id="game-1"/);
   assert.doesNotMatch(html, /dl-game/);
