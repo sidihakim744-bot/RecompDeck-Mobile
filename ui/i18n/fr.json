@@ -4057,5 +4057,8 @@
  "{n} installs didn't finish": "{n} installations n'ont pas terminé",
  "Add a Download Source?": "Ajouter une source de téléchargement ?",
  "Add the download source at {host}?": "Ajouter la source de téléchargement sur {host} ?",
- "Nothing is fetched until you confirm. Its games then join the Catalog.": "Rien n’est récupéré avant votre confirmation. Ses jeux rejoignent alors le catalogue."
+ "Nothing is fetched until you confirm. Its games then join the Catalog.": "Rien n’est récupéré avant votre confirmation. Ses jeux rejoignent alors le catalogue.",
+ "Without the Original Game": "Without the Original Game",
+ "Those copies are no longer in your sources. Installing {name} alone.": "Those copies are no longer in your sources. Installing {name} alone.",
+ "The original game download was cancelled, so {name} was not installed.": "The original game download was cancelled, so {name} was not installed."
 }
