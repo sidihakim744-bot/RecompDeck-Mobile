@@ -2576,7 +2576,10 @@
   function boot() {
     const b = el.boot;
     b.hidden = false;
-    b.innerHTML = `<div class="ph-wall"></div><div class="veil"></div><div class="glow"></div><div class="mid">${mark(112)}<p class="ph-disp w">RecompDeck</p></div><div class="ph-bootbar"><i></i></div><p class="ph-bootsay">${esc(t('Loading…'))}</p>`;
+    b.innerHTML = `<div class="ph-wall"></div><div class="veil"></div><div class="glow"></div><div class="mid">${mark(112)}<p class="ph-disp w">RecompDeck</p></div><div class="ph-bootbar"><i></i></div><p class="ph-bootsay">${esc(t('Loading…'))}</p><p class="ph-bootskip">${esc(t('Skip'))}</p>`;
+    // One touch opens the door at once: the wall is a welcome, never a gate. endBoot waves Home's
+    // first pictures in and decides only once (P.booted), so a tap while it fades is harmless.
+    b.addEventListener('pointerdown', () => endBoot(), { once: true });
     const t0 = performance.now();
     // The covers of the last start, kept on the phone: they come from the web engine's cache, so the
     // wall is there from the first frame instead of after the list and its pictures have come in.
@@ -2600,12 +2603,15 @@
     };
     const fresh = () => pool().filter((a) => a.cover).sort(byDl).slice(0, 20).map((a) => coverUrl(a, 60));
     if (Array.isArray(last) && !lite()) wall(last.filter((u) => typeof u === 'string'));
-    // Gone once the games are in and the logo has had its moment; never kept waiting long offline.
+    // Gone once the games are in and the logo has had its short moment (about 1.25s, or one touch);
+    // never kept waiting long offline. Reduced motion and Performance mode skip the moment itself.
     const check = () => {
+      if (P.booted) return;
       const now = fresh();
       if (now.length >= 6) { if (!lite()) wall(now); try { localStorage.setItem('ph-wall', JSON.stringify(now)); } catch (e) { /* kept next time */ } }
       const age = performance.now() - t0, ready = !!S.cat && (pool().length > 0 || S.offline);
-      if ((ready && age > 1900) || age > 7000) return endBoot();
+      const least = still() ? 0 : 1250, most = still() ? 1200 : 4500;
+      if ((ready && age > least) || age > most) return endBoot();
       setTimeout(check, 150);
     };
     check();

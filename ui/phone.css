@@ -1418,3 +1418,67 @@ body.phone-on .modal{border-radius:16px}
 .ph-bp.pad .ph-bpon{outline:3px solid #F5EFE3;outline-offset:3px;box-shadow:0 0 0 7px rgba(62,217,182,.5)}
 .ph-bp.pad [data-f].ph-bpon{outline:3px solid #F5EFE3;outline-offset:3px;box-shadow:0 0 0 7px rgba(62,217,182,.45)}
 #phone.ph-bppad .ph-sheet .ph-bpon{outline:3px solid #F5EFE3;outline-offset:2px;box-shadow:0 0 0 6px rgba(62,217,182,.5)}
+
+/* ============================================================================================
+   The deep-console world (the phone's own identity, distinct from the PC's warm-ink archive).
+   Opening the app should feel like stepping through a console's door: a petroleum abyss under
+   a faint instrumentation grid, the game's own art carrying the colour, one signal ember for
+   the main action and what is selected, and a quiet cyan reserved for gauges (bars, the boot
+   sweep) so the screen never has two competing accents. Type stays Archivo (display, tracked
+   capitals) over Figtree (text), the only faces shipped. The rules above remain the layout's
+   working parts; this layer restates the look, as the archive layer did before it.
+   Contrast, measured on the shipped pairs: dark ember #FF7A4D is 7.29:1 on --bg and 4.91:1 on
+   the deepest panel --p3; ink #0A1418 on ember is 7.23:1. Light ember #B03A12 is 5.24:1 on
+   --bg and 4.69:1 on --p3; paper #FFF9F5 on it is 5.82:1. Text pairs are all higher still.
+   ============================================================================================ */
+
+/* ---------- tokens: abyss, panel, ember, gauge ---------- */
+#phone{--bg:#07131A;--bgc:7,19,26;--p1:#0B1F27;--p2:#0F2832;--p3:#153743;--fg:#F1F7F5;--mut:#A9C1C4;--dim:#86A0A5;--acc:#FF7A4D;--accbg:rgba(255,122,77,.16);--data:#6CDFF0;
+  --edge:rgba(241,247,245,.10);--edge2:rgba(241,247,245,.20);--glass:rgba(11,31,39,.66);--glass2:rgba(11,31,39,.97);--glasshi:rgba(255,255,255,.12);--indic:rgba(255,122,77,.16);--shadow:rgba(0,0,0,.62);
+  --grid:rgba(241,247,245,.040);--grid2:rgba(241,247,245,.060)}
+#phone[data-theme="oled"]{--bg:#000;--bgc:0,0,0;--p1:#05090B;--p2:#0A1418;--p3:#12222A;--glass:rgba(5,9,11,.66);--glass2:rgba(5,9,11,.97);--edge:rgba(241,247,245,.12);--edge2:rgba(241,247,245,.22)}
+#phone[data-theme="light"]{--bg:#E8F0ED;--bgc:232,240,237;--p1:#F4F9F7;--p2:#FCFEFD;--p3:#D8E5E1;--fg:#0A1C22;--mut:#3C575E;--dim:#566F75;--acc:#B03A12;--accbg:rgba(176,58,18,.12);--data:#0E6E82;
+  --edge:rgba(10,28,34,.12);--edge2:rgba(10,28,34,.22);--glass:rgba(244,249,247,.70);--glass2:rgba(244,249,247,.97);--glasshi:rgba(255,255,255,.85);--indic:rgba(176,58,18,.12);--shadow:rgba(10,28,34,.25);
+  --grid:rgba(10,28,34,.055);--grid2:rgba(10,28,34,.075)}
+/* The accent the shared sheets (app.css) read on a phone: ember, not the desktop's teal. */
+html.droid{--cyan:#FF7A4D;--cyan-h:#E85F33;--blue:#6CDFF0}
+html.droid body.light{--cyan:#B03A12;--cyan-h:#8F2D0E;--blue:#0E6E82}
+/* Big Picture on the phone shares these tokens, so the world does not change colour in TV mode. */
+.ph-bp,#phone.ph-bpon .ph-sheet,#phone.ph-bpon .ph-scrim{--bg:#07131A;--bgc:7,19,26;--p1:#0B1F27;--p2:#0F2832;--p3:#153743;--fg:#F1F7F5;--mut:#A9C1C4;--dim:#86A0A5;--acc:#FF7A4D;--accbg:rgba(255,122,77,.16);--data:#6CDFF0;
+  --edge:rgba(241,247,245,.10);--edge2:rgba(241,247,245,.20);--glass:rgba(11,31,39,.62);--glass2:rgba(11,31,39,.96);--shadow:rgba(0,0,0,.62)}
+#phone.ph-bppad .ph-sheet .ph-bpon{box-shadow:0 0 0 6px rgba(255,122,77,.5)}
+/* High contrast follows the new pairs, not the archive's. */
+#phone.ph-hc{--mut:#DCEBE8;--dim:#BCD2D6;--edge:rgba(241,247,245,.28);--edge2:rgba(241,247,245,.45)}
+#phone.ph-hc[data-theme="light"]{--mut:#17373F;--dim:#2C4A52;--acc:#8A2A0B;--edge:rgba(10,28,34,.30);--edge2:rgba(10,28,34,.46)}
+
+/* ---------- the instrumentation grid: static, so it costs no animation ---------- */
+.ph-ui,.ph-gp,.ph-sp,.ph-fts{background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px),radial-gradient(var(--grid2) 1px,transparent 1.6px);background-size:28px 28px,28px 28px,28px 28px}
+#phone.ph-lite .ph-ui,#phone.ph-lite .ph-gp,#phone.ph-lite .ph-sp,#phone.ph-lite .ph-fts{background-image:none}
+
+/* ---------- the main action is ember, everywhere it appears ---------- */
+.ph-btn.pri{background:var(--acc);color:#0A1418}
+#phone[data-theme="light"] .ph-btn.pri{color:#FFF9F5}
+.ph-tag.adb{background:var(--acc);color:#0A1418}
+#phone[data-theme="light"] .ph-tag.adb{color:#FFF9F5}
+.ph-avatar{background:var(--acc);color:#0A1418}
+#phone[data-theme="light"] .ph-avatar{color:#FFF9F5}
+.ph-bar>i{background:var(--data)}
+.ph-ring .pr{stroke:var(--acc)}
+.ph-jump .eye{color:var(--acc)}
+.ph-shade{background:linear-gradient(180deg,rgba(7,19,26,0) 25%,rgba(7,19,26,.94) 100%)}
+.ph-tag.dark{background:rgba(7,19,26,.74);color:#F1F7F5}
+.ph-badge{background:rgba(7,19,26,.88);color:#F1F7F5}
+.ph-ibtn.glass{background:rgba(7,19,26,.62);color:#F1F7F5}
+.ph-scrim{background:rgba(3,10,14,.62)}
+
+/* ---------- starting up: through the door, briefly ---------- */
+/* The wall, the veil and the name stay; the colour is the abyss, the halo ember fading to a
+   cyan gauge edge, and every loop here is counted and finite (the fade out pauses them). */
+.ph-boot{background:#07131A;color:#F1F7F5}
+.ph-boot .veil{background:radial-gradient(75% 55% at 50% 47%,rgba(7,19,26,.42) 0%,rgba(7,19,26,.70) 62%,rgba(7,19,26,.92) 100%) rgba(7,19,26,.48)}
+.ph-boot .veil::before{background:#07131A}
+.ph-boot .glow{background:radial-gradient(circle,rgba(255,122,77,.30) 0%,rgba(108,223,240,.12) 45%,rgba(7,19,26,0) 70%);animation:ph-glow 2.2s ease-in-out 2 both}
+.ph-boot .w{text-shadow:0 2px 18px rgba(7,19,26,.95);text-transform:uppercase;letter-spacing:.06em}
+.ph-bootbar i{background:linear-gradient(90deg,rgba(108,223,240,0),#6CDFF0,rgba(255,122,77,0));animation:ph-sweep 1.1s cubic-bezier(.4,0,.2,1) 4}
+.ph-bootskip{position:absolute;left:0;right:0;bottom:calc(11% + var(--sb));text-align:center;font:700 11px var(--ff);letter-spacing:.14em;text-transform:uppercase;color:rgba(241,247,245,.66);animation:ph-bpfade 420ms ease-out 650ms both;pointer-events:none}
+#phone.ph-still .ph-bootskip,#phone.ph-lite .ph-bootskip{display:none}
