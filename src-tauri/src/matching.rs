@@ -433,22 +433,54 @@ pub fn copy_level(hit: bool, alike: u32, checkable: bool, console_ok: bool) -> O
 /// lists ("PlayStation 2"), and the tag a source title carries ("(PS2)"). This table is the
 /// one place they are kept in step, so a suggestion is never filtered by a second, drifting
 /// copy of the same list. A console nobody lists here is unknown, not a different one.
+///
+/// Every console code our catalog uses is listed (the canonical spelling is that code), so
+/// a recomp for Genesis, GameCube, PS1 and the rest filters by console like the PS2 ones
+/// always did. Two readings are pinned here: a bare "PlayStation" is the PS1 — that is how
+/// `ghinfo` already reads the word, and there is no unnumbered PlayStation console — and
+/// "dc" in a copy's suffix is the Dreamcast, its dominant sense there. "pc" is deliberately
+/// absent: "(PC)" is not a console suffix, so it filters nothing (see `title_console`).
 fn console_key(raw: &str) -> Option<&'static str> {
     let s = raw.trim().trim_matches(['(', ')', '[', ']']).trim().to_lowercase();
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     match s.as_str() {
+        "ps1" | "psx" | "psone" | "playstation" | "playstation 1" | "playstation1" | "playstation one" => Some("ps1"),
         "ps2" | "playstation 2" | "playstation2" => Some("ps2"),
         "ps3" | "playstation 3" | "playstation3" => Some("ps3"),
         "ps4" | "playstation 4" | "playstation4" => Some("ps4"),
+        "ps5" | "playstation 5" | "playstation5" => Some("ps5"),
         "psp" | "playstation portable" => Some("psp"),
         "vita" | "ps vita" | "psvita" | "playstation vita" => Some("vita"),
         "x360" | "xbx360" | "xbox 360" | "xbox360" => Some("x360"),
-        "xbox" => Some("xbox"),
+        "xseries" | "xbox series" | "xbox series x" | "xbox series s" | "xbox series x/s" | "xbox series x|s" => Some("xseries"),
+        "xone" | "xbox one" | "xboxone" => Some("xone"),
+        "xbox" | "original xbox" => Some("xbox"),
         "switch" | "nintendo switch" => Some("switch"),
+        "switch2" | "switch 2" | "switch-2" | "nintendo switch 2" | "nintendo switch2" => Some("switch2"),
         "3ds" | "nintendo 3ds" => Some("3ds"),
-        "ds" | "nintendo ds" => Some("ds"),
+        "ds" | "nintendo ds" | "nds" => Some("ds"),
         "wiiu" | "wii u" | "nintendo wii u" => Some("wiiu"),
         "wii" | "nintendo wii" => Some("wii"),
+        "gc" | "gamecube" | "game cube" | "nintendo gamecube" | "ngc" => Some("gc"),
+        "n64" | "nintendo 64" | "nintendo64" => Some("n64"),
+        "snes" | "super nintendo" | "super nes" | "super nintendo entertainment system" | "super famicom" => Some("snes"),
+        "nes" | "nintendo entertainment system" | "famicom" => Some("nes"),
+        "gb" | "game boy" | "gameboy" | "nintendo game boy" => Some("gb"),
+        "gbc" | "game boy color" | "gameboy color" | "game boy colour" | "gameboy colour" | "nintendo game boy color" => Some("gbc"),
+        "gba" | "game boy advance" | "gameboy advance" | "gameboyadvance" | "game boyadvance" | "nintendo game boy advance" => Some("gba"),
+        "vb" | "virtual boy" | "nintendo virtual boy" => Some("vb"),
+        "genesis" | "mega drive" | "megadrive" | "sega genesis" | "sega mega drive" | "md" => Some("genesis"),
+        "s32x" | "32x" | "sega 32x" | "sega32x" => Some("s32x"),
+        "saturn" | "sega saturn" => Some("saturn"),
+        "dc" | "dreamcast" | "sega dreamcast" => Some("dc"),
+        "gg" | "game gear" | "sega game gear" => Some("gg"),
+        "amiga" | "commodore amiga" => Some("amiga"),
+        "arcade" => Some("arcade"),
+        "atari-2600" | "atari 2600" | "atari2600" | "2600" => Some("atari-2600"),
+        "cdi" | "cd-i" | "philips cdi" | "philips cd-i" => Some("cdi"),
+        "pce" | "pc engine" | "pc-engine" | "pcengine" | "turbografx-16" | "turbografx16" | "turbografx 16" | "turbografx" | "turbo grafx 16" => Some("pce"),
+        "mobile" | "android" | "ios" => Some("mobile"),
+        "other" => Some("other"),
         _ => None,
     }
 }
@@ -831,5 +863,122 @@ mod tests {
         assert_eq!(title_console("A Game (PS Vita)"), Some("vita"));
         assert_eq!(title_console("A Game [Wii U]"), Some("wiiu"));
         assert_eq!(title_console("A Game (USA)"), None);
+    }
+
+    #[test]
+    fn every_catalog_console_code_has_its_own_canonical_key() {
+        // The distinct `console` values of our catalog (projects not `soon`), minus `pc`:
+        // each code is its own canonical spelling, so no two consoles share a key.
+        let codes = [
+            "3ds", "amiga", "arcade", "atari-2600", "cdi", "dc", "ds", "gb", "gba", "gbc", "gc",
+            "genesis", "gg", "mobile", "n64", "nes", "other", "pce", "ps1", "ps2", "ps3", "ps4",
+            "ps5", "psp", "s32x", "saturn", "snes", "switch", "switch2", "vb", "vita", "wii",
+            "wiiu", "x360", "xbox", "xone", "xseries",
+        ];
+        for code in codes {
+            assert_eq!(console_key(code), Some(code), "{code} must be recognised");
+        }
+    }
+
+    #[test]
+    fn console_aliases_map_to_the_same_key_as_their_catalog_code() {
+        let aliases = [
+            ("Genesis", "genesis"),
+            ("Mega Drive", "genesis"),
+            ("MD", "genesis"),
+            ("Sega Genesis", "genesis"),
+            ("GameCube", "gc"),
+            ("Nintendo GameCube", "gc"),
+            ("NGC", "gc"),
+            ("PSX", "ps1"),
+            ("PlayStation", "ps1"),
+            ("PlayStation 1", "ps1"),
+            ("Nintendo 64", "n64"),
+            ("Sega Saturn", "saturn"),
+            ("Dreamcast", "dc"),
+            ("Sega Dreamcast", "dc"),
+            ("Super Nintendo", "snes"),
+            ("Famicom", "nes"),
+            ("Game Boy", "gb"),
+            ("Game Boy Color", "gbc"),
+            ("Game Boy Advance", "gba"),
+            ("Virtual Boy", "vb"),
+            ("PC Engine", "pce"),
+            ("TurboGrafx-16", "pce"),
+            ("32X", "s32x"),
+            ("Sega 32X", "s32x"),
+            ("Game Gear", "gg"),
+            ("Atari 2600", "atari-2600"),
+            ("Philips CD-i", "cdi"),
+            ("PlayStation 5", "ps5"),
+            ("Xbox One", "xone"),
+            ("Xbox Series X", "xseries"),
+            ("Nintendo Switch 2", "switch2"),
+            ("Commodore Amiga", "amiga"),
+            ("Arcade", "arcade"),
+            ("Android", "mobile"),
+            ("iOS", "mobile"),
+            ("NDS", "ds"),
+            ("Original Xbox", "xbox"),
+        ];
+        for (alias, canonical) in aliases {
+            assert_eq!(console_key(alias), Some(canonical), "{alias}");
+        }
+        assert_eq!(title_console("Gunstar Heroes (Mega Drive)"), Some("genesis"));
+        assert_eq!(title_console("Some Game [GameCube]"), Some("gc"));
+    }
+
+    #[test]
+    fn pc_and_other_unknown_tags_are_still_not_consoles() {
+        // "(PC)" is not a console suffix: it must keep filtering nothing, as must "(USA)",
+        // an empty tag and a console nobody lists. A `pc` recomp therefore accepts every
+        // console's copies, exactly as a recomp of unknown origin always has.
+        assert_eq!(console_key("pc"), None);
+        assert_eq!(console_key("(PC)"), None);
+        assert_eq!(console_key(""), None);
+        assert_eq!(console_key("USA"), None);
+        assert_eq!(title_console("A Game (PC)"), None);
+        assert_eq!(title_console("A Game (USA)"), None);
+        assert_eq!(title_console("A Game"), None);
+        let entry = serde_json::json!({"origin": "pc", "about": {"platforms": ["pc"]}});
+        assert!(accepted_consoles(&entry).is_empty());
+    }
+
+    #[test]
+    fn a_genesis_recomp_rejects_other_consoles_copies() {
+        // The converted catalog shape: `origin` and `about.platforms` carry the same code.
+        let entry = serde_json::json!({
+            "name": "Gunstars", "game": "Gunstar Heroes", "origin": "genesis",
+            "about": {"platforms": ["genesis"]}
+        });
+        let accepted = accepted_consoles(&entry);
+        assert_eq!(accepted, vec!["genesis"]);
+        assert!(!console_allowed(&accepted, "Gunstar Heroes (PS3)"));
+        assert!(!console_allowed(&accepted, "Gunstar Heroes (Xbox 360)"));
+        assert!(!console_allowed(&accepted, "Gunstar Heroes (PS2)"));
+        assert!(console_allowed(&accepted, "Gunstar Heroes (Genesis)"));
+        assert!(console_allowed(&accepted, "Gunstar Heroes (Mega Drive)"));
+        // No suffix, or a tag that is not a console, still says nothing: allowed.
+        assert!(console_allowed(&accepted, "Gunstar Heroes"));
+        assert!(console_allowed(&accepted, "Gunstar Heroes (PC)"));
+    }
+
+    #[test]
+    fn a_ps2_recomp_rejects_a_genesis_copy() {
+        let entry = serde_json::json!({"origin": "ps2", "about": {"platforms": ["genesis"]}});
+        let accepted = accepted_consoles(&entry);
+        assert_eq!(accepted, vec!["ps2"]);
+        assert!(!console_allowed(&accepted, "Some Game (Genesis)"));
+        assert!(console_allowed(&accepted, "Some Game (PS2)"));
+    }
+
+    #[test]
+    fn a_converted_genesis_entry_is_recognised_through_the_platforms_fallback() {
+        let origin_known = serde_json::json!({"origin": "genesis", "about": {"platforms": ["genesis", "ps3"]}});
+        assert_eq!(accepted_consoles(&origin_known), vec!["genesis"]);
+        let no_origin = serde_json::json!({"about": {"platforms": ["genesis"]}});
+        assert_eq!(accepted_consoles(&no_origin), vec!["genesis"]);
+        let unknown_origin = serde_json::json!({"origin": "some-unknown-console", "about": {"platforms": ["Mega Drive"]}});
+        assert_eq!(accepted_consoles(&unknown_origin), vec!["genesis"]);
     }
 }
