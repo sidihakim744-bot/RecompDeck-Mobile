@@ -1656,7 +1656,16 @@
       }
       return parts.filter(Boolean).join(' · ');
     };
-    const row = (r, i) => `<button type="button" class="ph-step ph-press" data-act="dl-pick" data-id="${esc(recompId)}" data-copy="${esc(r.x.id)}">${ic('file', 's')}<span class="ph-col ph-grow" style="gap:2px;min-width:0"><b dir="auto">${esc(r.x.name)}</b><small class="ph-mut">${esc(lineOf(r))}</small></span>${i === 0 && r.best && r.best.recommended ? `<span class="ph-tag">${esc(t('Recommended'))}</span>` : ''}</button>`;
+    // The copy's console, as the core read it from the copy's title (`console`, canonical or
+    // null): the core's filter already keeps another console's copies out, this only says
+    // which console the kept ones are. No console read: no badge.
+    const consoleTag = (r) => {
+      const c = r.x && r.x.console;
+      if (!c) return '';
+      const name = typeof originName === 'function' ? originName(c) : c;
+      return name ? `<span class="ph-tag">${esc(name)}</span>` : '';
+    };
+    const row = (r, i) => `<button type="button" class="ph-step ph-press" data-act="dl-pick" data-id="${esc(recompId)}" data-copy="${esc(r.x.id)}">${ic('file', 's')}<span class="ph-col ph-grow" style="gap:2px;min-width:0"><b dir="auto">${esc(r.x.name)}</b><small class="ph-mut">${esc(lineOf(r))}</small></span>${consoleTag(r)}${i === 0 && r.best && r.best.recommended ? `<span class="ph-tag">${esc(t('Recommended'))}</span>` : ''}</button>`;
     const solo = `<button type="button" class="ph-step ph-press" data-act="dl-solo" data-id="${esc(recompId)}">${ic('downloads', 's')}<b>${esc(t('Without the Original Game'))}</b></button>`;
     const cancel = `<button type="button" class="ph-btn sec wide ph-press" data-close="1" style="margin-top:10px">${esc(t('Cancel'))}</button>`;
     paint(el.sheet, '<div class="ph-grab"></div>' + `<p class="ph-eyebrow">${esc(t('Original game available'))}</p>` + sheetHead(a) + rows.map(row).join('') + solo + cancel);

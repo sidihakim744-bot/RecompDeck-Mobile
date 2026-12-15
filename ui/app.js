@@ -8785,7 +8785,12 @@ async function offerDownloadedCopy(id, input, ns) {
 function srcNoteHtml(id, choices) {
   const best = choices[0];
   const more = choices.length > 1 ? ` <span class="src-more">+${choices.length - 1}</span>` : '';
-  return `<div class="src-note"><span class="src-ic" aria-hidden="true">${DISC_S}</span><span class="src-tx">${esc(t('Original game available'))}${more} <b>${esc(best.name)}</b></span></div>`;
+  // On the phone the note also carries the best copy's console (the core's `console` on a
+  // candidate), so the player sees which console the copy found is for, not only its name.
+  const onPhone = typeof document !== 'undefined' && document.body && document.body.classList && document.body.classList.contains('phone-on');
+  const con = onPhone && best.console ? (typeof originName === 'function' ? originName(best.console) : best.console) : '';
+  const conTag = con ? ` <span class="ph-tag">${esc(con)}</span>` : '';
+  return `<div class="src-note"><span class="src-ic" aria-hidden="true">${DISC_S}</span><span class="src-tx">${esc(t('Original game available'))}${more} <b>${esc(best.name)}</b>${conTag}</span></div>`;
 }
 async function paintSrcBadge(id) {
   const a = byId(id);

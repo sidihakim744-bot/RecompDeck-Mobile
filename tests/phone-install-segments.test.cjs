@@ -354,3 +354,25 @@ test('the source note has no button of its own', () => {
   assert.match(html, /\+1/);
   assert.doesNotMatch(html, /<button/);
 });
+
+test("on the phone the source note carries the best copy's console badge", () => {
+  const c = vm.createContext({
+    t: (s) => s, esc, DISC_S: '',
+    originName: (code) => ({ genesis: 'Genesis' })[code] || code,
+    document: { body: { classList: { contains: (k) => k === 'phone-on' } } },
+  });
+  vm.runInContext(topFn('srcNoteHtml'), c);
+  const html = c.srcNoteHtml('recomp1', [{ name: 'Gunstar Heroes', console: 'genesis' }]);
+  assert.match(html, /<span class="ph-tag">Genesis<\/span>/);
+});
+
+test('the source note shows no console badge off the phone or without a console', () => {
+  const c = vm.createContext({
+    t: (s) => s, esc, DISC_S: '',
+    originName: (code) => code,
+    document: { body: { classList: { contains: () => false } } },
+  });
+  vm.runInContext(topFn('srcNoteHtml'), c);
+  assert.doesNotMatch(c.srcNoteHtml('recomp1', [{ name: 'Gunstar Heroes', console: 'genesis' }]), /ph-tag/);
+  assert.doesNotMatch(c.srcNoteHtml('recomp1', [{ name: 'Gunstar Heroes', console: null }]), /ph-tag/);
+});

@@ -39,6 +39,7 @@ function sheetContext(over = {}) {
     fmtB: (n) => String(n),
     ic: (n) => `IC:${n}`,
     appOf: (id) => APPS[id] || null,
+    ...(over.originName === null ? {} : { originName: over.originName || ((code) => ({ genesis: 'Genesis', ps2: 'PlayStation 2' })[code] || code) }),
     parentId: (id) => id,
     sheetHead: (a) => `HEAD ${a.name}`,
     sheet: (html) => { P.sheet = true; calls.sheets.push(html); },
@@ -76,6 +77,28 @@ test('the sheet shows each copy with the core facts, the recommended mark, Witho
   assert.deepEqual(calls.source, []);
   assert.deepEqual(calls.install, []);
   assert.equal(S.twinChain, undefined);
+});
+
+test('each copy shows its console badge, and a copy with no console read shows none', async () => {
+  const { c, calls } = sheetContext({
+    candidates: async () => [
+      { id: 'src1', name: 'Gunstar Heroes', source: 'One', score: 100, console: 'genesis' },
+      { id: 'src2', name: 'Gunstar Heroes (PS2)', source: 'Two', score: 80, console: null },
+    ],
+  });
+  await c.phoneDownloadGame('recomp1');
+  const html = calls.painted.join('\n');
+  assert.equal(html.split('<span class="ph-tag">Genesis</span>').length - 1, 1);
+  assert.doesNotMatch(html, /ph-tag">PlayStation 2/);
+});
+
+test('without originName the badge falls back to the canonical console code', async () => {
+  const { c, calls } = sheetContext({
+    originName: null,
+    candidates: async () => [{ id: 'src1', name: 'Gunstar Heroes', source: 'One', score: 100, console: 'genesis' }],
+  });
+  await c.phoneDownloadGame('recomp1');
+  assert.match(calls.painted.join('\n'), /<span class="ph-tag">genesis<\/span>/);
 });
 
 test('closing the sheet while the copies load starts nothing', async () => {
