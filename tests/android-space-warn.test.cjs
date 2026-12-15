@@ -93,11 +93,11 @@ test('the warning reads the free space of the folder picked for this install', (
 function loadStart(S, a, choice, calls) {
   const src = `${parseSizeLine}\n${lackSrc}\n${dlSrc}\n${startSrc}\nreturn startInstall;`;
   const make = new Function('S', 't', 'tf', 'esc', 'fmtB', 'byId', 'subOf', 'parentId', 'gamesOf', 'confirmPack',
-    'hasGames', 'badVersion', 'pcLacks', 'loadLibs', 'ask', 'invoke', 'render', 'dlArgs', 'offerSourceTwin', 'fail', 'window', src);
+    'hasGames', 'badVersion', 'pcLacks', 'loadLibs', 'ask', 'invoke', 'render', 'dlArgs', 'fail', 'window', src);
   return make(S, t, tf, (x) => String(x == null ? '' : x), fmtB, () => a, () => null, (x) => x, () => [], async () => true,
     () => false, () => null, () => [], async () => { calls.loaded = (calls.loaded || 0) + 1; },
     async (title, html, buttons) => { calls.ask = { title, html, buttons }; return choice; },
-    async (name, args) => { calls.invoke.push([name, args]); }, () => {}, () => {}, async () => { calls.offered = (calls.offered || 0) + 1; return false; }, () => {}, {});
+    async (name, args) => { calls.invoke.push([name, args]); }, () => {}, () => {}, () => {}, {});
 }
 
 const startS = (libs) => ({
@@ -121,8 +121,8 @@ test('Install Anyway at the free-space ask goes ahead', async () => {
   const startInstall = loadStart(S, { id: 'g', android_size: '2 GB' }, 'go', calls);
   await startInstall('g');
   assert.deepEqual(calls.invoke, [['install', { id: 'g', dir: null, tag: null }]]);
-  // The install launched, and the original-game offer that follows a first install was made.
-  assert.equal(calls.offered, 1);
+  // The install launched. No original-game offer follows it any more: that choice is made
+  // before, on the game page (the Download button's chain), never after the fact here.
 });
 
 test('unknown size installs without asking, and a waived install is not asked again', async () => {
@@ -132,7 +132,6 @@ test('unknown size installs without asking, and a waived install is not asked ag
   await startInstall('g');
   assert.equal(calls.ask, undefined);
   assert.equal(calls.invoke.length, 1);
-  assert.equal(calls.offered, 1);
   // anyway: Android's permission gate resumes the install this way, so no second ask.
   // (Its own S: the first install above is still in jobs, so this one would wait in line.)
   const calls2 = { invoke: [] };

@@ -59,6 +59,8 @@ function pageContext(extra = {}) {
     pcWhere: () => '',
     segBarHTML: () => 'SEGBAR',
     srcTwinId: () => '',
+    speakIdOf: (id) => id,
+    srcTwinsKnown: () => [],
   }, extra));
   vm.runInContext(slice('  function ctaHTML(a)', '  // Where a rectangle sits'), c);
   return c;
@@ -186,4 +188,161 @@ test('starting a source game on its own records no link', async () => {
   const { c } = installContext();
   await c.startSourceInstall('src-1');
   assert.equal(c.S.twinOf, undefined);
+});
+
+// The Download chain (opts.chain): the original game downloads first, so its segment comes
+// first and the recomp's is at 0 — not done, as it reads outside a chain. Ported from the
+// PC launcher's install-segments tests, over the same installSegments on the phone.
+test('in a chain, the downloading original game is first and the recomp is at 0, not done', () => {
+  const segs = segContext().installSegments(null, { phase: 'download', done: 1, total: 4 }, { chain: true });
+  assert.deepEqual(keysOf(segs), ['original', 'recomp', 'unpack']);
+  assert.deepEqual(pctsOf(segs), [25, 0, 0]);
+  assert.equal(segs[0].done, false);
+  assert.equal(segs[1].done, false);
+  assert.equal(segs[1].indet, true);
+});
+
+test('in a chain between the copy and the recomp, the original is done and the recomp has not started', () => {
+  const segs = segContext().installSegments(null, null, { chain: true, originalDone: true });
+  assert.deepEqual(keysOf(segs), ['original', 'recomp', 'unpack']);
+  assert.deepEqual(pctsOf(segs), [100, 0, 0]);
+});
+
+test('in a chain, both jobs keep the original first', () => {
+  const segs = segContext().installSegments(
+    { phase: 'download', done: 50, total: 100 },
+    { phase: 'download', done: 100, total: 100 },
+    { chain: true });
+  assert.deepEqual(keysOf(segs), ['original', 'recomp', 'unpack']);
+  assert.deepEqual(pctsOf(segs), [100, 50, 0]);
+});
+
+test('without opts.chain the old order is unchanged, even when a chain is reported done', () => {
+  const segs = segContext().installSegments(null, { phase: 'download', done: 1, total: 4 }, { originalDone: true });
+  assert.deepEqual(keysOf(segs), ['recomp', 'original', 'unpack']);
+  assert.deepEqual(pctsOf(segs), [100, 25, 100]);
+});
+
+// segChainOpts (app.js): the chain while it runs, then read back from the pair itself.
+function chainOptsContext(S) {
+  const c = vm.createContext({ S });
+  vm.runInContext(topConst('srcTwinId') + '\n' + topFn('segChainOpts'), c);
+  return c;
+}
+
+test('segChainOpts follows an active chain, done only once the copy is', () => {
+  const c = chainOptsContext({ twinChain: { recomp1: { sourceId: 'src1' } }, library: {}, twinOf: {} });
+  assert.deepEqual(plain(c.segChainOpts('recomp1')), { chain: true, originalDone: false });
+  c.S.twinChain.recomp1.copyDone = true;
+  assert.deepEqual(plain(c.segChainOpts('recomp1')), { chain: true, originalDone: true });
+});
+
+test('segChainOpts reads the chain back once the copy is in and the recomp is not', () => {
+  const c = chainOptsContext({ library: { src1: {} }, twinOf: { src1: 'recomp1' } });
+  assert.deepEqual(plain(c.segChainOpts('recomp1')), { chain: true, originalDone: true });
+  c.S.library.recomp1 = {};
+  assert.equal(c.segChainOpts('recomp1'), null);
+});
+
+test('segChainOpts is null with no chain, so the usual order stays', () => {
+  const c = chainOptsContext({ library: {}, twinOf: {} });
+  assert.equal(c.segChainOpts('recomp1'), null);
+});
+
+// The phone's segmented bar in a chain: segBarHTML passes segChainOpts through, so the bar
+// reads Original | Recomp | Unpack and ticks follow the copy's job (data-twin).
+function phoneSegContext(S, jobs) {
+  const c = vm.createContext({
+    S,
+    t: (s) => s,
+    esc,
+    jobOf: (id) => jobs[id] || null,
+    installSegments: segContext().installSegments,
+  });
+  vm.runInContext(slice('  const srcTwinId', '  function dlRow('), c);
+  vm.runInContext(topFn('segChainOpts'), c);
+  return c;
+}
+
+test("the phone's bar in a chain puts the original first with the recomp at 0, ticking on the copy", () => {
+  const S = { twinOf: { src1: 'recomp1' }, twinChain: { recomp1: { sourceId: 'src1' } }, library: {}, jobs: {}, paused: {} };
+  const c = phoneSegContext(S, { src1: { phase: 'download', done: 1, total: 4 } });
+  const html = c.segBarHTML('recomp1');
+  assert.match(html, /data-twin="src1"/);
+  assert.match(html, /aria-label="Original Game 25% · Recomp 0% · Unpack &amp; Set Up 0%"/);
+});
+
+test("the phone's bar outside a chain keeps recomp first and done beside its copy", () => {
+  const S = { twinOf: { src1: 'recomp1' }, library: {}, jobs: {}, paused: {} };
+  const c = phoneSegContext(S, { src1: { phase: 'download', done: 1, total: 4 } });
+  const html = c.segBarHTML('recomp1');
+  assert.match(html, /aria-label="Recomp 100% · Original Game 25% · Unpack &amp; Set Up 100%"/);
+});
+
+// The phone game page's main button: Download only when a search has already found a copy
+// (SRC_TWIN via srcTwinsKnown) and the game is saved — the desktop rule. Otherwise Install.
+test('the phone main button is Download (dl-game) when copies are known and the game is saved', () => {
+  const c = pageContext({ srcTwinsKnown: () => [{ id: 'src1' }], isSaved: () => true, sizeOf: () => '1 GB' });
+  const html = c.ctaHTML({ id: 'game-1', name: 'Some Game' });
+  assert.match(html, /data-act="dl-game" data-id="game-1"/);
+  assert.match(html, /Download · 1 GB/);
+});
+
+test('without known copies the phone main button stays Install', () => {
+  const c = pageContext({ srcTwinsKnown: () => [], isSaved: () => true });
+  const html = c.ctaHTML({ id: 'game-1', name: 'Some Game' });
+  assert.match(html, /data-act="install" data-id="game-1"/);
+  assert.match(html, /Install/);
+  assert.doesNotMatch(html, /dl-game/);
+});
+
+test('an unsaved game keeps Install even with copies known, as on the desktop', () => {
+  const c = pageContext({ srcTwinsKnown: () => [{ id: 'src1' }], isSaved: () => false });
+  const html = c.ctaHTML({ id: 'game-1', name: 'Some Game' });
+  assert.match(html, /data-act="install" data-id="game-1"/);
+  assert.doesNotMatch(html, /dl-game/);
+});
+
+test('a source game keeps its direct Install on the phone too', () => {
+  const c = pageContext({ srcTwinsKnown: () => [{ id: 'src1' }], isSaved: () => true });
+  const html = c.ctaHTML({ id: 'game-1', name: 'Some Game', source: true });
+  assert.match(html, /data-act="install" data-id="game-1"/);
+  assert.doesNotMatch(html, /dl-game/);
+});
+
+// While the chain's copy downloads, the page's bar, words, ring and Cancel follow the copy.
+test("in a chain, the phone page's cancel and ring follow the copy's job", () => {
+  const c = pageContext({
+    stateOf: () => 'busy',
+    speakIdOf: () => 'src1',
+    jobOf: (id) => (id === 'src1' ? { phase: 'download', done: 1, total: 4 } : null),
+    jobText: (id) => `text of ${id}`,
+    ring: (id) => `RING ${id}`,
+  });
+  const html = c.ctaHTML({ id: 'recomp1', name: 'Some Game' });
+  assert.match(html, /data-act="cancel" data-id="src1"/);
+  assert.match(html, /data-pt="src1"/);
+  assert.match(html, /RING src1/);
+  assert.match(html, /text of src1/);
+  assert.doesNotMatch(html, /data-act="cancel" data-id="recomp1"/);
+});
+
+test("in a chain, the phone page's resume follows the paused copy", () => {
+  const c = pageContext({
+    stateOf: () => 'paused',
+    speakIdOf: () => 'src1',
+  });
+  const html = c.ctaHTML({ id: 'recomp1', name: 'Some Game' });
+  assert.match(html, /data-act="resume" data-id="src1"/);
+  assert.match(html, /data-act="cancel" data-id="src1"/);
+});
+
+// The source note is a line of information only: no button (the main button is Download now).
+test('the source note has no button of its own', () => {
+  const c = vm.createContext({ t: (s) => s, esc, DISC_S: '' });
+  vm.runInContext(topFn('srcNoteHtml'), c);
+  const html = c.srcNoteHtml('recomp1', [{ name: 'X Game' }, { name: 'Y Game' }]);
+  assert.match(html, /Original game available/);
+  assert.match(html, /\+1/);
+  assert.doesNotMatch(html, /<button/);
 });

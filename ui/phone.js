@@ -288,6 +288,9 @@
   const stateOf = (a) => status(a);
   const isBusy = (a) => stateOf(a) === 'busy';
   const jobOf = (id) => S.jobs[id] || (S.paused || {})[id];
+  // In a Download chain (app.js downloadGame) the original game's job is the one speaking for
+  // this recomp until the recomp's own install starts: its buttons follow that job.
+  const speakIdOf = (id) => (S.twinChain || {})[typeof parentId === 'function' ? parentId(id) : id] && typeof segSpeakId === 'function' ? segSpeakId(id) : id;
   // The consoles that have games here, the fullest first: [{ k, name, list }].
   function consoles(list = pool()) {
     const by = new Map();
@@ -343,9 +346,11 @@
   // Open starts the game, and a download shows its ring (a tap cancels it).
   function getBtn(a) {
     const id = esc(a.id);
+    // In a Download chain the ring and its tap follow the original game's job (see speakIdOf).
+    const speak = esc(speakIdOf(a.id));
     switch (stateOf(a)) {
-      case 'busy': return `<button type="button" class="ph-gb" data-act="cancel" data-id="${id}" aria-label="${esc(t('Cancel'))}"><span class="ph-ringbox">${ring(a.id, 26)}</span></button>`;
-      case 'paused': return `<button type="button" class="ph-gb op ph-press" data-act="resume" data-id="${id}">${esc(t('Resume'))}</button>`;
+      case 'busy': return `<button type="button" class="ph-gb" data-act="cancel" data-id="${speak}" aria-label="${esc(t('Cancel'))}"><span class="ph-ringbox">${ring(speakIdOf(a.id), 26)}</span></button>`;
+      case 'paused': return `<button type="button" class="ph-gb op ph-press" data-act="resume" data-id="${speak}">${esc(t('Resume'))}</button>`;
       case 'update': return `<button type="button" class="ph-gb op ph-press" data-act="update" data-id="${id}">${esc(t('Update'))}</button>`;
       case 'installed': case 'running': return `<button type="button" class="ph-gb op ph-press" data-act="play" data-id="${id}">${esc(t('Open'))}</button>`;
       case 'get': return `<button type="button" class="ph-gb ph-press" data-act="install" data-id="${id}">${esc(t('Get'))}</button>`;
@@ -521,10 +526,14 @@
   // The words under the bar still say the phase and step; this label is for a screen reader.
   function segBarHTML(recompId) {
     const twinId = srcTwinId(recompId);
-    const segs = installSegments(jobOf(recompId), twinId ? jobOf(twinId) : null);
+    // In a Download chain the parts run Original, Recomp, Unpack (segChainOpts in app.js):
+    // the recomp segment waits at 0 until its own install starts, never reads as done.
+    const opts = typeof segChainOpts === 'function' ? segChainOpts(recompId) : null;
+    const srcId = twinId || (opts && (S.twinChain || {})[recompId] ? S.twinChain[recompId].sourceId : '');
+    const segs = installSegments(jobOf(recompId), srcId ? jobOf(srcId) : null, opts);
     const label = segs.map((s) => `${segWord(s.key)} ${s.pct}%`).join(' · ');
     const inner = segs.map((s) => `<span class="ph-seg${s.done ? ' done' : ''}${s.indet ? ' indet' : ''}" style="flex:${s.weight} 1 0"><i style="width:${s.pct}%"></i></span>`).join('');
-    return `<span class="ph-segbar" data-segbar="${esc(recompId)}" data-twin="${esc(twinId)}" role="img" aria-label="${esc(label)}">${inner}</span>`;
+    return `<span class="ph-segbar" data-segbar="${esc(recompId)}" data-twin="${esc(srcId)}" role="img" aria-label="${esc(label)}">${inner}</span>`;
   }
   function dlRow(a, recompId = a.id, twinId = '') {
     const rj = jobOf(recompId), tj = twinId ? jobOf(twinId) : null;
@@ -1082,16 +1091,25 @@
   // ---------- a game's page ----------
   // The main button for a game: Install, the download's progress, Update, Play.
   function ctaHTML(a) {
-    const id = esc(a.id), st = stateOf(a), j = jobOf(a.id);
+    const id = esc(a.id), st = stateOf(a);
+    // In a Download chain the original game's job speaks here until the recomp's install
+    // starts (see speakIdOf): the bar, its words, the ring and Cancel all follow that job.
+    const speak = speakIdOf(a.id), j = jobOf(speak);
     const more = `<button type="button" class="ph-ibtn solid ph-press" data-menu="${id}" aria-label="${esc(t('More Options'))}">${ic('more')}</button>`;
     const saveBtn = `<button type="button" class="ph-ibtn solid ph-press${isSaved(a.id) ? ' on' : ''}" data-act="save" data-id="${id}" aria-label="${esc(isSaved(a.id) ? t('Saved') : t('Save for Later'))}">${ic('bookmark')}</button>`;
-    if (st === 'busy' && j && j.phase === 'download' && j.total) return `<div class="ph-dl">${segBarHTML(a.id)}<span>${esc(t('Downloading'))}</span><span data-pt="${id}">${esc(jobText(a.id))}</span></div><button type="button" class="ph-rbtn ph-press" data-act="cancel" data-id="${id}" aria-label="${esc(t('Cancel'))}">${ring(a.id, 50)}${ic('x', 's')}</button>`;
-    if (st === 'busy') return `<div class="ph-dl mid">${srcTwinId(a.id) ? segBarHTML(a.id) : ''}<span class="ph-spin"></span><span data-pt="${id}">${esc(jobText(a.id) || t('Getting ready'))}</span></div><button type="button" class="ph-ibtn solid ph-press" data-act="cancel" data-id="${id}" aria-label="${esc(t('Cancel'))}">${ic('x', 's')}</button>`;
-    if (st === 'paused') return `<button type="button" class="ph-btn pri ph-press" data-act="resume" data-id="${id}">${ic('downloads', 's')}${esc(t('Resume'))}</button><button type="button" class="ph-ibtn solid ph-press" data-act="cancel" data-id="${id}" aria-label="${esc(t('Cancel'))}">${ic('x', 's')}</button>`;
+    if (st === 'busy' && j && j.phase === 'download' && j.total) return `<div class="ph-dl">${segBarHTML(a.id)}<span>${esc(t('Downloading'))}</span><span data-pt="${esc(speak)}">${esc(jobText(speak))}</span></div><button type="button" class="ph-rbtn ph-press" data-act="cancel" data-id="${esc(speak)}" aria-label="${esc(t('Cancel'))}">${ring(speak, 50)}${ic('x', 's')}</button>`;
+    if (st === 'busy') return `<div class="ph-dl mid">${srcTwinId(a.id) || (S.twinChain || {})[a.id] ? segBarHTML(a.id) : ''}<span class="ph-spin"></span><span data-pt="${esc(speak)}">${esc(jobText(speak) || t('Getting ready'))}</span></div><button type="button" class="ph-ibtn solid ph-press" data-act="cancel" data-id="${esc(speak)}" aria-label="${esc(t('Cancel'))}">${ic('x', 's')}</button>`;
+    if (st === 'paused') return `<button type="button" class="ph-btn pri ph-press" data-act="resume" data-id="${esc(speak)}">${ic('downloads', 's')}${esc(t('Resume'))}</button><button type="button" class="ph-ibtn solid ph-press" data-act="cancel" data-id="${esc(speak)}" aria-label="${esc(t('Cancel'))}">${ic('x', 's')}</button>`;
     if (st === 'installed' || st === 'running') return `<button type="button" class="ph-btn pri ph-press${P.just === a.id ? ' ph-burst' : ''}" data-act="play" data-id="${id}">${ic('play', 's')}${esc(t('Play'))}</button>${more}`;
     if (st === 'update') return `<button type="button" class="ph-btn pri ph-press" data-act="update" data-id="${id}">${ic('downloads', 's')}${esc(t('Update'))}</button><button type="button" class="ph-btn sec ph-press" data-act="play" data-id="${id}">${ic('play', 's')}${esc(t('Play'))}</button>`;
     if (st === 'uninstalling') return `<div class="ph-dl mid"><span class="ph-spin"></span><span>${esc(t('Uninstalling…'))}</span></div>`;
     if (st === 'soon') return `<button type="button" class="ph-btn pri" disabled>${esc(t('Coming Soon'))}</button>${saveBtn}`;
+    // One main button, as on the desktop page: a saved recomp with a copy of its original
+    // game already found in the player's sources (SRC_TWIN, filled by paintSrcBadge) says
+    // Download and opens the copies sheet (phoneDownloadGame); until a search has found
+    // one, and everywhere else, Install keeps its direct road. Lists' Get never changes.
+    const twins = !a.source && ((S.settings || {}).ui || {}).auto_game_dl !== false && typeof srcTwinsKnown === 'function' ? srcTwinsKnown(a.id) : [];
+    if (st === 'get' && twins.length && isSaved(a.id)) return `<button type="button" class="ph-btn pri ph-press" data-act="dl-game" data-id="${id}">${ic('downloads', 's')}${esc([t('Download'), sizeOf(a)].filter(Boolean).join(' · '))}</button>${saveBtn}`;
     if (st === 'get') return `<button type="button" class="ph-btn pri ph-press" data-act="install" data-id="${id}">${ic('downloads', 's')}${esc([t('Install'), sizeOf(a)].filter(Boolean).join(' · '))}</button>${saveBtn}`;
     if (a.pc_only) return `<div class="ph-onpc">${ic('tv', 's')}<span class="ph-col"><b>${esc(t('Plays on PC'))}</b><small>${esc(pcWhere(a))}</small></span></div>${saveBtn}`;
     return `<button type="button" class="ph-btn pri" disabled>${esc(tf('No {os} version yet', { os: OS_NAME[S.os] || 'Android' }))}</button>`;
@@ -1563,6 +1581,8 @@
     P.sheet = false;
     P.asking = false;
     P.easy = '';
+    P.dlGame = '';
+    P.dlRows = null;
     P.rv = P.rvAll = null;
     el.sheet.classList.remove('on', 'drag', 'ph-rvsheet');
     if (bp && !bp.busy) bpLight(false);
@@ -1585,6 +1605,72 @@
     if (a.repo && !a.local) rows.push(item('globe', t('Open the Project Page'), `data-act="project" data-id="${eid}"`));
     if (S.library[a.id] && st !== 'busy' && st !== 'uninstalling') rows.push(item('trash', ownApp(a.id) ? t('Remove From Library') : t('Uninstall'), `data-act="uninstall" data-id="${eid}"`, 'red'));
     sheet(sheetHead(a) + rows.join(''));
+  }
+  // The Download button's copies, as a sheet: the desktop chooser's window (downloadGame in
+  // app.js) over the phone, which its modal would sit under unseen. The same core facts per
+  // copy (source_options, the core's recommended download through pickSourceOption — no
+  // "fastest" worked out here), one tap to confirm that copy, then the chain in app.js runs
+  // (copy first, recomp after it is verified or confirmed). "Without the Original Game" is
+  // the recomp alone; closing the sheet — scrim, swipe or Cancel — starts nothing.
+  async function phoneDownloadGame(id) {
+    const a = appOf(id);
+    if (!a || a.source) return startInstall(id);
+    const recompId = typeof parentId === 'function' ? parentId(id) : id;
+    if (S.library[recompId] || (S.twinChain || {})[recompId]) return;
+    if (((S.settings || {}).ui || {}).auto_game_dl === false) return startInstall(recompId);
+    if (typeof sourceCandidates !== 'function') return startInstall(recompId);
+    P.dlGame = recompId;
+    sheet(`<p class="ph-eyebrow">${esc(t('Original game available'))}</p>${sheetHead(a)}<div class="ph-row" style="gap:12px;padding:20px 0"><span class="ph-spin"></span><span class="ph-mut">${esc(t('Loading…'))}</span></div>`);
+    const choices = await sourceCandidates(recompId);
+    if (P.dlGame !== recompId || !P.sheet) return;
+    if (!choices.length) { closeSheet(); return startInstall(recompId); }
+    const rows = await Promise.all(choices.map(async (x) => {
+      let opts = null;
+      try { opts = await invoke('source_options', { id: x.id }); } catch (e) { opts = null; }
+      const list = Array.isArray(opts) ? opts : [];
+      return { x, opts: list, failed: opts === null, best: typeof pickSourceOption === 'function' ? pickSourceOption(list) : (list[0] || null) };
+    }));
+    if (P.dlGame !== recompId || !P.sheet) return;
+    if (rows.every((r) => r.failed)) {
+      closeSheet();
+      toast(tf('Those copies are no longer in your sources. Installing {name} alone.', { name: a.name }), true);
+      return startInstall(recompId);
+    }
+    P.dlRows = rows;
+    const lineOf = (r) => {
+      const x = r.x, best = r.best, parts = [];
+      if (x.source) parts.push(x.source);
+      parts.push(`${x.score || 0}/100`);
+      if (x.query && x.query !== x.name) parts.push(x.query);
+      if (best) {
+        const sites = typeof best.sites === 'number' && Number.isFinite(best.sites) ? best.sites : (best.hosts || []).length;
+        if (sites) parts.push(tf('{n} sites', { n: sites }));
+        const hosts = (best.hosts || []).map((h) => h && h.host).filter(Boolean);
+        if (hosts.length) parts.push(hosts.join(' · '));
+        const size = best.fileSize || (best.sizeBytes ? fmtB(best.sizeBytes) : '');
+        if (size) parts.push(size);
+        if (best.needsDebrid === true || x.needsDebrid === true) parts.push(t('Needs Debrid'));
+      }
+      return parts.filter(Boolean).join(' · ');
+    };
+    const row = (r, i) => `<button type="button" class="ph-step ph-press" data-act="dl-pick" data-id="${esc(recompId)}" data-copy="${esc(r.x.id)}">${ic('file', 's')}<span class="ph-col ph-grow" style="gap:2px;min-width:0"><b dir="auto">${esc(r.x.name)}</b><small class="ph-mut">${esc(lineOf(r))}</small></span>${i === 0 && r.best && r.best.recommended ? `<span class="ph-tag">${esc(t('Recommended'))}</span>` : ''}</button>`;
+    const solo = `<button type="button" class="ph-step ph-press" data-act="dl-solo" data-id="${esc(recompId)}">${ic('downloads', 's')}<b>${esc(t('Without the Original Game'))}</b></button>`;
+    const cancel = `<button type="button" class="ph-btn sec wide ph-press" data-close="1" style="margin-top:10px">${esc(t('Cancel'))}</button>`;
+    paint(el.sheet, '<div class="ph-grab"></div>' + `<p class="ph-eyebrow">${esc(t('Original game available'))}</p>` + sheetHead(a) + rows.map(row).join('') + solo + cancel);
+  }
+  // A copy tapped in the sheet: that tap is the confirmation (every candidate is confirmed,
+  // even a perfect score). The chain starts here and in app.js only: the copy downloads
+  // first, and the recomp starts from its end (chainOnCopyEnd), never from this tap.
+  async function dlPick(b) {
+    const recompId = b.dataset.id, copyId = b.dataset.copy;
+    const row = (P.dlRows || []).find((r) => r.x && r.x.id === copyId);
+    closeSheet();
+    if (!row || !row.best) return toast(t('That game has no download left.'), true);
+    (S.twinChain = S.twinChain || {})[recompId] = { sourceId: copyId };
+    await startSourceInstall(copyId, recompId);
+    const started = S.jobs[copyId] || (S.paused || {})[copyId] || (S.dlQ || []).some((q) => q.id === copyId);
+    if (!started && S.twinChain) delete S.twinChain[recompId];
+    return soon();
   }
   // The README, asked for as the game's page opens (the launcher keeps a copy for a day).
   function loadReadme(a) {
@@ -2566,6 +2652,9 @@
       case 'search-close': return closeSearch();
       case 'search-cons': closeSearch(); return openSub({ t: 'cons', pc: false });
       case 'install': buzz(); await startInstall(id); return refresh();
+      case 'dl-game': buzz(); return phoneDownloadGame(id);
+      case 'dl-pick': buzz(); return dlPick(b);
+      case 'dl-solo': buzz(); closeSheet(); await startInstall(id); return refresh();
       case 'update': buzz(); await updateGame(id); return refresh();
       case 'update-all': buzz(); for (const a of updatesList()) await updateGame(a.id); return refresh();
       case 'play': buzz('ok'); return playGame(id);
@@ -4294,7 +4383,11 @@
     if (!P.on || !p) return;
     const same = phases[p.id] === p.phase;
     phases[p.id] = p.phase;
-    if (p.phase === 'done') {
+    // A copy ending a Download chain is not this game's own end: app.js's handler (registered
+    // before this one) moves the chain on and suppresses its notification, and here it gets
+    // neither the burst nor an Easy Setup sheet of its own — the recomp's end does both.
+    const chained = typeof twinChainRecomp === 'function' ? twinChainRecomp(p.id) : '';
+    if (p.phase === 'done' && !chained) {
       P.just = p.id; buzz('ok'); setTimeout(() => { P.just = ''; }, 2000);
       // The library isn't read again yet: a game missing from it was installed for the first time.
       if (!S.library[p.id] && !P.sheet) easySheet(p.id);

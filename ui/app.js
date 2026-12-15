@@ -8824,6 +8824,9 @@ async function paintSrcBadge(id) {
     const acts = document.querySelector('.gp-acts'), ga = byId(id);
     if (acts && ga) morph(acts, actions(ga, 'big', { want: true }));
   }
+  // The phone game's page has no .gp-acts: its main button is redrawn by phone.js's refresh
+  // (ctaHTML reads the same SRC_TWIN cache), so say the search has answered there too.
+  if (typeof window !== 'undefined' && typeof window.phoneRefresh === 'function') window.phoneRefresh();
 }
 
 // Source games whose titles resemble this recomp's original game, best first. Scoring comes from

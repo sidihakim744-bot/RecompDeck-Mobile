@@ -111,3 +111,46 @@ test('the segment badge is the shown list, and Updates still counts its own list
   assert.match(view, /ups = updatesList\(\)\.length/);
   assert.doesNotMatch(view, /uniq\(\[\.\.\.Object\.keys\(S\.jobs\)/);
 });
+
+// The Download chain on the phone: the recomp has no job yet, the copy does — held in the
+// line or moving — and the two are still one grouped line anchored on the recomp, its
+// cancel acting on the copy's job.
+test('in a chain, a held copy groups with its recomp as one line before the recomp starts', () => {
+  const S = {
+    jobs: { srcgame: { phase: 'queued', held: true } },
+    twinOf: TWIN,
+    twinChain: { lostodyssey: { sourceId: 'srcgame' } },
+    dlQ: [{ id: 'srcgame' }],
+    updQ: [],
+  };
+  const c = dlContext(S, APPS);
+  assert.equal(c.downloadList().length, 1);
+  assert.match(c.paneDownloads(), /data-key="d:lostodyssey"/);
+  assert.match(c.paneDownloads(), /data-act="cancel" data-id="srcgame"/);
+});
+
+test("in a chain, the grouped line's words follow the copy's job", () => {
+  const S = {
+    jobs: { srcgame: { phase: 'download', done: 1, total: 4 } },
+    twinOf: TWIN,
+    twinChain: { lostodyssey: { sourceId: 'srcgame' } },
+  };
+  const c = vm.createContext({
+    S,
+    t: (s) => s,
+    esc: (x) => String(x ?? ''),
+    uniq: (a) => [...new Set(a.filter(Boolean))],
+    jobOf: (id) => S.jobs[id] || (S.paused || {})[id],
+    appOf: (id) => APPS[id] || null,
+    installSegments: () => [],
+    coverBox: () => '',
+    ring: () => '',
+    jobText: (id) => (S.jobs[id] ? `text of ${id}` : ''),
+    ic: () => '',
+    empty: (icon, html) => `EMPTY ${html}`,
+  });
+  vm.runInContext(slice('  const srcTwinId', '  function updatesList()'), c);
+  const html = c.paneDownloads();
+  assert.match(html, /text of srcgame/);
+  assert.doesNotMatch(html, /text of lostodyssey/);
+});
