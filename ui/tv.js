@@ -583,6 +583,8 @@
   // `want`: the game's page, where Save (Coming Soon) and Add to Library carry how many want it (wantTag in app.js).
   function mainButton(a, key, want = false) {
     const st = status(a), id = a.id;
+    // In the Download chain the speaking job is the original game's (see status in app.js).
+    const speak = (S.twinChain || {})[parentId(id)] && typeof segSpeakId === 'function' ? segSpeakId(id) : id;
     const wants = () => (want && !a.custom ? wantTag(wantCount(id)) : '');
     // A release that carries several games: each is set up and played from its own page, so the
     // release's main button goes to them (the row below). An update stays the release's own.
@@ -598,13 +600,20 @@
         if (sj) return btn(key, 'setup-reopen', esc(setupLine(sj)), { cls: 'main', id, g: 'a' });
         return `<button type="button" class="tv-btn" data-f data-key="${key}" disabled><span>${esc(t('Its setup is open'))}</span></button>`;
       }
-      case 'busy': return `<button type="button" class="tv-btn wide" data-f data-key="${key}" data-tvact="cancel" data-id="${esc(id)}">${glyph('a', 'tv-keyg')}${progress(id)}</button>`;
-      case 'paused': return btn(key, 'dl-resume', esc(t('Resume')), { cls: 'main', id, g: 'a' });
+      case 'busy': return `<button type="button" class="tv-btn wide" data-f data-key="${key}" data-tvact="cancel" data-id="${esc(speak)}">${glyph('a', 'tv-keyg')}${progress(id)}</button>`;
+      case 'paused': return btn(key, 'dl-resume', esc(t('Resume')), { cls: 'main', id: speak, g: 'a' });
       case 'update': return btn(key, 'install', esc(t('Update now')), { cls: 'main', id, g: 'a' });
       case 'installed': { return easyNotReady(id) ? btn(key, 'setup', esc(t('Easy Setup')), { cls: 'main easy', id, g: 'a' }) : btn(key, 'play', esc(isServer(byId(id) || { id }) ? t('Start Server') : t('Play')), { cls: 'main', id, g: 'a' }); }
       case 'soon': return a.custom ? `<button type="button" class="tv-btn" data-f data-key="${key}" disabled><span>${esc(t('Coming soon'))}</span></button>` : isSaved(id) ? btn(key, 'unsave', esc(t('Saved')) + wants(), { cls: 'save-on', id, icon: 'heartOn' }) : btn(key, 'addlib', esc(t('Save')) + wants(), { cls: 'main', id, icon: 'heart' });
       case 'nobuild': return `<button type="button" class="tv-btn" data-f data-key="${key}" disabled><span>${esc(tf('No {os} version yet', { os: OS_NAME[S.os] }))}</span></button>`;
-      default: return isSaved(id) ? btn(key, 'install', esc(turnkey(a) ? t('Easy Setup') : t('Install')), { cls: turnkey(a) ? 'main easy' : 'main', id, g: 'a' }) : btn(key, 'addlib', esc(t('Add to Library')) + wants(), { cls: 'main', id, g: 'a' });
+      // On the game's page, a copy of its original game in the sources makes this Download,
+      // as on desktop (downloadGame in app.js; its chooser is a sheet here through ask()).
+      // Home's hero button and every other road keep Install.
+      default: {
+        const twins = want && !a.source && ((S.settings || {}).ui || {}).auto_game_dl !== false && typeof srcTwinsKnown === 'function' ? srcTwinsKnown(id) : [];
+        return isSaved(id) && twins.length ? btn(key, 'dlgame', esc(t('Download')) + (a.size ? ` · ${esc(a.size)}` : ''), { cls: 'main', id, g: 'a' })
+          : isSaved(id) ? btn(key, 'install', esc(turnkey(a) ? t('Easy Setup') : t('Install')), { cls: turnkey(a) ? 'main easy' : 'main', id, g: 'a' }) : btn(key, 'addlib', esc(t('Add to Library')) + wants(), { cls: 'main', id, g: 'a' });
+      }
     }
   }
 
@@ -810,8 +819,10 @@
     switch (st) {
       case 'running': return { label: t('Back to the game'), icon: 'play', run: () => invoke('resume_game').catch(fail) };
       case 'uninstalling': return null;
-      case 'busy': return { label: t('Cancel the download'), sub: progLabel(S.jobs[id])[0], icon: 'stop', run: () => cancelDownload(id) };
-      case 'paused': return { label: t('Resume'), sub: progLabel(S.paused[id])[1], icon: 'down', run: () => resumeDl(id) };
+      // In the Download chain the job speaking is the original game's (see status in app.js):
+      // cancel and resume act on that job, as the segmented bar follows it.
+      case 'busy': { const speak = (S.twinChain || {})[parentId(id)] && typeof segSpeakId === 'function' ? segSpeakId(id) : id; return { label: t('Cancel the download'), sub: progLabel((typeof segJobOf === 'function' ? segJobOf(speak) : S.jobs[speak]))[0], icon: 'stop', run: () => cancelDownload(speak) }; }
+      case 'paused': { const speak = (S.twinChain || {})[parentId(id)] && typeof segSpeakId === 'function' ? segSpeakId(id) : id; return { label: t('Resume'), sub: progLabel((S.paused || {})[speak])[1], icon: 'down', run: () => resumeDl(speak) }; }
       case 'update': return { label: t('Update now'), sub: S.updates[id] ? tf('{v} is out', { v: S.updates[id] }) : '', icon: 'refresh', run: () => updateGame(id).then(() => draw(true)) };
       case 'installed': {
         if (easyNotReady(id)) return { label: t('Easy Setup'), sub: t('Pick your copy of the game'), icon: 'disc', run: () => tvSetup(id) };
@@ -830,7 +841,10 @@
   // The main button's words, for Home's hero (where the button is the A key, not a target).
   function mainWords(a) {
     const st = status(a);
-    if (st === 'busy') return progLabel(S.jobs[a.id])[0];
+    if (st === 'busy') {
+      const speak = (S.twinChain || {})[parentId(a.id)] && typeof segSpeakId === 'function' ? segSpeakId(a.id) : a.id;
+      return progLabel(typeof segJobOf === 'function' ? segJobOf(speak) : S.jobs[speak])[0];
+    }
     if (st === 'uninstalling') return t('Uninstalling…');
     if (st === 'soon') return t('Coming soon');
     if (st === 'nobuild') return tf('No {os} version yet', { os: OS_NAME[S.os] });
@@ -3433,6 +3447,7 @@
       case 'dl-resume': sfx('select'); return resumeDl(id);
       case 'selfupdate': sfx('select'); return selfUpdate();
       case 'install': sfx('select'); return startInstall(id).then(() => draw(true));
+      case 'dlgame': sfx('select'); return downloadGame(id).then(() => draw(true));
       case 'page': return go('game', id);
       case 'player': if (window.achTV && window.achTV.isMine(id)) return go('achievements'); return go('player', id);
       case 'pv-report': sfx('open'); return reportPlayerTV(id);

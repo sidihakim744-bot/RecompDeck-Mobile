@@ -1299,6 +1299,11 @@ function status(a) {
   if (S.setupJobs && (S.setupJobs[id] || S.setupJobs[rid])) return 'settingup';
   if (job) return 'busy';
   if ((S.paused || {})[rid]) return 'paused';
+  // The Download chain (see downloadGame): the original game downloads before this recomp
+  // has a job of its own, and its job is the one this page's bar and buttons follow.
+  const chain = (S.twinChain || {})[rid];
+  const chainJob = chain && typeof segJobOf === 'function' ? segJobOf(chain.sourceId) : null;
+  if (chainJob) return chainJob.phase === 'paused' ? 'paused' : 'busy';
   if (inst && S.updates[rid]) return 'update';
   if (inst) return 'installed';
   if (a.soon) return 'soon';
@@ -1556,14 +1561,20 @@ function progLabel(j) {
 // sized ones, or an equal share when none is known — a fixed stand-in, never a guess at bytes.
 // A recomp job gone beside a live twin reads as done: jobs run one after the other, so the
 // recomp finished before its original game started.
-function installSegments(recompJob, twinJob) {
-  if (!recompJob && !twinJob) return [];
+// With `opts.chain` (the Download chain: the original game first, then the recomp — see
+// downloadGame), the parts run Original, Recomp, Unpack: a recomp with no job yet is at 0,
+// not done, and the original is done once its download has finished (`opts.originalDone`)
+// even though its job is gone. Without it, the order and answers are exactly as before.
+function installSegments(recompJob, twinJob, opts) {
+  const chain = !!(opts && opts.chain);
+  if (!recompJob && !twinJob && !chain) return [];
   const POST = ['verify', 'unpack', 'place', 'swap', 'settings', 'tidy', 'installing'];
   const past = (j) => !!j && (POST.includes(j.phase) || POST.includes(j.step));
   const fillOf = (j) => (past(j) ? 100 : pct(j));
-  const segs = [{ key: 'recomp', pct: recompJob ? fillOf(recompJob) : 100, known: !!(recompJob && recompJob.total), weight: recompJob && recompJob.total ? recompJob.total : 0 }];
-  if (twinJob) segs.push({ key: 'original', pct: fillOf(twinJob), known: !!twinJob.total, weight: twinJob.total ? twinJob.total : 0 });
-  segs.push({ key: 'unpack', pct: !recompJob || past(recompJob) ? 100 : 0, known: false, weight: 0 });
+  const recompSeg = { key: 'recomp', pct: recompJob ? fillOf(recompJob) : (chain ? 0 : 100), known: !!(recompJob && recompJob.total), weight: recompJob && recompJob.total ? recompJob.total : 0 };
+  const originalSeg = { key: 'original', pct: twinJob ? fillOf(twinJob) : (opts && opts.originalDone ? 100 : 0), known: !!(twinJob && twinJob.total), weight: twinJob && twinJob.total ? twinJob.total : 0 };
+  const unpackSeg = { key: 'unpack', pct: chain ? (past(recompJob) ? 100 : 0) : (!recompJob || past(recompJob) ? 100 : 0), known: false, weight: 0 };
+  const segs = chain ? [originalSeg, recompSeg, unpackSeg] : [recompSeg, ...(twinJob ? [originalSeg] : []), unpackSeg];
   const sized = segs.filter((s) => s.weight > 0);
   const share = sized.length ? sized.reduce((n, s) => n + s.weight, 0) / sized.length : 1;
   for (const s of segs) {
@@ -1573,8 +1584,42 @@ function installSegments(recompJob, twinJob) {
   }
   return segs;
 }
+// The original game downloaded for a recomp (S.twinOf: source id -> recomp id, set in
+// startSourceInstall when the copy is confirmed), or '' when none was.
+const srcTwinId = (recompId) => Object.keys(S.twinOf || {}).find((s) => S.twinOf[s] === recompId) || '';
+const segJobOf = (id) => S.jobs[id] || (S.paused || {})[id] || null;
+// The segment order of the Download chain for one recomp (see installSegments): the chain
+// is active while S.twinChain holds it, and its original game is done once the chain says
+// the copy finished. After the chain hands over to the recomp's own install (its entry is
+// cleared then), the same order is read from the pair itself: the copy is in the Library
+// and this recomp is not yet — the reverse of the old road, where the recomp came first.
+// Null when no chain runs, so callers keep the usual order.
+function segChainOpts(recompId) {
+  const ch = (S.twinChain || {})[recompId];
+  if (ch) return { chain: true, originalDone: !!ch.copyDone || !!((S.library || {})[ch.sourceId]) };
+  const src = srcTwinId(recompId);
+  if (src && (S.library || {})[src] && !(S.library || {})[recompId]) return { chain: true, originalDone: true };
+  return null;
+}
+// The recomp a grouped install is anchored on: a source game downloaded for a recomp shows
+// its recomp's bar, everything else anchors on itself.
+const segAnchorOf = (id) => (S.twinOf || {})[id] || id;
+// Which job of a grouped install is speaking: the recomp's while it is here (a queued recomp
+// is not speaking yet), else the original game's.
+function segSpeakId(id) {
+  const anchor = segAnchorOf(id);
+  const rj = segJobOf(anchor);
+  if (rj && rj.phase !== 'queued') return anchor;
+  const twinId = srcTwinId(anchor);
+  return twinId && segJobOf(twinId) ? twinId : anchor;
+}
+// The phone's segmented bar reads the same parts (segBarHTML in phone.js); the desktop bar
+// here stays the one flat bar this layout keeps, but its words follow the job that is
+// speaking in a grouped install — in a Download chain, the original game's job before the
+// recomp has one of its own (see status).
 function progress(id) {
-  const j = S.jobs[id] || (S.paused || {})[id];
+  const anchor = segAnchorOf(id);
+  const j = segJobOf(segSpeakId(anchor)) || segJobOf(id);
   const [l, r] = progLabel(j);
   const busy = !j || (j.phase !== 'download' && j.phase !== 'paused') || !j.total;
   // A backup that takes too long can be skipped: the update goes on without it.
@@ -1652,6 +1697,10 @@ function actions(a, size = 'big', { want = false } = {}) {
   const tip = fresh ? `${t('More')} · ${tn(fresh, '1 new option', '{n} new options')}` : t('More');
   const more = `<button type="button" class="${sq}${fresh ? ' has-new' : ''}" data-act="menu" data-id="${id}" aria-label="${esc(tip)}" title="${esc(tip)}">${MORE}</button>`;
   const b = (cls, act, label, icon = '', tail = '') => `<button type="button" class="btn ${size} ${cls}" data-act="${act}" data-id="${id}">${icon}${label}${tail}</button>`;
+  // In the Download chain the original game is the job speaking on this page (see status):
+  // its Pause/Resume/Cancel buttons act on that job, not on this recomp's (not started yet).
+  const speakRaw = (S.twinChain || {})[typeof parentId === 'function' ? parentId(a.id) : a.id] && typeof segSpeakId === 'function' ? segSpeakId(a.id) : a.id;
+  const speakId = esc(speakRaw);
   // A release that carries several games (NSD3Recomp's Switch and PS4 copies): each game installs, sets
   // up and plays from its own page, so on the release's page the main button picks one of them.
   // Installing, an update and uninstalling still show here, since they're the whole release's.
@@ -1672,8 +1721,8 @@ function actions(a, size = 'big', { want = false } = {}) {
       }
       return `<button type="button" class="btn ${size}" disabled>${esc(t('Its setup is open'))}</button>` + more;
     }
-    case 'busy': return progress(a.id) + (canPause(a.id) ? `<button type="button" class="${sq}" data-act="dl-pause" data-id="${id}" aria-label="${esc(t('Pause'))}" title="${esc(t('Pause'))}">${PAUSE}</button>` : '') + `<button type="button" class="${sq}" data-act="cancel" data-id="${id}" aria-label="${esc(t('Cancel'))}" title="${esc(t('Cancel'))}">${XS}</button>`;
-    case 'paused': return progress(a.id) + `<button type="button" class="${sq}" data-act="dl-resume" data-id="${id}" aria-label="${esc(t('Resume'))}" title="${esc(t('Resume'))}">${PLAY.replace(/18/g, '14')}</button><button type="button" class="${sq}" data-act="cancel" data-id="${id}" aria-label="${esc(t('Cancel'))}" title="${esc(t('Cancel'))}">${XS}</button>` + (size === 'big' ? more : '');
+    case 'busy': return progress(a.id) + (canPause(speakRaw) ? `<button type="button" class="${sq}" data-act="dl-pause" data-id="${speakId}" aria-label="${esc(t('Pause'))}" title="${esc(t('Pause'))}">${PAUSE}</button>` : '') + `<button type="button" class="${sq}" data-act="cancel" data-id="${speakId}" aria-label="${esc(t('Cancel'))}" title="${esc(t('Cancel'))}">${XS}</button>`;
+    case 'paused': return progress(a.id) + `<button type="button" class="${sq}" data-act="dl-resume" data-id="${speakId}" aria-label="${esc(t('Resume'))}" title="${esc(t('Resume'))}">${PLAY.replace(/18/g, '14')}</button><button type="button" class="${sq}" data-act="cancel" data-id="${speakId}" aria-label="${esc(t('Cancel'))}" title="${esc(t('Cancel'))}">${XS}</button>` + (size === 'big' ? more : '');
     case 'update': return b('main', 'install', esc(t('Update')), DOWN) + b('', 'play', esc(t('Play')), PLAY) + more;
     case 'installed': return easyNotReady(a.id) ? b('main easy', 'setup', esc(t('Easy Setup')), DISC_S.replace(/14/g, '18')) + more : isServer(a) ? b('main', 'play', esc(t('Start Server')), PLAY) + more : size === 'big' && otherInstalled(a).length ? `<span class="split">${withBuildLine(a, size, b('main', 'play', esc(t('Play')), PLAY))}<button type="button" class="btn ${size} main caret" data-act="play-pick" data-id="${id}" aria-label="${esc(t('Play another version'))}" title="${esc(t('Play another version'))}"><svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="m2.5 4.5 3.5 3.5 3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></span>` + more : withBuildLine(a, size, b('main', 'play', esc(t('Play')), PLAY)) + more;
     case 'soon': return (a.custom ? `<button type="button" class="btn ${size}" disabled>${esc(t('Coming soon'))}</button>` : isSaved(a.id) ? b('save-on', 'unsave', esc(t('Saved')), SAVE_ICON(18, true), wants()) : b('main', 'addlib', esc(t('Save')), SAVE_ICON(18), wants())) + more;
@@ -1682,7 +1731,15 @@ function actions(a, size = 'big', { want = false } = {}) {
     // on the game page (Size), not on the button. Locate Installed is a square button like "…",
     // its name in the tooltip.
     // A source game installs straight away: the source is where it comes from, so it needs no saving first.
-    default: return (isSaved(a.id) || a.source ? (turnkey(a) && !a.source ? b('main easy', 'install', esc(t('Easy Setup')), DISC_S.replace(/14/g, '18')) : b('main', 'install', esc(t('Install')), DOWN)) : b('main', 'addlib', esc(t('Add to Library')), PLUS, wants())) + (needsSetup(a) && size === 'big' ? b('warn-o', 'setupreq', esc(t('Setup Required')), WRENCH) : '') + (size === 'big' && !a.custom ? `<button type="button" class="${sq}" data-act="have-it" data-id="${id}" aria-label="${esc(t('Locate Installed'))}" title="${esc(t('Locate Installed'))}">${FOLDER_OPEN}</button>` : '') + more;
+    // On the game's own page (`want`), a recomp with a copy of its original game in the player's
+    // sources gets one Download button instead (see downloadGame): it opens the copies to pick
+    // from, and the chain downloads that copy first. Everywhere else (Home's slides, rows,
+    // retries, updates) Install keeps its direct road to startInstall.
+    default: {
+      const twins = want && !a.source && ((S.settings || {}).ui || {}).auto_game_dl !== false && typeof srcTwinsKnown === 'function' ? srcTwinsKnown(a.id) : [];
+      const dlBtn = twins.length && (isSaved(a.id) || a.source) ? b('main', 'dl-game', esc(t('Download')), DOWN, a.size ? ` · ${esc(a.size)}` : '') : '';
+      return (dlBtn || (isSaved(a.id) || a.source ? (turnkey(a) && !a.source ? b('main easy', 'install', esc(t('Easy Setup')), DISC_S.replace(/14/g, '18')) : b('main', 'install', esc(t('Install')), DOWN)) : b('main', 'addlib', esc(t('Add to Library')), PLUS, wants()))) + (needsSetup(a) && size === 'big' ? b('warn-o', 'setupreq', esc(t('Setup Required')), WRENCH) : '') + (size === 'big' && !a.custom ? `<button type="button" class="${sq}" data-act="have-it" data-id="${id}" aria-label="${esc(t('Locate Installed'))}" title="${esc(t('Locate Installed'))}">${FOLDER_OPEN}</button>` : '') + more;
+    }
   }
 }
 
@@ -4516,6 +4573,12 @@ function cancelDownload(id) {
     S.dlQ = (S.dlQ || []).filter((q) => q.id !== id);
     S.updQ = S.updQ.filter((x) => x !== id);
     delete S.jobs[id];
+    // A held copy in a Download chain never started and gets no end event from the core:
+    // cancelling it here ends the chain (the recomp does not start by itself).
+    if (typeof twinChainRecomp === 'function' && typeof abortTwinChain === 'function') {
+      const chainRecomp = twinChainRecomp(id);
+      if (chainRecomp) abortTwinChain(chainRecomp, id, { phase: 'cancelled' });
+    }
     render(true);
     if (window.tvRedraw) window.tvRedraw();
     return Promise.resolve();
@@ -7028,11 +7091,18 @@ function back() {
 // Only the progress bars move during a download; the rest of the page stays put.
 function paintProgress(id) {
   const j = S.jobs[id];
-  for (const el of $$(`[data-prog="${CSS.escape(id)}"]`)) {
-    const [l, r] = progLabel(j), tr = $('.track', el);
-    tr.classList.toggle('busy', !j || j.phase !== 'download' || !j.total);
-    $('i', tr).style.width = pct(j) + '%';
-    const s = $$('.lbl span', el); s[0].textContent = l; s[1].textContent = r;
+  // A grouped install's bar is anchored on its recomp (see segAnchorOf): a tick for the
+  // original game's job repaints the recomp's bar too, following whichever job speaks.
+  const els = new Set([...$$(`[data-prog="${CSS.escape(segAnchorOf(id))}"]`), ...$$(`[data-prog="${CSS.escape(id)}"]`)]);
+  for (const el of els) {
+    const dj = segJobOf(segSpeakId(el.dataset.prog)) || j;
+    const [l, r] = progLabel(dj), tr = $('.track', el);
+    if (!tr) continue;
+    tr.classList.toggle('busy', !dj || dj.phase !== 'download' || !dj.total);
+    const fill = $('i', tr);
+    if (fill) fill.style.width = pct(dj) + '%';
+    const s = $$('.lbl span', el);
+    if (s.length > 1) { s[0].textContent = l; s[1].textContent = r; }
   }
   for (const el of $$(`[data-prog-bar="${CSS.escape(id)}"]`)) el.style.width = pct(j) + '%';
 }
@@ -8605,6 +8675,10 @@ async function sourceBrowser(url) {
 // player knows it's there before going for a copy. Asked once per recomp and kept until the
 // sources change, so redraws don't ask the core again.
 const SRC_TWIN = { rev: 0, sig: '', map: {}, asked: {} };
+// The copies a source search already found for this recomp (SRC_TWIN.map, filled by
+// paintSrcBadge), or [] when none was found or none was asked for yet: the game's page
+// button and Big Picture's follow this, so both know the same answer.
+const srcTwinsKnown = (id) => typeof SRC_TWIN === 'undefined' ? [] : (SRC_TWIN.map[id] || SRC_TWIN.map[parentId(id)] || []);
 const srcTwinReset = () => { SRC_TWIN.rev++; SRC_TWIN.sig = ''; SRC_TWIN.map = {}; SRC_TWIN.asked = {}; };
 // A downloaded original game's own page: the core recorded which recomp its copy is for when it
 // finished installing (match_* on its Installed entry). Said as the core recorded it: a checked
@@ -8701,12 +8775,13 @@ async function offerDownloadedCopy(id, input, ns) {
   if (picked !== 'use') { declined[key] = true; return false; }
   return applyDownloadedCopy(id, copy, input, ns);
 }
-// The note itself: the copy that was found, and the button that opens the copies the player can
-// choose from. The button never starts a download by itself.
+// The note itself: the copy that was found, as a line of information only. The one download
+// button is the game's main button (see actions): two buttons to press for the same result
+// would leave the player to work out which road does what.
 function srcNoteHtml(id, choices) {
   const best = choices[0];
   const more = choices.length > 1 ? ` <span class="src-more">+${choices.length - 1}</span>` : '';
-  return `<div class="src-note"><span class="src-ic" aria-hidden="true">${DISC_S}</span><span class="src-tx">${esc(t('Original game available'))}${more} <b>${esc(best.name)}</b></span><button type="button" class="btn sm" data-act="src-twin" data-id="${esc(id)}" title="${esc(t('Shows the copies found in your sources'))}">${esc(t('Download'))}</button></div>`;
+  return `<div class="src-note"><span class="src-ic" aria-hidden="true">${DISC_S}</span><span class="src-tx">${esc(t('Original game available'))}${more} <b>${esc(best.name)}</b></span></div>`;
 }
 async function paintSrcBadge(id) {
   const a = byId(id);
@@ -8743,6 +8818,12 @@ async function paintSrcBadge(id) {
   }
   target.dataset.rev = String(SRC_TWIN.rev);
   target.innerHTML = srcNoteHtml(id, choices);
+  // With a copy found, the page's main button becomes Download (see actions): redraw it now
+  // that the search has answered, instead of waiting for the next refresh of the page.
+  if (S.view === 'game' && S.arg === id && typeof actions === 'function' && typeof morph === 'function') {
+    const acts = document.querySelector('.gp-acts'), ga = byId(id);
+    if (acts && ga) morph(acts, actions(ga, 'big', { want: true }));
+  }
 }
 
 // Source games whose titles resemble this recomp's original game, best first. Scoring comes from
@@ -8757,30 +8838,135 @@ async function sourceCandidates(id) {
     .slice(0, 3);
 }
 
-// A source title that looks like the original game: the player confirms which copy to download.
-// Its files are checked afterwards against the recomp manifest, or picked by hand if there is
-// nothing to check by. No candidate is not a failed recomp: Easy Setup can still be used.
-// Every candidate is confirmed, even a perfect score: the core sends a name score (the share of
-// the shorter name's words the other has, so 100 can still be a subset, a GOTY edition say) and
-// which of the recomp's names matched, but no exact-match flag — and a name alone never starts
-// downloading the original game without the player saying which copy it is.
-async function offerSourceTwin(id) {
-  const a = byId(id);
-  if (!a || a.source) return false;
-  const choices = await sourceCandidates(id);
-  if (!choices.length) return false;
-  const buttons = choices.map((x, i) => ({
-    label: x.name,
-    sub: [x.source, `${x.score || 0}/100`, x.query && x.query !== x.name ? x.query : ''].filter(Boolean).join(' · '),
-    v: x.id,
-    main: i === 0,
-    focus: i === 0,
-  }));
-  buttons.push({ label: t('Not Now'), v: null });
-  const picked = await ask(t('Download'), '', buttons);
-  if (!picked) return false;
-  await startSourceInstall(picked, id);
+// The Download chain: the original game first, then this recomp (see downloadGame). One entry
+// per recomp, kept in memory only: it links a finished copy back to its recomp in this session.
+// A restart loses it, and the downloaded copy is still found later by the usual paths
+// (source_copy_for and Easy Setup's picker); the chain itself is never replayed on its own.
+function twinChainRecomp(sourceId) {
+  return Object.keys(S.twinChain || {}).find((r) => { const ch = S.twinChain[r]; return ch && ch.sourceId === sourceId; }) || '';
+}
+// A copy in the chain did not finish: the recomp does not start by itself, and the page's main
+// button is back to its usual Download/Install. An error already gets its toast from the
+// install handler, so only a cancellation is said here.
+function abortTwinChain(recompId, sourceId, p) {
+  if (S.twinChain) delete S.twinChain[recompId];
+  const cancelled = !!p && (p.phase === 'cancelled' || String(p.msg || '') === 'Cancelled');
+  if (!cancelled || typeof toast !== 'function') return;
+  const name = (typeof byId === 'function' && (byId(recompId) || {}).name) || (S.library[recompId] || {}).name || recompId;
+  toast(tf('The original game download was cancelled, so {name} was not installed.', { name }), true);
+}
+// The copy is in: what the core says about it for this recomp (verify_source_copy), said as it
+// is. A verified copy is applied at once — the player confirmed this copy in the chooser — a
+// name match goes through the usual confirmation first (offerDownloadedCopy), and anything
+// else (no answer, no match, a copy that does not fit) sets nothing: Easy Setup asks for the
+// player's copy as it always has. Never a false success, and never a block on the recomp.
+async function chainConfigureCopy(recompId, sourceId) {
+  let verify = null;
+  try { verify = await invoke('verify_source_copy', { id: sourceId }); } catch (e) { return false; }
+  if (!verify || (verify.level !== 'verified' && verify.level !== 'metadata')) return false;
+  if (verify.recomp && verify.recomp !== recompId) return false;
+  const copy = await sourceCopyFor(recompId);
+  if (!copy || copy.id !== sourceId) return false;
+  let hits = [];
+  try { hits = await invoke('source_match', { id: sourceId }); } catch (e) { hits = []; }
+  const hit = (hits || []).find((h) => h && h.recomp === recompId);
+  if (verify.level === 'verified') {
+    if (!verify.ok) return false;
+    if (hit && hit.file && hit.input) {
+      try { await invoke('source_setup', { recomp: recompId, input: hit.input, file: hit.file }); return true; } catch (e) { return false; }
+    }
+    return hit && hit.input ? applyDownloadedCopy(recompId, copy, hit.input, null) : false;
+  }
+  if (!hit || !hit.input) return false;
+  if (!S.setup[recompId] || S.setup[recompId] === 'loading') {
+    try { S.setup[recompId] = await invoke('game_setup', { id: recompId }); } catch (e) { return false; }
+  }
+  return offerDownloadedCopy(recompId, hit.input, null);
+}
+// The chain after the copy: configure it as above, then install the recomp. startInstall's own
+// questions (where it goes, a release that may not run here, its build) come when they come,
+// exactly as they do for an install started any other way.
+async function chainAfterCopy(sourceId, recompId) {
+  const ch = (S.twinChain || {})[recompId];
+  if (ch) ch.copyDone = true;
+  try { await chainConfigureCopy(recompId, sourceId); } catch (e) { /* configuring never blocks the recomp */ }
+  if (S.twinChain) delete S.twinChain[recompId];
+  try { await startInstall(recompId); } catch (e) { if (typeof fail === 'function') fail(e); }
+}
+// One install ended (the install handler's terminal phases): if its copy belongs to a chain,
+// the chain moves on (done) or ends (anything else). Pausing never reaches here — a paused
+// copy keeps its chain, and the resume that finishes it comes back through done. True when a
+// chain was involved, so the handler neither notifies for the copy nor matches it by hand.
+function chainOnCopyEnd(p) {
+  const recompId = twinChainRecomp(p && p.id);
+  if (!recompId) return false;
+  if (p.phase === 'paused') return true;
+  if (p.phase === 'done') chainAfterCopy(p.id, recompId).catch(() => {});
+  else abortTwinChain(recompId, p.id, p);
   return true;
+}
+
+// The game's page Download button: which copy of the original game, from the player's sources,
+// comes with this recomp. One button, one window: picking a copy confirms that copy (a name
+// alone never starts a download), and the chain then runs original first, recomp second
+// (chainOnCopyEnd). "Without the Original Game" is the recomp alone, as an Install press has
+// always been; cancelling starts nothing. Every candidate is confirmed, even a perfect score:
+// the core sends a name score (the share of the shorter name's words the other has, so 100 can
+// still be a subset, a GOTY edition say), but no exact-match flag. What each copy would
+// download comes from the core (source_options: its recommended copy, its sites, its size),
+// shown as the core ranks it — the window picks no "fastest" copy itself.
+async function downloadGame(id) {
+  const a = byId(id);
+  if (!a || a.source) return startInstall(id);
+  const recompId = parentId(id);
+  if (S.library[recompId] || (S.twinChain || {})[recompId]) return undefined;
+  if (((S.settings || {}).ui || {}).auto_game_dl === false) return startInstall(recompId);
+  const choices = await sourceCandidates(recompId);
+  if (!choices.length) return startInstall(recompId);
+  const rows = await Promise.all(choices.map(async (x) => {
+    let opts = null;
+    try { opts = await invoke('source_options', { id: x.id }); } catch (e) { opts = null; }
+    const list = Array.isArray(opts) ? opts : [];
+    return { x, opts: list, failed: opts === null, best: typeof pickSourceOption === 'function' ? pickSourceOption(list) : (list[0] || null) };
+  }));
+  // Every copy gone since the search found them: say so, and install the recomp alone.
+  if (rows.every((r) => r.failed)) {
+    toast(tf('Those copies are no longer in your sources. Installing {name} alone.', { name: a.name }), true);
+    return startInstall(recompId);
+  }
+  const sub0 = t('Original game available');
+  const buttons = rows.map((r, i) => {
+    const x = r.x, best = r.best, parts = [];
+    if (x.source) parts.push(x.source);
+    parts.push(`${x.score || 0}/100`);
+    if (x.query && x.query !== x.name) parts.push(x.query);
+    if (best) {
+      const sites = typeof best.sites === 'number' && Number.isFinite(best.sites) ? best.sites : (best.hosts || []).length;
+      if (sites) parts.push(tf('{n} sites', { n: sites }));
+      const hosts = (best.hosts || []).map((h) => h && h.host).filter(Boolean);
+      if (hosts.length) parts.push(hosts.join(' · '));
+      const size = best.fileSize || (best.sizeBytes ? fmtB(best.sizeBytes) : '');
+      if (size) parts.push(size);
+      if (best.needsDebrid === true || x.needsDebrid === true) parts.push(t('Needs Debrid'));
+    }
+    const line = parts.filter(Boolean).join(' · ');
+    // The core marks one recommended download inside each copy; the badge goes on the first
+    // candidate (the core's best name match, which starts focused) rather than on every row.
+    return { label: x.name, sub: line, lines: line ? [line] : [], tag: i === 0 && best && best.recommended ? t('Recommended') : '', v: { copy: x.id }, main: i === 0, focus: i === 0 };
+  });
+  buttons.push({ label: t('Without the Original Game'), sub: '', lines: [], v: { solo: true }, icon: 'down' });
+  buttons.push({ label: t('Cancel'), v: null, icon: 'chevL' });
+  const tvHead = `<h3>${esc(a.name)}</h3><p class="tv-sreq-p">${esc(sub0)}</p>`;
+  const picked = await ask(a.name, `<p>${esc(sub0)}</p>`, buttons, true, tvHead);
+  if (!picked) return undefined;
+  if (picked.solo) return startInstall(recompId);
+  const row = rows.find((r) => r.x.id === picked.copy);
+  if (!row || !row.best) return toast(t('That game has no download left.'), true);
+  (S.twinChain = S.twinChain || {})[recompId] = { sourceId: picked.copy };
+  await startSourceInstall(picked.copy, recompId);
+  const started = S.jobs[picked.copy] || (S.paused || {})[picked.copy] || (S.dlQ || []).some((q) => q.id === picked.copy);
+  if (!started && S.twinChain) delete S.twinChain[recompId];
+  return undefined;
 }
 
 // Which of a game's copies to download: the core ranks them (source_options: recommended,
@@ -8893,18 +9079,14 @@ async function startInstall(id, dir, tag, anyway) {
   // Android: the launcher must be allowed to install apps before anything downloads. Android's page
   // for it is offered, and the install carries on by itself once the player comes back allowed.
   if (S.os === 'android' && window.droidInstallGate && !(await window.droidInstallGate(() => startInstall(id, dir, tag, true)))) return;
-  const firstTime = !S.library[id];
   const run = async () => {
     S.jobs[id] = { id, phase: 'prepare', done: 0, total: 0, at: Date.now() };
     render(true);
     dlArgs(id, { id, dir: dir || null, tag: tag || null });
+    // The original game from a source is asked for before this starts, on the game's page
+    // (downloadGame's chain: the copy first, then this install). An install started any other
+    // way — a row, a retry, an update — is the recomp alone, and Easy Setup asks for the copy.
     try { await invoke('install', { id, dir: dir || null, tag: tag || null }); } catch (err) { delete S.jobs[id]; fail(err); render(true); return; }
-    // The original game's files can come from the player's sources at the same time (the download
-    // queue runs one after the other, so both are ready together), unless they turned it off. A
-    // source title that resembles it is shown first and needs confirmation. An update never starts
-    // one: its game is already there.
-    if (!firstTime || (S.settings.ui || {}).auto_game_dl === false) return;
-    await offerSourceTwin(id);
   };
   // Another download moving: this one waits in the Downloads line (held here, the core is only
   // asked when its turn comes — see S.dlQ). pumpDlQ runs it when the way is clear.
@@ -11221,7 +11403,10 @@ async function act(el, e) {
     case 'shelf': { const sh = el.closest('.shelf'); S.shelf[sh.dataset.shelf] = (S.shelf[sh.dataset.shelf] || 0) + Number(el.dataset.d); return layoutShelves(sh.parentElement); }
     case 'sort': S.find.sort = el.dataset.k; S.find.picked = true; return updateDiscover();
     case 'better-go': return betterGo(id, el.dataset.to);
-    case 'src-twin': return offerSourceTwin(id);
+    // The game's page main button when a copy of its original game is in the sources: the
+    // chooser of copies, then the chain (copy first, recomp second). Rows, retries and
+    // updates keep data-act="install" below and their direct road to startInstall.
+    case 'dl-game': return downloadGame(id);
     // A downloaded original game's recorded recomp: the same confirm-and-set-up flow a fresh
     // download goes through (matchSource asks first, then source_setup).
     case 'src-match': { const srcA = byId(id); return matchSource(id, (srcA && srcA.name) || (S.library[id] || {}).name || id); }
@@ -12606,8 +12791,11 @@ onInstall(({ payload: p }) => {
     delete S.jobs[id];
     delete DLSPD[id];
     ENDED[id] = Date.now();
+    // A copy in a Download chain: the chain moves on or ends here (see chainOnCopyEnd), and
+    // the copy gets no end notification of its own — the recomp's own end notifies as usual.
+    const chained = typeof chainOnCopyEnd === 'function' ? chainOnCopyEnd(p) : false;
     // The end-of-install notification (grouped above): only with a name the player knows it by.
-    if (!wasPlug) {
+    if (!wasPlug && !chained) {
       const endItem = endNotifItem(p, (byId(id) || {}).name || (S.library[id] || {}).name || '');
       if (endItem) { if (!endItem.ok) endItem.msg = cleanMsg(p.msg); noteEndNotif(endItem); }
     }
@@ -12646,8 +12834,11 @@ onInstall(({ payload: p }) => {
         else doneToast(tf('{name} is ready to play.', { name }));
       };
       // A first install of a recomp of several games (the catalog may not list them; its own file
-      // does): told where its games went, and set up per game. Anything else as before.
-      if (wasInstalled) after();
+      // does): told where its games went, and set up per game. Anything else as before. A copy
+      // in a Download chain is neither: its chain (started above) configures it for its recomp
+      // and starts that recomp, instead of the by-hand matching below.
+      if (chained) { /* the chain is moving: nothing more to do for the copy */ }
+      else if (wasInstalled) after();
       else invoke('recomp_games').then((sets) => { const list = gameList(((sets || {})[id] || {}).games); if (list.length) packInstalled(id, name, list, auto && !busy); else after(); }).catch(after);
     }
     else if (p.phase === 'error' && String(p.msg || '').startsWith('PICK_BUILD|')) { S.recent = S.recent.filter((r) => r !== p); pickBuild(id, buildList(p.msg)); }

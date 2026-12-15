@@ -187,26 +187,3 @@ test('starting a source game on its own records no link', async () => {
   await c.startSourceInstall('src-1');
   assert.equal(c.S.twinOf, undefined);
 });
-
-// Even a perfect score on the original game's own name still asks first: the core sends no
-// exact-match flag (100 is a word share, so a subset title scores it too), and a name alone
-// never starts the download.
-test('a perfect-score candidate still needs the player to confirm', async () => {
-  const hits = [{ id: 'src-1', name: 'X Game', source: 'One', score: 100, field: 'game', query: 'X Game' }];
-  const calls = { ask: 0, started: [] };
-  const c = vm.createContext({
-    S: { library: {}, jobs: {}, settings: { ui: {} } },
-    t: (s) => s,
-    tf: (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => v[k]),
-    esc: String,
-    byId: (id) => (id === 'recomp-1' ? { id: 'recomp-1', name: 'X Recomp' } : null),
-    invoke: async (cmd) => (cmd === 'source_candidates' ? hits : null),
-    ask: async (title, text, buttons) => { calls.ask++; return buttons[0].v; },
-    startSourceInstall: async (id, recompId) => { calls.started.push([id, recompId]); },
-  });
-  vm.runInContext(topFn('sourceCandidates') + '\n' + topFn('offerSourceTwin'), c);
-  assert.equal(await c.offerSourceTwin('recomp-1'), true);
-  assert.equal(calls.ask, 1);
-  assert.deepEqual(calls.started, [['src-1', 'recomp-1']]);
-});
-

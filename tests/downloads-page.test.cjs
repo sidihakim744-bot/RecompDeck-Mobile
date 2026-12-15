@@ -132,8 +132,8 @@ function desktopPage(hist, library, more = {}) {
     pct: () => 0, DOWN: '', dlLine: (id) => `line of ${id}`, dlTarget: () => 'Update to v2', buildLine: () => 'Building the game · 3%', buildPct: () => 3,
     updateBuildDue: (id) => (more.due || []).includes(id),
   });
-  const consts = ['INFO_I', 'BUILT_I', 'BUILT_TIP', 'OPEN_I', 'CHEV_D', 'XS', 'when', 'clockOf', 'canPause'].map(topConst).join('\n');
-  const code = consts + topFn('latestPerGame') + topFn('dayOf') + topFn('withNewVer') + topFn('didWhat') + topFn('unpackStep') + topFn('progLabel') + topFn('progress') + topFn('buildsNow') + topFn('dlTitle') + topFn('dlFreeLine') + topFn('checkedAgo') + topFn('checkAllState') + topBlock('CHECK_ALL_P') + topConst('checkAllIcon') + topFn('checkAllBtn') + topFn('pageDownloads');
+  const consts = ['INFO_I', 'BUILT_I', 'BUILT_TIP', 'OPEN_I', 'CHEV_D', 'XS', 'when', 'clockOf', 'canPause', 'srcTwinId', 'segJobOf', 'segAnchorOf'].map(topConst).join('\n');
+  const code = consts + topFn('latestPerGame') + topFn('dayOf') + topFn('withNewVer') + topFn('didWhat') + topFn('unpackStep') + topFn('progLabel') + topFn('installSegments') + topFn('segChainOpts') + topFn('segSpeakId') + topFn('progress') + topFn('buildsNow') + topFn('dlTitle') + topFn('dlFreeLine') + topFn('checkedAgo') + topFn('checkAllState') + topBlock('CHECK_ALL_P') + topConst('checkAllIcon') + topFn('checkAllBtn') + topFn('pageDownloads');
   vm.runInContext(code, c);
   return c.pageDownloads();
 }
@@ -430,8 +430,12 @@ function dlQueueContext(jobs) {
   const c = vm.createContext({
     S: { jobs, paused: {}, dlQ: [], updQ: [], dlPauseAll: false, library: {}, building: null, buildQ: [], pumping: false, updStarting: new Set(), afterUpd: new Set() },
     parentId: (id) => id, render: () => {}, window: {},
+    t: (s) => s, tf: (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => v[k]),
+    byId: (id) => ({ id, name: 'Chain Recomp' }),
   });
-  const code = topConst('buildsAfterUpdate') + ['dlMoving', 'holdDl', 'startDl', 'pumpDlQ', 'moveDlWait', 'updateChainBusy', 'cancelDownload'].map((n) => topFn(n)).join('\n');
+  c.toasts = [];
+  c.toast = (text, bad) => { c.toasts.push({ text, bad }); };
+  const code = topConst('buildsAfterUpdate') + ['dlMoving', 'holdDl', 'startDl', 'pumpDlQ', 'moveDlWait', 'updateChainBusy', 'cancelDownload', 'twinChainRecomp', 'abortTwinChain'].map((n) => topFn(n)).join('\n');
   vm.runInContext(code, c);
   c.started = [];
   c.runOf = (id) => () => { c.started.push(id); c.S.jobs[id] = { id, phase: 'prepare' }; };
@@ -474,6 +478,17 @@ test('moving an update held for a build swaps it in its own line', () => {
   c.S.jobs.c = { id: 'c', phase: 'queued', held: true };
   c.moveDlWait('c', -1);
   assert.deepEqual([...c.S.updQ], ['c', 'b']);
+});
+
+test('cancelling a held chain copy takes it out of the line and ends the chain with a toast', () => {
+  const c = dlQueueContext({ a: { id: 'a', phase: 'download' } });
+  c.S.twinChain = { recomp: { sourceId: 'b' } };
+  c.startDl('b', c.runOf('b'));
+  c.cancelDownload('b');
+  assert.deepEqual(c.heldIds(), []);
+  assert.equal(c.S.twinChain.recomp, undefined);
+  assert.match(c.toasts[0].text, /original game download was cancelled.*was not installed/);
+  assert.deepEqual([...c.started], []);
 });
 
 test('cancelling a held install takes it out of the line without starting the next one early', () => {
