@@ -74,6 +74,7 @@ pub mod prof;
 pub mod profile;
 pub mod proton;
 pub mod secret;
+pub mod setup_detect;
 pub mod setup_state;
 #[cfg(test)]
 mod setup_window_tests;
@@ -14090,6 +14091,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            setup_detect::setup_storage_info, setup_detect::setup_runtime_detect, setup_detect::setup_sources_detect,
             take_link, shared_text, ui_ready, ui_drew, ui_note, pause, android_sync, android_files_access, android_ask_files_access, android_back, android_orientation, android_edges, android_insets, android_device, android_haptic, android_to_back, android_played, android_apps, android_add_app, android_install_allowed, download_limits,
             emulator_folders,
             games_rom_folder,

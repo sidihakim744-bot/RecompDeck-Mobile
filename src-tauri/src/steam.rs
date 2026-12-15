@@ -413,7 +413,7 @@ fn vdf_strings(text: &str) -> Vec<String> {
 /// The library folders a `libraryfolders.vdf` lists: each entry's `path` in the
 /// current format, or — in the old one, with no `path` keys — the folder a numeric
 /// key points at.
-fn library_paths(text: &str) -> Vec<String> {
+pub(crate) fn library_paths(text: &str) -> Vec<String> {
     let tokens = vdf_strings(text);
     let mut out: Vec<String> = vec![];
     fn push(out: &mut Vec<String>, p: &str) {
