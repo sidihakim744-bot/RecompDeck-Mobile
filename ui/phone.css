@@ -1482,3 +1482,51 @@ html.droid body.light{--cyan:#B03A12;--cyan-h:#8F2D0E;--blue:#0E6E82}
 .ph-bootbar i{background:linear-gradient(90deg,rgba(108,223,240,0),#6CDFF0,rgba(255,122,77,0));animation:ph-sweep 1.1s cubic-bezier(.4,0,.2,1) 4}
 .ph-bootskip{position:absolute;left:0;right:0;bottom:calc(11% + var(--sb));text-align:center;font:700 11px var(--ff);letter-spacing:.14em;text-transform:uppercase;color:rgba(241,247,245,.66);animation:ph-bpfade 420ms ease-out 650ms both;pointer-events:none}
 #phone.ph-still .ph-bootskip,#phone.ph-lite .ph-bootskip{display:none}
+
+/* ---------- surfaces: the dock is a console tray, covers are boxed art ---------- */
+body .ph-nav.ph-glassy{background:var(--p1);border-radius:12px}
+body .ph-mini.ph-glassy{border-radius:12px}
+.ph-nav button{border-radius:8px}
+.ph-ind{border-radius:8px}
+.ph-cover{border-radius:8px}
+.ph-wide{border-radius:12px;border:1px solid var(--edge2)}
+.ph-jump{border-radius:12px;border:1px solid var(--edge2)}
+.ph-jump .ph-disp{text-transform:uppercase}
+.ph-playdot{border-radius:8px;background:var(--acc);color:#0A1418}
+#phone[data-theme="light"] .ph-playdot{color:#FFF9F5}
+.ph-verpill{border-radius:6px}
+.ph-onpc{border-radius:12px;background:var(--p1)}
+
+/* ---------- Home: the featured game stands in the doorway ---------- */
+.ph-hero>button{height:540px}
+.ph-land .ph-hero>button{height:380px}
+.ph-hero .ht{font-size:34px;text-transform:uppercase;letter-spacing:.01em;text-shadow:0 2px 18px rgba(7,19,26,.55)}
+.ph-hero .hb{color:#E8F2F0}
+.ph-hero .ph-tag.dark{border-radius:4px}
+
+/* ---------- a game's page: the backdrop is the room, the facts are the instruments ---------- */
+.ph-gph{height:430px}
+.ph-land .ph-gph{height:320px}
+.ph-gpt h1{text-transform:uppercase}
+.ph-gpb>.ph-play{background:var(--p1)}
+.ph-stats span{color:var(--dim)}
+
+/* ---------- sheets: one tray, the copy choices as pressable panels ---------- */
+.ph-sheet{background:var(--p1);border-radius:12px 12px 0 0}
+.ph-grab{background:var(--p1);border-radius:12px 12px 0 0}
+.ph-grab::before{background:var(--dim)}
+.ph-shead .thumb{border-radius:8px}
+.ph-sheet [data-act="dl-pick"],.ph-sheet [data-act="dl-solo"]{background:var(--p2);border:1px solid var(--edge2);border-radius:12px;padding:10px 14px;margin-top:8px}
+
+/* ---------- first launch: the seal on its plinth, progress in ember ---------- */
+.ph-ftsmark{width:112px;height:112px;display:grid;place-items:center;background:var(--p1);border:1px solid var(--edge2);border-radius:12px}
+.ph-ftsbody h1{text-transform:uppercase}
+.ph-ftsok{color:var(--acc)}
+.ph-ftsok.on{color:var(--data)}
+
+/* ---------- Big Picture on the phone follows the same world ---------- */
+.ph-bpshelf button.f{box-shadow:0 0 0 3px #FF7A4D,0 18px 40px -10px rgba(255,122,77,.45)}
+.ph-bp.pad .ph-bpgrid .ph-bpon .ph-cover,.ph-bp.pad .ph-bpline .ph-bpon .ph-cover{box-shadow:0 0 0 3px #FF7A4D}
+.ph-bp.pad [data-f].ph-bpon{box-shadow:0 0 0 7px rgba(255,122,77,.45)}
+.ph-bpinfo .ph-tag.acc,.ph-bp .ph-tag.acc{background:rgba(255,122,77,.18);color:#FF7A4D}
+#phone.ph-lite .ph-bpshelf button.f,#phone.ph-lite .ph-bp.pad .ph-bpgrid .ph-bpon .ph-cover{outline-color:#FF7A4D}
