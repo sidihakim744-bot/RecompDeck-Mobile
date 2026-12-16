@@ -87,6 +87,7 @@ mod test_control;
 mod emus;
 pub mod roms;
 pub mod phone_copies;
+pub mod phone_native;
 pub mod saves;
 pub mod setup_temp;
 pub mod shortcuts;
@@ -14277,6 +14278,7 @@ pub fn run() {
             android_copies,
             android_cloud_saves,
             android_log,
+            phone_native::phone_state, phone_native::phone_capabilities,
             add_github,
             source_list, source_add, source_add_file, source_remove, source_refresh, source_options, install_source, source_candidates, source_twins, source_match, source_copy_for, verify_source_copy, source_setup, debrid_state, debrid_set, debrid_device_start, debrid_device_poll,
             source_meta_set, source_games, source_check, source_export, source_import,
