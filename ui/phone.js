@@ -200,6 +200,7 @@
     })();
     return twinsAsk;
   }
+  window.phoneTwinsLoad = twinsLoad;
   function twinsBadgeOf(a) {
     const map = S.twinsMap;
     if (!a || !map) return null;
@@ -4373,8 +4374,9 @@
     drawMini();
     filesCheck();
     // The sources' twins map, for the cover badges: asked once a session, off the critical
-    // path — Home is drawn without it and redraws when it answers (twinsLoad).
-    twinsLoad();
+    // path. If the catalogue is already here it can go now; otherwise app.js asks after the
+    // list arrives, so the core never matches against an empty catalogue.
+    if (S.cat) twinsLoad();
     // Easy Setup's last look, for the game pages (a new look waits until something needs one).
     if (CP.files === null) setTimeout(() => cpLoad(false), 3000);
     if (!P.booted) boot();

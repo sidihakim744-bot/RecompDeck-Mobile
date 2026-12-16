@@ -36,7 +36,7 @@ const S = {
   // settingsMissing: the settings haven't come in from the core yet, so they're changed here but never
   // written back (a half-empty copy would be refused, or lose the real ones).
   library: {}, arts: {}, settings: {}, settingsMissing: true, running: new Set(), uninstalling: new Set(), setupJobs: {}, jobs: {}, recent: [], roms: [], owned: {}, steam: false, pc: null, libs: [], shots: {},
-  cat: null, offline: false, updates: {}, rels: {}, builds: {}, reports: {}, runCounts: {}, info: {}, mods: {}, modList: {}, news: null, modQ: '', setup: {}, looks: {}, gb: {}, modSrc: {}, easy: new Set(), easyAll: new Set(), sup: {}, shelf: {}, slide: 0, lq: '',
+  cat: null, offline: false, twinsMap: null, updates: {}, rels: {}, builds: {}, reports: {}, runCounts: {}, info: {}, mods: {}, modList: {}, news: null, modQ: '', setup: {}, looks: {}, gb: {}, modSrc: {}, easy: new Set(), easyAll: new Set(), sup: {}, shelf: {}, slide: 0, lq: '',
   view: 'home', arg: null, back: [], q: '', dev: {}, setTab: 'general', endedOpen: false,
   find: { genre: '', origin: '', source: '', sort: 'popular', mine: true, great: false, easy: false, hideEnded: false },
   lib: { sel: null, filter: 'all', sort: 'played' },
@@ -50,7 +50,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 // A translated sentence with markup in its gaps: the text is escaped, the values (already HTML) go in as they are.
 const htmlFill = (s, v) => esc(s).replace(/\{(\w+)\}/g, (m, k) => (v && k in v ? (typeof v[k] === 'number' ? fmtNum(v[k]) : String(v[k])) : m));
 // The RecompDeck Discord (the catalog can name a newer invite).
-const discordUrl = () => { const u = (S.cat && S.cat.site && S.cat.site.discord) || ''; return /^https:\/\//.test(u) ? u : ''; };
+const discordUrl = () => { const u = (S.cat && S.cat.site && S.cat.site.discord) || ''; return /^https:\/\//.test(u) ? u : 'https://discord.gg/FUzqGM2cvf'; };
 const webUrl = (u) => (!u ? '' : /^(https?:|data:)/.test(u) ? u : S.site + (u[0] === '/' ? '' : '/') + u);
 // A cover at the size a tile shows it: the site's smaller copy (its thumb.php, the same one the
 // website uses) for pictures in its /media folder; anything else as it is.
@@ -7191,7 +7191,7 @@ function catalogRetriesStop() {
 // Still no list: ask again after the next wait (retryMs when given, as the tests do; an empty
 // list of waits means this load does not retry). One timer at a time, whatever failed.
 function catalogRetrySoon(waitMs, retryMs) {
-  if (!catalogIsEmpty() || catalogRetryTimer !== null) return;
+  if (!catalogIsEmpty() || S.listGate || catalogRetryTimer !== null) return;
   const delays = retryMs || CATALOG_RETRY_MS;
   if (!delays.length) return;
   const wait = delays[Math.min(catalogRetryStep, delays.length - 1)];
@@ -7218,6 +7218,10 @@ async function catalogLoad(force, asked, waitMs, retryMs) {
     const r = await withCatalogTimeout(asked || invoke('get_catalog', { force: !!force }), waitMs);
     S.cat = Object.assign({ apps: [], origins: [] }, r.data);
     S.offline = !!r.offline;
+    S.listGate = '';
+    // The phone's cover badges follow the list: the core reads the catalogue from disk when it
+    // matches the player's sources, so the map is asked only once the list is there.
+    if (typeof window !== 'undefined' && typeof window.phoneTwinsLoad === 'function') window.phoneTwinsLoad();
     S.owned = ownedHere(S.owned);
     // The art of the games in the Library is kept on disk, so it shows offline too. The rest comes
     // as it's shown (and is kept from then on).
@@ -7235,11 +7239,15 @@ async function catalogLoad(force, asked, waitMs, retryMs) {
     // No list on disk and the site can't be reached: the Library still works, and the "Offline"
     // mark says why Discover is empty. No popup.
     if (!S.cat) S.cat = { apps: [], origins: [] };
-    // Signed in or not makes no difference here: the core falls back to the public list when
-    // the Android one won't answer (catalog.rs), so a failure is only the site being unreachable.
-    S.offline = true;
+    // Signed in or not makes no difference to the public list: the core falls back to it when
+    // the Android one won't answer (catalog.rs). A tester-gate answer still needs the account
+    // change to clear it, so its reason is kept here.
+    const why = String((e && e.message) || e || '').replace(/^[A-Z_]+\|/, '');
+    S.listGate = /only open to testers/.test(why) ? why : '';
+    S.offline = !S.listGate;
     // Not the end of it: while the Catalog is still empty, the ask tries again on its own
-    // after a bounded wait (never when a list is already there).
+    // after a bounded wait (never when a list is already there, and not for the tester gate,
+    // which only signing in as a tester clears).
     catalogRetrySoon(waitMs, retryMs);
   }
 }
@@ -12942,6 +12950,7 @@ setInterval(() => { if (Date.now() - ENJOY.at > 25 * 60e3 && document.hasFocus()
 // A button at the bottom of the sidebar and a banner in Settings > About open a window asking for
 // a star. The sidebar's goes once the player has gone to star it, or closed it with its ×.
 const GH_REPO = 'https://github.com/sidihakim744-bot/RecompDeck-Mobile';
+const GH_REPO_LABEL = GH_REPO.replace(/^https:\/\/github\.com\//, '').replace('/', ' / ');
 // GitHub's own star (Octicons star-fill) and the GitHub mark, as on GitHub's Star button.
 const STAR_SVG = (n) => `<svg width="${n}" height="${n}" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"/></svg>`;
 const GH_SVG = (n) => `<svg width="${n}" height="${n}" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.23-.6-.8-1.23-.79-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>`;
@@ -12980,7 +12989,7 @@ function starModal() {
   const why = t('RecompDeck is free and made in the open. A star takes a second and helps more players find it, and shows the developers that their recomps matter.');
   const html = `<div class="star-m"><h2>${esc(t('Star RecompDeck on GitHub'))}</h2><p>${esc(why)}</p>
     <ol class="star-steps"><li><span>1</span>${esc(t('Star on GitHub opens the project\'s page in your browser.'))}</li><li><span>2</span>${esc(t('Sign in to GitHub, then press Star at the top right.'))}</li></ol>
-    <div class="star-fake" aria-hidden="true"><span class="sf-repo">${GH_SVG(16)}<b>elripalda</b> / RecompDeck</span><span class="sf-btn">${STAR_SVG(14)}Star</span></div>
+    <div class="star-fake" aria-hidden="true"><span class="sf-repo">${GH_SVG(16)}${esc(GH_REPO_LABEL)}</span><span class="sf-btn">${STAR_SVG(14)}Star</span></div>
     <div class="acts grid2"><button type="button" class="btn" data-x="no">${esc(t('Maybe Later'))}</button><button type="button" class="btn star-go" data-x="yes">${STAR_SVG(18)}${esc(t('Star on GitHub'))}</button></div></div>`;
   modal(html, (x, close) => {
     if (x.dataset.x !== 'yes') return;

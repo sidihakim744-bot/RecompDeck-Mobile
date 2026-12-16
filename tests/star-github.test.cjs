@@ -27,7 +27,7 @@ function load(settings, opts = {}) {
   const win = {};
   const modal = (html, onClick) => { win.html = html; win.click = onClick; return {}; };
   const api = new Function('S', '$', 't', 'esc', 'saveUi', 'invoke', 'fail', 'toast', 'modal', 'curLang',
-    `${app.slice(start, end)} return { paintStarCta, starOpen, starModal, starBanner, GH_REPO };`)(
+    `${app.slice(start, end)} return { paintStarCta, starOpen, starModal, starBanner, GH_REPO, GH_REPO_LABEL };`)(
     S, () => box, (s) => lang.words[s] || s, (s) => s, saveUi, invoke, (e) => calls.failed.push(e), (s) => calls.toasts.push(s), modal, () => lang.code);
   return { api, box, calls, lang, win };
 }
@@ -76,6 +76,15 @@ test('Star on GitHub opens the repo and remembers it', async () => {
   assert.deepEqual(calls.open, ['https://github.com/sidihakim744-bot/RecompDeck-Mobile']);
   assert.ok(calls.saved.some((p) => p.star_done));
   assert.equal(box.hidden, true);
+});
+
+test('the Star window names the repository from GH_REPO', () => {
+  const { api, win } = load({ setup_done: true, ui: {} });
+  api.starModal();
+  const expected = api.GH_REPO.replace(/^https:\/\/github\.com\//, '').replace('/', ' / ');
+  assert.equal(api.GH_REPO_LABEL, expected);
+  assert.match(win.html, /sidihakim744-bot \/ RecompDeck-Mobile/);
+  assert.doesNotMatch(win.html, /elripalda/);
 });
 
 test('when the page can\'t open, Star on GitHub says so and the sidebar button stays', async () => {
@@ -161,12 +170,13 @@ test('Big Picture\'s Star on GitHub sheet goes through the same starOpen, and th
   let shown = null, opened = 0, works = true;
   const toasts = [];
   const ctx = vm.createContext({ sponsAccountOff: () => false,
-    t: (s) => s, esc: (s) => s, GH_SVG: () => '', STAR_SVG: () => '', toast: (s) => toasts.push(s),
+    t: (s) => s, esc: (s) => s, GH_SVG: () => '', STAR_SVG: () => '', GH_REPO_LABEL: 'sidihakim744-bot / RecompDeck-Mobile', toast: (s) => toasts.push(s),
     sheet: (title, items, cls, head) => { shown = { items, head }; },
     starOpen: () => { opened++; return Promise.resolve(works); },
   });
   vm.runInContext(tv.match(/^ {2}function starSheet\(\) \{[^]*?^ {2}\}/m)[0].replace('function starSheet', 'globalThis.starSheet = function'), ctx);
   ctx.starSheet();
+  assert.match(shown.head, /sidihakim744-bot \/ RecompDeck-Mobile/);
   assert.match(shown.head, /Sign in to GitHub, then press Star at the top right\./);
   assert.match(shown.head, /Or star it later from your PC\./);
   assert.equal(shown.items[0].label, 'Star on GitHub');

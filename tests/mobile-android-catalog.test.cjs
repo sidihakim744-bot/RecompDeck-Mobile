@@ -71,23 +71,40 @@ test('runsOn and hasAndroid tell the same Android story', () => {
   assert.equal(f.runsOn(checked).includes('android'), true);
 });
 
-test('a tester-gate answer leaves the catalog in place offline, with no gate', async () => {
+test('a tester-gate answer keeps its reason for the next sign-in', async () => {
   // From the catalog timeout helper on: loadCatalog races the ask against it, so the real
   // helper has to be in the slice or the rejected ask is never handled.
   const start = app.indexOf('const CATALOG_WAIT_MS = ');
   const end = app.indexOf('// Android: the Library follows', start);
   assert.ok(start >= 0 && end > start);
   const S = { cat: null, offline: false, owned: {}, library: {}, builds: {} };
-  const make = new Function('S', 'invoke', 'ownedHere', 'uniq', 'thumbOf', 'tileThumb', 'catalogArt', 'webUrl', 'setTimeout', 'clearTimeout',
+  const make = new Function('S', 'invoke', 'ownedHere', 'uniq', 'thumbOf', 'tileThumb', 'catalogArt', 'webUrl', 'setTimeout', 'clearTimeout', 'window',
     `${app.slice(start, end)}\nreturn loadCatalog;`);
-  const loadCatalog = make(S, async () => { throw new Error('unreachable'); }, (x) => x, (x) => x, (x) => x, () => 160, () => '', (x) => x, setTimeout, clearTimeout);
+  const loadCatalog = make(S, async () => { throw new Error('unreachable'); }, (x) => x, (x) => x, (x) => x, () => 160, () => '', (x) => x, setTimeout, clearTimeout, {});
   const gate = new Error('Android games are only open to testers for now. Sign in with your tester account.');
-  // Empty retry list, as in catalog-timeout: this one is about the offline end state, and the
+  // Empty retry list, as in catalog-timeout: this one is about the gate state, and the
   // automatic retries (which would otherwise keep asking on their own) are tested there.
   await loadCatalog(false, Promise.reject(gate), undefined, []);
   assert.deepEqual(S.cat.apps, []);
-  assert.ok(!S.listGate);
-  assert.equal(S.offline, true);
+  assert.match(S.listGate, /only open to testers/);
+  assert.equal(S.offline, false);
+});
+
+test('a tester gate stops the catalog retry until the sign-in that clears it', () => {
+  const start = app.indexOf('const CATALOG_WAIT_MS = ');
+  const end = app.indexOf('// Android: the Library follows', start);
+  assert.ok(start >= 0 && end > start);
+  const scheduled = [];
+  const S = { cat: { apps: [] }, listGate: 'Android games are only open to testers for now.' };
+  const make = new Function('S', 'invoke', 'ownedHere', 'uniq', 'thumbOf', 'tileThumb', 'catalogArt', 'webUrl', 'setTimeout', 'clearTimeout', 'window',
+    `${app.slice(start, end)}\nreturn { catalogRetrySoon };`);
+  const { catalogRetrySoon } = make(S, async () => { throw new Error('unreachable'); }, (x) => x, (x) => x, (x) => x, () => 160, () => '', (x) => x,
+    (fn, ms) => { scheduled.push(ms); return scheduled.length; }, () => {}, {});
+  catalogRetrySoon(undefined, [1234]);
+  assert.deepEqual(scheduled, []);
+  S.listGate = '';
+  catalogRetrySoon(undefined, [1234]);
+  assert.deepEqual(scheduled, [1234]);
 });
 
 test('the phone pool starts on Android versions and the toggle brings back the full list', async () => {

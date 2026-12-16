@@ -10,6 +10,7 @@ const path = require('node:path');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const phone = read('ui/phone.js');
+const app = read('ui/app.js');
 const css = read('ui/phone.css');
 const body = (name) => phone.match(new RegExp(`function ${name}\\([^)]*\\) \\{[^]*?\\n  \\}\\n`))[0];
 
@@ -122,7 +123,9 @@ test('the hub, catalogue, lists and Big Picture tiles carry the badge and the ar
   assert.match(lrow, /\$\{coverBox\(a\)\}\$\{twinsBadgeHtml\(a, true\)\}/);
   assert.match(phone, /const bpCover = .*aria-label="\$\{esc\(a\.name \+ twinsAriaSuffix\(a\)\)\}"/);
   assert.match(phone, /invoke\('source_twins'\)/);
-  assert.match(phone, /\btwinsLoad\(\);\n    \/\/ Easy Setup's last look/);
+  assert.match(phone, /window\.phoneTwinsLoad = twinsLoad/);
+  assert.match(app, /if \(typeof window !== 'undefined' && typeof window\.phoneTwinsLoad === 'function'\) window\.phoneTwinsLoad\(\);/);
+  assert.match(phone, /if \(S\.cat\) twinsLoad\(\);/);
 });
 
 test('the badge keeps the deep-console tokens: amber on abyss, dimmed when missing', () => {

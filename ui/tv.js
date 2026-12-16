@@ -2177,7 +2177,7 @@
   function starSheet() {
     const head = `<h3>${esc(t('Star RecompDeck on GitHub'))}</h3><p class="tv-sh-p">${esc(t('RecompDeck is free and made in the open. A star takes a second and helps more players find it, and shows the developers that their recomps matter.'))}</p>
       <ol class="star-steps"><li><span>1</span>${esc(t('Star on GitHub opens the project\'s page in your browser.'))}</li><li><span>2</span>${esc(t('Sign in to GitHub, then press Star at the top right.'))}</li></ol>
-      <div class="star-fake" aria-hidden="true"><span class="sf-repo">${GH_SVG(18)}<b>elripalda</b> / RecompDeck</span><span class="sf-btn">${STAR_SVG(16)}Star</span></div>
+      <div class="star-fake" aria-hidden="true"><span class="sf-repo">${GH_SVG(18)}${esc(GH_REPO_LABEL)}</span><span class="sf-btn">${STAR_SVG(16)}Star</span></div>
       <p class="tv-sh-p tv-star-later">${esc(t('Or star it later from your PC.'))}</p>`;
     sheet('', [
       { label: t('Star on GitHub'), icon: 'star', run: () => starOpen().then((ok) => { if (ok) toast(t('Thanks! Press Star at the top right.')); }) },

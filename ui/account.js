@@ -21,9 +21,9 @@ async function loadAccount(fresh) {
   try { S.account = await invoke('account_state', { fresh: !!fresh }); } catch (e) { S.account = S.account || { signedIn: false }; }
   // Signed in (or out) just now: what each game's Saves tab knew is out of date.
   if (was !== !!S.account.signedIn) { S.saves = {}; S.savesAll = null; S.myReports = null; forgetSaveStatus(); }
-  // Signing out on Android drops a tester's Android list: the public one is asked for instead.
-  // Signing in needs no re-ask: the list loads the same signed out (catalog.rs falls back).
-  if (was && !S.account.signedIn && S.os === 'android' && S.cat && typeof loadCatalog === 'function') loadCatalog(true).then(() => { render(true); androidRedraw(); });
+  // Android's list can change with the account (the tester gate): ask for it again after the
+  // session changes, or when a sign-in is what can clear the gate.
+  if (was !== !!S.account.signedIn && S.os === 'android' && S.cat && (S.listGate || was) && typeof loadCatalog === 'function') loadCatalog(true).then(() => { render(true); androidRedraw(); });
   renderAccountBits();
   // Their gamer profile (level, ring, calling card), for the sidebar and Settings > Account.
   loadMyCard();
