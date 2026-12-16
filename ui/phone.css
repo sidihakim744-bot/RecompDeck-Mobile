@@ -1503,6 +1503,26 @@ body .ph-mini.ph-glassy{border-radius:12px}
 .ph-verpill{border-radius:6px}
 .ph-onpc{border-radius:12px;background:var(--p1)}
 
+/* ---------- covers: whether the original game is in the player's sources ---------- */
+/* The PC cover's twin badge, in this world's tokens: an amber square and the copy's console dot
+   on a dark abyss plate over the art when a compatible copy is in the sources; a dimmed plate
+   with a hollow square when none is. Bottom-left like Easy Setup, above its disc when both are
+   there. The list row's 46px thumb is too small for the word, so it keeps only the marks. */
+.ph-cwrap{position:relative;display:block;flex:none}
+.ph-twin{position:absolute;left:6px;bottom:6px;z-index:2;display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:6px;font:700 10px var(--ff);letter-spacing:.05em;text-transform:uppercase;white-space:nowrap;pointer-events:none;background:rgba(7,19,26,.85);color:#F1F7F5;border:1px solid rgba(232,184,75,.55)}
+.ph-twin.above{bottom:36px}
+.ph-twin .tw-sq{flex:none;width:8px;height:8px;border-radius:2px;background:#E8B84B}
+.ph-twin .tw-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--c,#A9C1C4)}
+.ph-twin.miss{background:rgba(7,19,26,.62);border-color:rgba(241,247,245,.28);color:rgba(241,247,245,.62)}
+.ph-twin.miss .tw-sq{background:transparent;border:1.5px solid rgba(241,247,245,.45)}
+.ph-twin.mini{height:18px;padding:0 5px;gap:4px}
+.ph-twin.mini .tw-w{display:none}
+.ph-twin.mini .tw-sq{width:7px;height:7px}
+.ph-twin.mini .tw-dot{width:7px;height:7px}
+.ph-lrow .ph-twin{left:3px;bottom:3px}
+.ph-lrow .ph-twin.above{bottom:22px}
+#phone.ph-hc .ph-twin.miss{color:rgba(241,247,245,.85)}
+
 /* ---------- Home: the featured game stands in the doorway ---------- */
 .ph-hero>button{height:540px}
 .ph-land .ph-hero>button{height:380px}

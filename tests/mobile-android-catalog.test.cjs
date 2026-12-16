@@ -112,8 +112,8 @@ test('a phone card carries the Android badge only with an Android version', () =
   const f = loadApp(androidS());
   const line = phone.split('\n').find((l) => l.includes('const card = (a, sub) =>'));
   assert.ok(line);
-  const make = new Function('esc', 't', 'coverBox', 'listLine', 'hasAndroid', `${line}\nreturn card;`);
-  const card = make((s) => String(s), (s) => s, () => '<cover>', () => 'sub', f.hasAndroid);
+  const make = new Function('esc', 't', 'coverBox', 'listLine', 'hasAndroid', 'twinsBadgeHtml', 'twinsAriaSuffix', `${line}\nreturn card;`);
+  const card = make((s) => String(s), (s) => s, () => '<cover>', () => 'sub', f.hasAndroid, () => '', () => '');
   assert.match(card(Object.assign({ name: 'A' }, androidBySystems)), /ph-tag dark adb">Android<\/span>/);
   assert.doesNotMatch(card(Object.assign({ name: 'C' }, pcOnly)), /adb/);
 });

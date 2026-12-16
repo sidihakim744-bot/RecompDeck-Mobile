@@ -178,6 +178,56 @@
   // The green disc in a cover's corner: an Easy Setup game, one that takes the player's own copy and
   // gets it from the launcher (the same disc as the website and the PC launcher, without the words).
   const easyDot = (a) => (a && !a.pc_only && !a.soon && needsCopy(a) ? `<span class="ph-easy" role="img" aria-label="${esc(t('Easy Setup'))}">${DISC_S}</span>` : '');
+  // The original game in the player's sources, said on the cover as on the PC cover (app.js's
+  // twinsBadgeOf and twinsBadgeHtml there): the core's source_twins map, asked once a session
+  // and kept in memory. Until it answers — or if the ask fails — S.twinsMap stays null and no
+  // cover says anything: never a guessed "Unavailable", and the screen never waits on it. Only
+  // a recomp that needs its original gets a badge: a source game, a Coming Soon one, one already
+  // in the Library, one whose entry says no original is needed, and one with no original named
+  // and no such declaration stay bare, and so does one with a download running (its ring speaks
+  // instead, as the PC poster's progress bar does).
+  let twinsAsk = null;
+  function twinsLoad() {
+    if (twinsAsk) return twinsAsk;
+    twinsAsk = (async () => {
+      try {
+        const map = await invoke('source_twins');
+        if (!map || typeof map !== 'object' || Array.isArray(map)) { S.twinsMap = null; return; }
+        if (JSON.stringify(map) === JSON.stringify(S.twinsMap)) return;
+        S.twinsMap = map;
+        soon();
+      } catch (e) { S.twinsMap = null; }
+    })();
+    return twinsAsk;
+  }
+  function twinsBadgeOf(a) {
+    const map = S.twinsMap;
+    if (!a || !map) return null;
+    if (a.source || a.soon || (S.library || {})[a.id]) return null;
+    if (a.requires_original_game === false) return null;
+    if (a.requires_original_game !== true && !a.game) return null;
+    if ((S.jobs || {})[a.id]) return null;
+    const hit = map[a.id] || map[typeof parentId === 'function' ? parentId(a.id) : a.id];
+    return hit ? { have: true, con: hit.console || null } : { have: false };
+  }
+  // The cover chip: an amber square and the copy's console dot when a compatible copy is in
+  // the sources, a dimmed hollow square when none is. Bottom-left like Easy Setup, above its
+  // disc when both are there. mini is the list row's thumb, too small for the word.
+  function twinsBadgeHtml(a, mini) {
+    const b = twinsBadgeOf(a);
+    if (!b) return '';
+    const up = a && !a.pc_only && !a.soon && needsCopy(a) ? ' above' : '';
+    const cls = mini ? ' mini' : '';
+    if (!b.have) return `<span class="ph-twin miss${up}${cls}" aria-hidden="true"><i class="tw-sq"></i><span class="tw-w">${esc(t('Unavailable'))}</span></span>`;
+    const dot = b.con ? `<span class="tw-dot" style="--c:${CONSOLE_COLORS[b.con] || CONSOLE_COLORS.other}" aria-hidden="true"></span>` : '';
+    return `<span class="ph-twin have${up}${cls}" aria-hidden="true"><i class="tw-sq"></i>${dot}<span class="tw-w">${esc(t('Available'))}</span></span>`;
+  }
+  // What a screen reader hears after the game's name on its tile's button.
+  function twinsAriaSuffix(a) {
+    const b = twinsBadgeOf(a);
+    if (!b) return '';
+    return b.have ? `, ${t('Original game available')}` : `, ${t('No Original in Your Sources')}`;
+  }
   // A big cover that opens with a smaller copy already on screen (the one just tapped), so it never
   // shows empty, and takes the sharp one once that has loaded and decoded.
   const shownFirst = (sharp, ...smaller) => (SEEN.has(sharp) ? sharp : smaller.find((u) => u && SEEN.has(u)) || sharp);
@@ -341,7 +391,7 @@
     return `<svg class="ph-ring" width="${sz}" height="${sz}" viewBox="0 0 ${sz} ${sz}"><circle class="tr" cx="${sz / 2}" cy="${sz / 2}" r="${r}"/><circle class="pr" data-pr="${esc(id)}" data-c="${c}" cx="${sz / 2}" cy="${sz / 2}" r="${r}" stroke-dasharray="${c}" stroke-dashoffset="${off}"/></svg>`;
   };
 
-  const card = (a, sub) => `<button type="button" class="ph-gcard ph-press" data-open="${esc(a.id)}" data-key="g:${esc(a.id)}"><span style="position:relative;display:block">${coverBox(a)}${typeof hasAndroid === 'function' && hasAndroid(a) ? `<span class="ph-tag dark adb">${esc(t('Android'))}</span>` : ''}</span><span class="ph-gname">${esc(a.name)}</span><span class="ph-gsub">${sub == null ? listLine(a) : sub}</span></button>`;
+  const card = (a, sub) => `<button type="button" class="ph-gcard ph-press" data-open="${esc(a.id)}" data-key="g:${esc(a.id)}" aria-label="${esc(a.name + twinsAriaSuffix(a))}"><span style="position:relative;display:block">${coverBox(a)}${twinsBadgeHtml(a)}${typeof hasAndroid === 'function' && hasAndroid(a) ? `<span class="ph-tag dark adb">${esc(t('Android'))}</span>` : ''}</span><span class="ph-gname">${esc(a.name)}</span><span class="ph-gsub">${sub == null ? listLine(a) : sub}</span></button>`;
   // The small button beside a game in a list, as an app store has it: Get installs right there,
   // Open starts the game, and a download shows its ring (a tap cancels it).
   function getBtn(a) {
@@ -361,7 +411,7 @@
   }
   function lrow(a, opt = {}) {
     const rank = opt.rank ? `<span class="ph-rank"${RANK_COLORS[opt.rank - 1] ? ` style="color:${RANK_COLORS[opt.rank - 1]}"` : ''}>${opt.rank}</span>` : '';
-    return `<div class="ph-lrow" data-key="r:${esc(a.id)}"><button type="button" class="ph-lmain ph-press" data-open="${esc(a.id)}">${rank}${coverBox(a)}<span class="ph-col ph-grow"><span class="ph-gname">${esc(a.name)}</span><span class="ph-gsub">${opt.sub == null ? listLine(a) : opt.sub}</span></span></button>${opt.right == null ? getBtn(a) : opt.right}</div>`;
+    return `<div class="ph-lrow" data-key="r:${esc(a.id)}"><button type="button" class="ph-lmain ph-press" data-open="${esc(a.id)}" aria-label="${esc(a.name + twinsAriaSuffix(a))}">${rank}<span class="ph-cwrap">${coverBox(a)}${twinsBadgeHtml(a, true)}</span><span class="ph-col ph-grow"><span class="ph-gname">${esc(a.name)}</span><span class="ph-gsub">${opt.sub == null ? listLine(a) : opt.sub}</span></span></button>${opt.right == null ? getBtn(a) : opt.right}</div>`;
   }
   const empty = (icon, html) => `<div class="ph-empty"><span class="ph-ei">${ic(icon)}</span>${html}</div>`;
   const secHead = (title, more) => `<div class="ph-sech"><h2>${esc(title)}</h2>${more || ''}</div>`;
@@ -3536,7 +3586,7 @@
     const p = padArt(ui().tv_glyphs || (typeof padKind === 'function' ? padKind() : S.padKind) || 'xbox', n);
     return `<i class="glyph" style="--m:url(${p.url})" role="img" aria-label="${esc(t(p.name))}"></i>`;
   };
-  const bpCover = (a, key, sub) => `<button type="button" class="ph-bpc ph-press" data-bp="game" data-id="${esc(a.id)}" data-key="${esc(key)}" aria-label="${esc(a.name)}">${coverBox(a, isBusy(a) ? 'dim' : '', '', 180)}${isBusy(a) ? `<span class="ph-ringp">${ring(a.id, 40)}</span>` : ''}${sub == null ? '' : `<span class="ph-gname" dir="auto">${esc(a.name)}</span><span class="ph-gsub">${sub}</span>`}</button>`;
+  const bpCover = (a, key, sub) => `<button type="button" class="ph-bpc ph-press" data-bp="game" data-id="${esc(a.id)}" data-key="${esc(key)}" aria-label="${esc(a.name + twinsAriaSuffix(a))}"><span class="ph-cwrap">${coverBox(a, isBusy(a) ? 'dim' : '', '', 180)}${twinsBadgeHtml(a)}</span>${isBusy(a) ? `<span class="ph-ringp">${ring(a.id, 40)}</span>` : ''}${sub == null ? '' : `<span class="ph-gname" dir="auto">${esc(a.name)}</span><span class="ph-gsub">${sub}</span>`}</button>`;
   function bpInfo(a, full) {
     const id = esc(a.id), lib = S.library[a.id];
     const tags = (a.origin ? `<span class="ph-tag lt">${esc(conName(a))}</span>` : '') + (GENRES[a.genre] ? `<span class="ph-tag dark">${esc(t(GENRES[a.genre]))}</span>` : '') + (stateOf(a) === 'update' ? `<span class="ph-tag acc">${esc(t('Update Ready'))}</span>` : '');
@@ -3576,7 +3626,7 @@
     const sh = bpShelf();
     if (!sh.length) return `<div class="ph-bpnone" data-key="none"><span class="ph-spin"></span><span>${esc(S.offline ? t("Can't reach recomplauncher.com right now.") : t('Loading…'))}</span></div>`;
     if (!sh.some((a) => a.id === bp.focus)) bp.focus = sh[0].id;
-    const shelf = sh.map((a) => `<button type="button" class="ph-press${a.id === bp.focus ? ' f' : ''}" data-bp="focus" data-id="${esc(a.id)}" data-key="s:${esc(a.id)}" aria-label="${esc(a.name)}">${coverBox(a, '', '', 180)}</button>`).join('');
+    const shelf = sh.map((a) => `<button type="button" class="ph-press${a.id === bp.focus ? ' f' : ''}" data-bp="focus" data-id="${esc(a.id)}" data-key="s:${esc(a.id)}" aria-label="${esc(a.name + twinsAriaSuffix(a))}"><span class="ph-cwrap">${coverBox(a, '', '', 180)}${twinsBadgeHtml(a)}</span></button>`).join('');
     return `<div class="ph-bpscroll home" data-key="home"><section class="ph-bphero" data-key="hero">${bpInfo(appOf(bp.focus))}<div class="ph-bpshelf" data-key="shelf">${shelf}</div></section><div class="ph-bprows" data-key="rows">${bpRows()}</div></div>`;
   }
   // Library and Catalog: covers in a grid, a few rows at a time. The Catalog narrows by console or
@@ -3614,7 +3664,7 @@
   function bpFlowHTML(list, head) {
     const at = bpFlowAt(list);
     bp.flow = list[at].id;
-    const box = (a, i) => `<button type="button" class="ph-fc${i === at ? ' f' : ''}" data-bp="flow" data-id="${esc(a.id)}" data-i="${i}" data-key="f:${esc(a.id)}" aria-label="${esc(a.name)}" style="${flowPose(i - at)}">${coverBox(a, isBusy(a) ? 'dim' : '', '', 240)}${isBusy(a) ? `<span class="ph-ringp">${ring(a.id, 40)}</span>` : ''}</button>`;
+    const box = (a, i) => `<button type="button" class="ph-fc${i === at ? ' f' : ''}" data-bp="flow" data-id="${esc(a.id)}" data-i="${i}" data-key="f:${esc(a.id)}" aria-label="${esc(a.name + twinsAriaSuffix(a))}" style="${flowPose(i - at)}"><span class="ph-cwrap">${coverBox(a, isBusy(a) ? 'dim' : '', '', 240)}${twinsBadgeHtml(a)}</span>${isBusy(a) ? `<span class="ph-ringp">${ring(a.id, 40)}</span>` : ''}</button>`;
     return `<div class="ph-bpscroll ph-bpflow" data-key="flow:${bp.tab}">${head}<div class="ph-flow" data-key="fl"><div class="ph-flowrow">${list.map(box).join('')}</div></div><div class="ph-flowcap" data-key="cap">${flowCap(list[at])}</div></div>`;
   }
   // To the i-th cover: the row turns to it, its name and art come up.
@@ -4322,6 +4372,9 @@
     drawNav();
     drawMini();
     filesCheck();
+    // The sources' twins map, for the cover badges: asked once a session, off the critical
+    // path — Home is drawn without it and redraws when it answers (twinsLoad).
+    twinsLoad();
     // Easy Setup's last look, for the game pages (a new look waits until something needs one).
     if (CP.files === null) setTimeout(() => cpLoad(false), 3000);
     if (!P.booted) boot();

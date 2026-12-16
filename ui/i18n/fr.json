@@ -4089,5 +4089,8 @@
  "Blocked": "Bloqué",
  "Capabilities": "Capacités",
  "What this phone version can do, and what it can't yet.": "Ce que cette version téléphone sait faire, et ce qu'elle ne sait pas encore.",
- "Capabilities unavailable right now.": "Capacités indisponibles pour le moment."
+ "Capabilities unavailable right now.": "Capacités indisponibles pour le moment.",
+ "Available": "Disponible",
+ "Unavailable": "Indispo",
+ "No Original in Your Sources": "Aucun original dans tes sources"
 }

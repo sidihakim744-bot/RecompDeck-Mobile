@@ -4079,5 +4079,8 @@
  "Blocked": "Blocked",
  "Capabilities": "Capabilities",
  "What this phone version can do, and what it can't yet.": "What this phone version can do, and what it can't yet.",
- "Capabilities unavailable right now.": "Capabilities unavailable right now."
+ "Capabilities unavailable right now.": "Capabilities unavailable right now.",
+ "Available": "Available",
+ "Unavailable": "Unavailable",
+ "No Original in Your Sources": "No Original in Your Sources"
 }
