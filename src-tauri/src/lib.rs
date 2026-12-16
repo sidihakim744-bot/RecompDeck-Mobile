@@ -6629,6 +6629,10 @@ async fn source_check(st: State<'_, App>, id: String) -> Res<Value> {
     // is a success, a confirmed-gone one a failure; "unknown" says nothing and
     // records nothing), saved once for the whole game.
     let mut health = sources::load_health(&st.dir);
+    // The same answers, per link: a confirmed-dead link is off in the chooser
+    // from the next opening, a confirmed one clears an earlier dead marking,
+    // and an "unknown" answer records nothing against the link at all.
+    let mut probes = sources::load_link_probes(&st.dir);
     for (i, d) in g.downloads.iter().enumerate() {
         for (host, uris) in sources::groups(d) {
             for u in uris {
@@ -6638,11 +6642,13 @@ async fn source_check(st: State<'_, App>, id: String) -> Res<Value> {
                     "dead" => sources::record_health_failure(&mut health, &host, now()),
                     _ => {}
                 }
+                sources::record_check_outcome(&mut probes, &u, state, &why, now());
                 out.push(json!({"option": i, "host": host, "link": u, "state": state, "why": why}));
             }
         }
     }
     let _ = sources::save_health(&st.dir, &health);
+    let _ = sources::save_link_probes(&st.dir, &probes);
     Ok(json!(out))
 }
 
@@ -7413,19 +7419,29 @@ async fn debrid_device_poll(st: State<'_, App>, client_id: String, device_code: 
 /// plus what the core decided about them — how many distinct sites it is on, its parsed size
 /// in bytes, whether no link of it is readable without a debrid service, and which one is
 /// recommended. Each host on an option also says whether it needs a service, whether it can
-/// be used now, and whether it is the recommended host (the first usable one of the
+/// be used now, its probed verdict (`state`/`stateCode`: valid, unknown, dead, and the
+/// rest), and whether it is the recommended host (the first usable one of the
 /// recommended option). The window shows these answers instead of ranking the copies itself.
 /// The service's host list is not fetched here (opening options must not wait on the
 /// service): ranking uses the same "no list known" assumption the installer falls back
-/// to, while `needsDebrid` is decided from the links alone.
-#[tauri::command]
-fn source_options(st: State<'_, App>, id: String) -> Res<Value> {
+/// to, while `needsDebrid` is decided from the links alone. Links are probed before the
+/// options are graded — header-only, a few at a time, and not again while a verdict is
+/// fresh (`sources::probe_links`) — so a link the server already said is gone shows as
+/// dead and off here, instead of failing an install minutes later.
+#[tauri::command(async)]
+async fn source_options(st: State<'_, App>, id: String) -> Res<Value> {
     let ui = st.lib.lock().unwrap().settings.ui.clone();
     let g = sources::find(&st.dir, &ui, &id).ok_or_else(|| Error::Msg("That game isn't in your sources anymore.".into()))?;
-    let debrid_active = sources::debrid(&st.dir).is_some();
+    let debrid = sources::debrid(&st.dir);
+    let debrid_active = debrid.is_some();
     let health = sources::load_health(&st.dir);
     let recommended = sources::rank_downloads_with_health(&g.downloads, debrid_active, &[], Some(&health)).first().copied();
-    Ok(sources::options_json(&g.downloads, debrid_active, recommended))
+    let mut probes = sources::load_link_probes(&st.dir);
+    let uris: Vec<String> = g.downloads.iter().flat_map(|d| d.uris.iter().cloned()).collect();
+    sources::probe_links(&st.http, &uris, debrid.as_ref(), &[], &mut probes).await;
+    let _ = sources::save_link_probes(&st.dir, &probes);
+    let debrid_service = debrid.as_ref().map(|d| sources::debrid_name(&d.service)).unwrap_or("");
+    Ok(sources::options_json_with_probes(&g.downloads, debrid_active, debrid_service, recommended, &probes))
 }
 
 /// Install a source game from one of its download options: each site's copy is tried in turn
@@ -7884,6 +7900,10 @@ async fn install_from_source(
     // sites is demoted inside its class), and the record is kept up to date as
     // groups answer below.
     let mut health = sources::load_health(&st.dir);
+    // Each link's probed verdict, kept up to date as groups answer below: it
+    // grades the try order (a confirmed-dead group is the last fallback, never
+    // the first), and a group that answers clears its links' markings.
+    let mut probes = sources::load_link_probes(&st.dir);
     let mut tries: Vec<(String, sources::Download)> = vec![];
     let mut add = |game: &sources::Game, chosen: Option<usize>| {
         let ranked = sources::rank_downloads_with_health(&game.downloads, debrid.is_some(), &hosters, Some(&health));
@@ -7914,13 +7934,11 @@ async fn install_from_source(
     for (try_index, (where_, dl)) in tries.iter().enumerate() {
         let host_groups = sources::groups(dl);
         // The player's chosen host goes first on the option they chose — the first try,
-        // by `add` above — and stays a fallback there like every other group; the other
-        // copies keep their usual order. An unknown label changes nothing.
-        let host_groups = if try_index == 0 {
-            sources::order_groups(host_groups, chosen_host)
-        } else {
-            host_groups
-        };
+        // by `add` above — unless it has since been confirmed dead, in which case it
+        // stays a fallback at the back like every other dead group; the other copies
+        // keep their graded order (valid, unproven, dead). An unknown label changes
+        // nothing beyond that grading.
+        let host_groups = sources::order_groups_with_probes(host_groups, if try_index == 0 { chosen_host } else { None }, debrid.is_some(), &probes);
         for (host, uris) in host_groups {
             // The same link may be in two copies: it's downloaded once. Two spellings
             // of one magnet (same infohash, other trackers) are one torrent, not two
@@ -7957,6 +7975,11 @@ async fn install_from_source(
             // couldn't even be read may be the debrid service's answer, not the
             // site's).
             let mut download_attempted = false;
+            // The link whose own failure failed this group, when the failure was
+            // a link's (not a size check's or a torrent's): its answer is what
+            // the per-link record below is told, so a 404 here marks that link
+            // dead for the next chooser opening, not the whole host.
+            let mut failed_link: Option<String> = None;
             let mut resolved_count = 0usize;
             let mut file_index = 0usize;
             for u in &fresh {
@@ -8012,6 +8035,7 @@ async fn install_from_source(
                         Err(e) => {
                             last_err = Some(e);
                             failed = true;
+                            failed_link = Some(u.clone());
                             break;
                         }
                     },
@@ -8056,6 +8080,7 @@ async fn install_from_source(
                         Err(e) => {
                             last_err = Some(e);
                             failed = true;
+                            failed_link = Some(u.clone());
                             break;
                         }
                     }
@@ -8088,6 +8113,19 @@ async fn install_from_source(
             if failed && download_attempted {
                 sources::record_health_failure(&mut health, &host, now());
                 let _ = sources::save_health(&st.dir, &health);
+            }
+            // The same failure, per link: only an answer that itself says the
+            // file is gone (a 404/410, a resolver's gone) marks the failing
+            // link dead for the next chooser opening — a busy or silent server
+            // records an Unknown at most, and a torrent link nothing at all.
+            if failed {
+                if let Some(link) = &failed_link {
+                    let outcome = last_err.as_ref().and_then(|e| sources::error_link_outcome(&e.to_string()));
+                    if let Some((state, code)) = outcome {
+                        sources::record_link_probe(&mut probes, link, sources::LinkProbe { state, code, reason: last_err.as_ref().map(|e| e.to_string()).unwrap_or_default(), at: now() });
+                        let _ = sources::save_link_probes(&st.dir, &probes);
+                    }
+                }
             }
             let mut paths: Vec<PathBuf> = files.iter().map(|f| match f { GroupFile::File(p) => p.clone(), GroupFile::Folder(p) => p.clone() }).collect();
             paths.extend(bt_dirs.iter().cloned());
@@ -8163,6 +8201,12 @@ async fn install_from_source(
         }
         sources::record_health_success(&mut health, &host, now());
         let _ = sources::save_health(&st.dir, &health);
+        // This group's links just answered and downloaded: whatever they were
+        // marked before (dead included), they work — clear it per link.
+        for u in &fresh {
+            sources::record_link_success(&mut probes, u, now());
+        }
+        let _ = sources::save_link_probes(&st.dir, &probes);
         report(Progress::step(id, "place"));
         return Ok(());
         }

@@ -858,6 +858,37 @@ pub fn order_groups(mut groups: Vec<(String, Vec<String>)>, chosen: Option<&str>
     groups
 }
 
+/// The groups of one option in install order, graded first: proven (`Valid`)
+/// groups, then the unproven-but-usable (`Unknown`, `Torrent`), then debrid-only
+/// ones, then confirmed-dead ones last — each class keeping its usual relative
+/// order — with the group the player chose moved to the front of its own accord.
+/// The one exception: a chosen group that has since been confirmed dead is not
+/// promoted. What the player picked when it looked alive must not jump the queue
+/// ahead of groups that answer, now that the record says it is gone; it stays
+/// where its class puts it, as the last fallback. No choice, or a label no group
+/// carries, leaves the graded order as the answer.
+pub fn order_groups_with_probes(groups: Vec<(String, Vec<String>)>, chosen: Option<&str>, debrid_active: bool, probes: &LinkProbes) -> Vec<(String, Vec<String>)> {
+    let mut graded: Vec<(u8, usize, (String, Vec<String>))> = groups
+        .into_iter()
+        .enumerate()
+        .map(|(i, g)| {
+            let rank = classify_group(&g.1, debrid_active, probes).state.rank();
+            (rank, i, g)
+        })
+        .collect();
+    graded.sort_by_key(|(rank, i, _)| (*rank, *i));
+    let mut out: Vec<(String, Vec<String>)> = graded.into_iter().map(|(_, _, g)| g).collect();
+    let Some(chosen) = chosen else { return out };
+    let Some(pos) = out.iter().position(|(host, _)| host == chosen) else { return out };
+    let rank = classify_group(&out[pos].1, debrid_active, probes).state.rank();
+    if rank == LinkState::Dead.rank() {
+        return out;
+    }
+    let group = out.remove(pos);
+    out.insert(0, group);
+    out
+}
+
 /// The sites one download option is on: its distinct link hosts. A copy on 3 sites can
 /// lose one site and still install; a copy in 10 parts on 1 site cannot.
 pub fn download_sites(d: &Download) -> usize {
@@ -888,22 +919,45 @@ pub fn game_needs_debrid(g: &Game) -> bool {
     !g.downloads.is_empty() && g.downloads.iter().all(download_needs_debrid)
 }
 
-/// The `source_options` answer for one game's downloads: each option with its title, size and
-/// sites, and each host group with whether it needs a debrid service, whether it can be used
-/// now, and whether it is the recommended one. A host is recommended only when its option is
-/// the recommended one and it is that option's first usable group, in `groups` order (the
-/// order the installer tries them in): an unavailable group is never the recommended host,
-/// and an option with no usable group recommends no host at all.
+/// The `source_options` answer for one game's downloads, unprobed: each option with its
+/// title, size and sites, and each host group with whether it needs a debrid service,
+/// whether it can be used now, and whether it is the recommended one. A host is
+/// recommended only when its option is the recommended one and it is that option's first
+/// usable group in graded order: an unavailable group is never the recommended host, and
+/// an option with no usable group recommends no host at all.
 pub fn options_json(downloads: &[Download], debrid_active: bool, recommended: Option<usize>) -> Value {
+    options_json_with_probes(downloads, debrid_active, "", recommended, &LinkProbes::new())
+}
+
+/// `options_json` graded by the probed verdicts in `probes`: each option's hosts
+/// come back sorted `Valid` first, then the selectable unproven (`Unknown`,
+/// `Torrent`), then debrid-only, then confirmed-dead last — stable within a
+/// class — and each host says its verdict (`state`, and for a dead one the
+/// confirming `stateCode`/`stateReason`), whether it can be used now, whether
+/// it is a torrent group (`torrent`: the one kind with two roads when a debrid
+/// service is configured — through it, or the launcher's own torrent engine),
+/// and whether it is the recommended one (the first usable host of the recommended
+/// option, in this graded order: a dead host is never it). Each option also
+/// carries `debridService`: the configured service's display name, or "" when
+/// none is.
+pub fn options_json_with_probes(downloads: &[Download], debrid_active: bool, debrid_service: &str, recommended: Option<usize>, probes: &LinkProbes) -> Value {
     Value::Array(
         downloads
             .iter()
             .enumerate()
             .map(|(i, d)| {
                 let host_groups = groups(d);
-                let availabilities: Vec<HostAvailability> = host_groups.iter().map(|(h, uris)| group_availability(h, uris, debrid_active)).collect();
+                let mut graded: Vec<(u8, usize, String, usize, GroupLink)> = host_groups
+                    .iter()
+                    .enumerate()
+                    .map(|(j, (h, uris))| {
+                        let g = classify_group(uris, debrid_active, probes);
+                        (g.state.rank(), j, h.clone(), uris.len(), g)
+                    })
+                    .collect();
+                graded.sort_by_key(|(rank, j, _, _, _)| (*rank, *j));
                 let recommended_host = if Some(i) == recommended {
-                    availabilities.iter().position(|a| a.available)
+                    graded.iter().position(|(_, _, _, _, g)| g.available)
                 } else {
                     None
                 };
@@ -912,16 +966,21 @@ pub fn options_json(downloads: &[Download], debrid_active: bool, recommended: Op
                     "title": d.title,
                     "fileSize": d.file_size,
                     "uploadDate": d.upload_date,
-                    "hosts": host_groups.iter().enumerate().map(|(j, (h, l))| json!({
+                    "hosts": graded.iter().enumerate().map(|(j, (_, _, h, links, g))| json!({
                         "host": h,
-                        "links": l.len(),
-                        "needsDebrid": availabilities[j].needs_debrid,
-                        "available": availabilities[j].available,
+                        "links": links,
+                        "needsDebrid": g.needs_debrid,
+                        "torrent": g.state == LinkState::Torrent,
+                        "available": g.available,
                         "recommended": Some(j) == recommended_host,
+                        "state": g.state.as_str(),
+                        "stateCode": g.code,
+                        "stateReason": g.reason,
                     })).collect::<Vec<_>>(),
                     "sites": download_sites(d),
                     "sizeBytes": size_bytes_of(d),
                     "needsDebrid": download_needs_debrid(d),
+                    "debridService": debrid_service,
                     "recommended": Some(i) == recommended,
                 })
             })
@@ -1035,6 +1094,275 @@ pub fn save_health(base: &Path, health: &HealthMap) -> std::io::Result<()> {
     }
     let bytes = serde_json::to_vec(&Value::Object(map)).map_err(std::io::Error::other)?;
     crate::secret::write_private(&health_file(base), &bytes)
+}
+
+/// One link's last probe verdict, kept beside the per-host health record above:
+/// what answered, the status that said it (when it was a status), and when. The
+/// map is keyed by the exact link — a dead verdict condemns that link only, never
+/// its host: another copy on the same site keeps answering for itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkProbe {
+    pub state: LinkState,
+    pub code: u16,
+    pub reason: String,
+    pub at: u64,
+}
+
+/// Every probed link's verdict, by its exact URL.
+pub type LinkProbes = std::collections::HashMap<String, LinkProbe>;
+
+/// How long a verdict is trusted before the link is probed again. A dead link's
+/// 24 h is the long one: it is not re-probed at every chooser opening, but a site
+/// that revives a file is not condemned forever either. A later success (a probe
+/// or a finished download) replaces the verdict at once, window or not.
+const PROBE_VALID_SECS: u64 = 15 * 60;
+const PROBE_UNKNOWN_SECS: u64 = 5 * 60;
+const PROBE_DEAD_SECS: u64 = 24 * 60 * 60;
+/// Nothing older than this stays in the file: the cache is answers, not history.
+const PROBE_KEEP_SECS: u64 = 30 * 24 * 60 * 60;
+/// One probe's allowance — a HEAD (and, when refused, its one-byte Range GET)
+/// against this, and a resolution against the longer bound in `probe_link`.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+const PROBE_RESOLVE_TIMEOUT: Duration = Duration::from_secs(8);
+/// Probes run a few at a time, never a burst: opening the chooser must not be
+/// what gets the player rate-limited by the very hosts it is checking.
+const PROBE_CONCURRENCY: usize = 4;
+
+fn probe_fresh(p: &LinkProbe, now: u64) -> bool {
+    let window = match p.state {
+        LinkState::Valid => PROBE_VALID_SECS,
+        LinkState::Dead => PROBE_DEAD_SECS,
+        LinkState::NeedsDebrid | LinkState::Torrent => u64::MAX,
+        LinkState::Unknown => PROBE_UNKNOWN_SECS,
+    };
+    now.saturating_sub(p.at) < window
+}
+
+/// Whether this link needs a (fresh) probe before its options are built: never
+/// for a magnet or `.torrent` file (nothing to probe), never for a debrid-only
+/// site with no service (nothing allowed to ask), and not while a cached verdict
+/// is still inside its window — a known-dead link in particular is not re-probed
+/// at every opening.
+pub fn link_probe_needs(uri: &str, debrid_active: bool, probes: &LinkProbes, now: u64) -> bool {
+    if is_torrent_link(uri) {
+        return false;
+    }
+    if needs_debrid(uri) && !debrid_active {
+        return false;
+    }
+    match probes.get(uri) {
+        Some(p) => !probe_fresh(p, now),
+        None => true,
+    }
+}
+
+/// Note one probe verdict for a link. The rules that keep silence from condemning
+/// anything: an `Unknown` never overwrites a still-fresh `Dead` (a 403 from the
+/// same host right after its 404 says nothing new), and a magnet or `.torrent`
+/// file is never recorded (its verdict is `Torrent` by kind, not by probe).
+/// Anything conclusive — a fresh `Valid`, a confirmed `Dead` — replaces what was
+/// kept, so a later success always clears an earlier dead marking.
+pub fn record_link_probe(probes: &mut LinkProbes, uri: &str, probe: LinkProbe) {
+    if is_torrent_link(uri) {
+        return;
+    }
+    if probe.state == LinkState::Unknown {
+        if let Some(old) = probes.get(uri) {
+            if old.state == LinkState::Dead && probe_fresh(old, probe.at) {
+                return;
+            }
+        }
+    }
+    probes.insert(uri.to_string(), probe);
+}
+
+/// Note a link that downloaded (or resolved and answered) well: its verdict is
+/// `Valid` now, whatever it said before — this is what clears a dead marking a
+/// successful install or probe earned back.
+pub fn record_link_success(probes: &mut LinkProbes, uri: &str, now: u64) {
+    record_link_probe(probes, uri, LinkProbe { state: LinkState::Valid, code: 0, reason: String::new(), at: now });
+}
+
+/// Note what one finished check of a link said, in `check_link`'s words ("ok",
+/// "dead", or "unknown", with its "error NNN" reason when it carries one). An
+/// "unknown" outcome is recorded as `Unknown` — never as dead, however often it
+/// repeats.
+pub fn record_check_outcome(probes: &mut LinkProbes, uri: &str, state: &str, why: &str, now: u64) {
+    let probe = LinkProbe {
+        state: match state {
+            "ok" => LinkState::Valid,
+            "dead" => LinkState::Dead,
+            _ => LinkState::Unknown,
+        },
+        // `check_link`'s reason is a bare "error NNN"; an install error carries
+        // the same code as "(error NNN)" — read both shapes, the one place.
+        code: error_code_in(why).or_else(|| why.trim().strip_prefix("error ").and_then(|r| r.trim().parse().ok())).unwrap_or(0),
+        reason: why.to_string(),
+        at: now,
+    };
+    record_link_probe(probes, uri, probe);
+}
+
+/// What a failed install attempt says about its link, as a verdict: `Dead` only
+/// when the failure itself says the file is gone — a 404/410 in "(error NNN)", or
+/// a resolver's explicit gone answer (`resolution_failure_state`). A busy,
+/// refusing, or silent server answers `Unknown` here and is recorded as such:
+/// one failed download of a transient kind must never condemn a link.
+pub fn error_link_outcome(msg: &str) -> Option<(LinkState, u16)> {
+    if let Some(code) = error_code_in(msg) {
+        return Some((link_state_for_status(code), code));
+    }
+    if resolution_failure_state(msg) == "dead" {
+        return Some((LinkState::Dead, 0));
+    }
+    None
+}
+
+fn link_health_file(base: &Path) -> PathBuf {
+    dir(base).join("link-health.json")
+}
+
+fn link_state_from_name(name: &str) -> Option<LinkState> {
+    match name {
+        "valid" => Some(LinkState::Valid),
+        "dead" => Some(LinkState::Dead),
+        "unknown" => Some(LinkState::Unknown),
+        "needs_debrid" => Some(LinkState::NeedsDebrid),
+        "torrent" => Some(LinkState::Torrent),
+        _ => None,
+    }
+}
+
+/// Every probed link's verdict as last saved. Like `load_health`, the file is a
+/// cache of answers: absent, unreadable, or partly malformed reads as what it
+/// can, and entries past the keep window are dropped instead of trusted forever.
+pub fn load_link_probes(base: &Path) -> LinkProbes {
+    let mut out: LinkProbes = Default::default();
+    let Ok(raw) = serde_json::from_str::<Value>(&std::fs::read_to_string(link_health_file(base)).unwrap_or_default()) else {
+        return out;
+    };
+    let Some(map) = raw.as_object() else { return out };
+    let now = now_secs();
+    for (uri, p) in map {
+        let Some(p) = p.as_object() else { continue };
+        let Some(state) = p.get("state").and_then(Value::as_str).and_then(link_state_from_name) else { continue };
+        let at = p.get("at").and_then(Value::as_u64).unwrap_or(0);
+        if now.saturating_sub(at) >= PROBE_KEEP_SECS {
+            continue;
+        }
+        out.insert(
+            uri.clone(),
+            LinkProbe { state, code: p.get("code").and_then(Value::as_u64).unwrap_or(0) as u16, reason: p.get("reason").and_then(Value::as_str).unwrap_or("").to_string(), at },
+        );
+    }
+    out
+}
+
+/// Save every link's verdict, owner-only like the health record beside it. Aged
+/// entries are pruned on the way out, so the cache of a long-lived install does
+/// not grow without bound; a failed save loses nothing but the record.
+pub fn save_link_probes(base: &Path, probes: &LinkProbes) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir(base))?;
+    let now = now_secs();
+    let mut uris: Vec<&String> = probes.keys().collect();
+    uris.sort();
+    let mut map = serde_json::Map::new();
+    for uri in uris {
+        let p = &probes[uri];
+        if now.saturating_sub(p.at) >= PROBE_KEEP_SECS {
+            continue;
+        }
+        map.insert(uri.clone(), json!({"state": p.state.as_str(), "code": p.code, "reason": p.reason, "at": p.at}));
+    }
+    let bytes = serde_json::to_vec(&Value::Object(map)).map_err(std::io::Error::other)?;
+    crate::secret::write_private(&link_health_file(base), &bytes)
+}
+
+/// What one header-only request to a URL answers, as a verdict: a HEAD, and only
+/// when the server refuses HEAD (403/405) its one-byte ranged GET — the same
+/// bounded exchange `check_link` makes, so a probe never downloads the file it
+/// is checking. No answer at all (timeout, DNS, refused connection) is
+/// `Unknown`, with no code: silence condemns nothing.
+async fn probe_status(http: &reqwest::Client, url: &str, now: u64) -> LinkProbe {
+    let unknown = |reason: String| LinkProbe { state: LinkState::Unknown, code: 0, reason, at: now };
+    let head = match http.head(url).timeout(PROBE_TIMEOUT).send().await {
+        Ok(r) => r,
+        Err(e) => return unknown(format!("couldn't connect ({e})")),
+    };
+    let code = head.status().as_u16();
+    if !matches!(code, 403 | 405) {
+        let state = link_state_for_status(code);
+        let reason = if state == LinkState::Valid { String::new() } else { format!("error {code}") };
+        return LinkProbe { state, code, reason, at: now };
+    }
+    match http.get(url).header(reqwest::header::RANGE, "bytes=0-0").timeout(PROBE_TIMEOUT).send().await {
+        Ok(r) => {
+            let code = r.status().as_u16();
+            let state = link_state_for_status(code);
+            let reason = if state == LinkState::Valid { String::new() } else { format!("error {code}") };
+            LinkProbe { state, code, reason, at: now }
+        }
+        Err(e) => unknown(format!("couldn't connect ({e})")),
+    }
+}
+
+/// Probe one link without downloading it, the way an install would judge it:
+/// a native host (PixelDrain, MediaFire, Gofile) is resolved through its own
+/// API/page and that answer — plus a header check of the direct link it gives —
+/// is the verdict; a debrid-only link with a service configured is resolved
+/// through the service (an unlock, not a download) and header-checked the same
+/// way; any other link is header-checked as it is. Resolution runs under its
+/// own bound, because a resolver may make several requests of its own. A
+/// resolution that fails answers `Dead` only when it says the file is gone
+/// (`resolution_failure_state`); everything else is `Unknown`.
+async fn probe_link(http: &reqwest::Client, uri: &str, debrid: Option<&Debrid>, hosters: &[String], now: u64) -> LinkProbe {
+    // A plain direct link needs no resolution at all (resolving one returns it
+    // as-is): the header request is the whole probe. `is_native_host` here is
+    // the mobile resolvers' own substring reading, kept as it is — the probe
+    // must judge the link the way the installer would resolve it.
+    if !is_torrent_link(uri) && !is_native_host(uri) && !needs_debrid(uri) {
+        return probe_status(http, uri, now).await;
+    }
+    let resolved = tokio::time::timeout(PROBE_RESOLVE_TIMEOUT, resolve_with_debrid(http, debrid, hosters, uri)).await;
+    let links = match resolved {
+        Ok(Ok(links)) => links,
+        Ok(Err(e)) => {
+            let msg = e.to_string();
+            let state = match resolution_failure_state(&msg) {
+                "dead" => LinkState::Dead,
+                _ => LinkState::Unknown,
+            };
+            return LinkProbe { state, code: error_code_in(&msg).unwrap_or(0), reason: msg, at: now };
+        }
+        Err(_) => return LinkProbe { state: LinkState::Unknown, code: 0, reason: "timed out".into(), at: now },
+    };
+    match links.first() {
+        // One link is probed: a folder's first file says whether the folder can
+        // be had at all, as in `check_link`.
+        Some(direct) => probe_status(http, direct, now).await,
+        None => LinkProbe { state: LinkState::Unknown, code: 0, reason: "gave no file".into(), at: now },
+    }
+}
+
+/// Probe every link of `uris` that needs it, a few at a time, and fold the
+/// verdicts into `probes`. Links with a still-fresh verdict — a known-dead one
+/// above all — are not asked again, and magnets and debrid-only links with no
+/// service are never asked at all: the caller decides the rest from the cache.
+pub async fn probe_links(http: &reqwest::Client, uris: &[String], debrid: Option<&Debrid>, hosters: &[String], probes: &mut LinkProbes) {
+    let now = now_secs();
+    let debrid_active = debrid.is_some();
+    let mut todo: Vec<String> = vec![];
+    for u in uris {
+        if link_probe_needs(u, debrid_active, probes, now) && !todo.contains(u) {
+            todo.push(u.clone());
+        }
+    }
+    for chunk in todo.chunks(PROBE_CONCURRENCY) {
+        let answers = futures_util::future::join_all(chunk.iter().map(|u| probe_link(http, u, debrid, hosters, now))).await;
+        for (u, probe) in chunk.iter().zip(answers) {
+            record_link_probe(probes, u, probe);
+        }
+    }
 }
 
 /// Whether every site of one download option is sick: a copy with one healthy
@@ -1893,13 +2221,73 @@ pub fn is_native_host(uri: &str) -> bool {
     low.contains("pixeldrain.com/u/") || low.contains("pixeldrain.com/l/") || low.contains("mediafire.com/") || low.contains("gofile.io/d/")
 }
 
+/// What one link (or the host group carrying it) is worth right now, decided
+/// before anything is downloaded. Only a confirmed "gone" — a 404/410 or the
+/// service's own gone answer, the same rule `state_for_status` has always used —
+/// is `Dead`; a refusal, a rate limit, or silence is `Unknown` and stays
+/// selectable, because it says nothing about the file itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkState {
+    /// A probe or resolution answered well: the file is there.
+    Valid,
+    /// The server itself said the file is gone (404/410, or a resolver's explicit
+    /// gone answer). The only state that condemns a link.
+    Dead,
+    /// Nothing conclusive: 403/429/5xx/timeout/DNS, or not probed yet.
+    Unknown,
+    /// Only a debrid service reads this site, and none is configured.
+    NeedsDebrid,
+    /// A magnet or `.torrent` file: no HTTP probe exists for it, so it is graded
+    /// by the torrent road instead (usable natively, or unlocked by a service).
+    Torrent,
+}
+
+impl LinkState {
+    /// The name `source_options` sends, so the window can show the reason itself.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            LinkState::Valid => "valid",
+            LinkState::Dead => "dead",
+            LinkState::Unknown => "unknown",
+            LinkState::NeedsDebrid => "needs_debrid",
+            LinkState::Torrent => "torrent",
+        }
+    }
+
+    /// Where the state sorts in a host list: proven links first, the unproven
+    /// (unknown, and torrents that cannot be probed) next, debrid-only behind
+    /// them, and confirmed-dead last.
+    pub fn rank(&self) -> u8 {
+        match self {
+            LinkState::Valid => 0,
+            LinkState::Torrent | LinkState::Unknown => 1,
+            LinkState::NeedsDebrid => 2,
+            LinkState::Dead => 3,
+        }
+    }
+}
+
+/// What an HTTP status says about one link, as a `LinkState`: the `state_for_status`
+/// answer ("ok"/"dead"/"unknown") and nothing else — there is one definition of
+/// "dead" in this file, so a probe here and a link check there can never disagree.
+pub fn link_state_for_status(code: u16) -> LinkState {
+    match state_for_status(code) {
+        "ok" => LinkState::Valid,
+        "dead" => LinkState::Dead,
+        _ => LinkState::Unknown,
+    }
+}
+
 /// Whether one host group can be used right now, and whether using it needs a debrid
 /// service: the one answer `source_options` gives per host, so the window never has to
-/// work out for itself which sites a configured service unlocks.
+/// work out for itself which sites a configured service unlocks. `state` is the
+/// group's link verdict (`classify_group`): a dead group is unavailable however it
+/// became readable, and an unknown one is available — never condemned on silence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HostAvailability {
     pub needs_debrid: bool,
     pub available: bool,
+    pub state: LinkState,
 }
 
 /// Whether a link (or a `groups` label, such as a hostname or `torrent:<hash>`) can be
@@ -1911,23 +2299,78 @@ pub fn host_availability(uri: &str, debrid_active: bool) -> HostAvailability {
     // `groups` names a magnet group `torrent:<hash>`, so that label takes the torrent road.
     let torrent = uri.to_lowercase().starts_with("torrent:") || is_torrent_link(uri);
     if torrent {
-        return HostAvailability { needs_debrid: false, available: true };
+        return HostAvailability { needs_debrid: false, available: true, state: LinkState::Torrent };
     }
     let needs = needs_debrid(uri);
-    HostAvailability { needs_debrid: needs, available: !needs || debrid_active }
+    let state = if needs && !debrid_active { LinkState::NeedsDebrid } else { LinkState::Unknown };
+    HostAvailability { needs_debrid: needs, available: !needs || debrid_active, state }
 }
 
-/// The availability of one whole `groups` group: it needs a service only when every link
-/// in it does, and it is available when any of its links is — the same "readable alone"
-/// reading `download_needs_debrid` gives a whole option, per group.
-pub fn group_availability(label: &str, uris: &[String], debrid_active: bool) -> HostAvailability {
-    if uris.is_empty() {
-        return host_availability(label, debrid_active);
+/// What one `groups` group as a whole is worth: its `HostAvailability` reading,
+/// plus why — the confirmed-dead link's status code and short reason, when there
+/// is one, so the chooser can say "Dead link · 404" instead of only grey­ing the row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupLink {
+    pub state: LinkState,
+    pub needs_debrid: bool,
+    pub available: bool,
+    /// The HTTP status that confirmed the link dead (404/410), or 0 when the
+    /// service's gone answer carried no code a probe saw.
+    pub code: u16,
+    pub reason: String,
+}
+
+/// One link's verdict from what is already known — its cached probe, the kind of
+/// link it is, and whether a debrid service is configured. No network: probing
+/// (`probe_links`) is what fills the cache this reads. A cached dead verdict is
+/// read even past its freshness window, until a probe replaces it; it is never
+/// re-earned by silence.
+pub fn classify_link(uri: &str, debrid_active: bool, probes: &LinkProbes) -> LinkState {
+    if is_torrent_link(uri) {
+        return LinkState::Torrent;
     }
-    let parts: Vec<HostAvailability> = uris.iter().map(|u| host_availability(u, debrid_active)).collect();
-    HostAvailability {
-        needs_debrid: parts.iter().all(|p| p.needs_debrid),
-        available: parts.iter().any(|p| p.available),
+    if let Some(p) = probes.get(uri) {
+        if p.state == LinkState::Dead {
+            return LinkState::Dead;
+        }
+    }
+    if needs_debrid(uri) && !debrid_active {
+        return LinkState::NeedsDebrid;
+    }
+    probes.get(uri).map(|p| p.state).unwrap_or(LinkState::Unknown)
+}
+
+/// A whole host group's verdict, from its links. The links of one group are the
+/// parts of one copy, and an install needs every part, so one confirmed-dead part
+/// makes the group dead — while a dead link says nothing about other links on the
+/// same host in other groups, which keep their own verdicts. Mixed evidence the
+/// group cannot be proven either way (`Unknown`) is still selectable.
+pub fn classify_group(uris: &[String], debrid_active: bool, probes: &LinkProbes) -> GroupLink {
+    let states: Vec<LinkState> = uris.iter().map(|u| classify_link(u, debrid_active, probes)).collect();
+    let dead = uris.iter().zip(&states).find(|(_, s)| **s == LinkState::Dead).map(|(u, _)| u.clone());
+    let state = if dead.is_some() {
+        LinkState::Dead
+    } else if !states.is_empty() && states.iter().all(|s| *s == LinkState::NeedsDebrid) {
+        LinkState::NeedsDebrid
+    } else if !states.is_empty() && states.iter().all(|s| *s == LinkState::Valid) {
+        LinkState::Valid
+    } else if !states.is_empty() && states.iter().all(|s| *s == LinkState::Torrent) {
+        LinkState::Torrent
+    } else {
+        LinkState::Unknown
+    };
+    let (code, reason) = match (&dead, state) {
+        (Some(u), LinkState::Dead) => probes.get(u).map(|p| (p.code, p.reason.clone())).unwrap_or_default(),
+        _ => (0, String::new()),
+    };
+    GroupLink {
+        state,
+        // The site kind, whatever the verdict: a debrid-only site stays one
+        // with a service configured (the flag the chooser has always shown).
+        needs_debrid: !uris.is_empty() && uris.iter().all(|u| needs_debrid(u)),
+        available: matches!(state, LinkState::Valid | LinkState::Unknown | LinkState::Torrent),
+        code,
+        reason,
     }
 }
 
@@ -2424,7 +2867,8 @@ mod tests {
 
     #[test]
     fn host_availability_says_native_hosts_are_usable_without_a_debrid_service() {
-        let usable = HostAvailability { needs_debrid: false, available: true };
+        // Unprobed here, so the verdict is Unknown — usable, never condemned.
+        let usable = HostAvailability { needs_debrid: false, available: true, state: LinkState::Unknown };
         for uri in ["https://gofile.io/d/abc", "https://pixeldrain.com/u/abc", "https://mediafire.com/file/abc"] {
             assert_eq!(host_availability(uri, false), usable, "{uri}");
             assert_eq!(host_availability(uri, true), usable, "{uri}");
@@ -2433,8 +2877,8 @@ mod tests {
 
     #[test]
     fn host_availability_says_debrid_only_hosts_wait_for_a_service() {
-        let waiting = HostAvailability { needs_debrid: true, available: false };
-        let unlocked = HostAvailability { needs_debrid: true, available: true };
+        let waiting = HostAvailability { needs_debrid: true, available: false, state: LinkState::NeedsDebrid };
+        let unlocked = HostAvailability { needs_debrid: true, available: true, state: LinkState::Unknown };
         for uri in ["https://mega.nz/file/abc#k", "https://1fichier.com/?abc", "mega.nz"] {
             assert_eq!(host_availability(uri, false), waiting, "{uri}");
             assert_eq!(host_availability(uri, true), unlocked, "{uri}");
@@ -2443,15 +2887,16 @@ mod tests {
 
     #[test]
     fn host_availability_says_torrents_and_direct_links_are_usable_without_a_debrid_service() {
-        let usable = HostAvailability { needs_debrid: false, available: true };
+        let torrent = HostAvailability { needs_debrid: false, available: true, state: LinkState::Torrent };
         for uri in [
             "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
             "torrent:0123456789abcdef0123456789abcdef01234567",
             "https://example.org/game.torrent",
-            "https://example.org/file.zip",
         ] {
-            assert_eq!(host_availability(uri, false), usable, "{uri}");
+            assert_eq!(host_availability(uri, false), torrent, "{uri}");
         }
+        let direct = HostAvailability { needs_debrid: false, available: true, state: LinkState::Unknown };
+        assert_eq!(host_availability("https://example.org/file.zip", false), direct);
     }
 
     #[test]
@@ -2470,23 +2915,26 @@ mod tests {
         assert_eq!(options[0]["recommended"], true);
         assert_eq!(options[1]["recommended"], false);
         // Mega needs a service and none is configured, so it is unavailable and cannot be
-        // the recommended host: Gofile, the first usable group, is.
+        // the recommended host: Gofile, the first usable group, is. Unprobed here, both
+        // native hosts read Unknown (selectable) and sort ahead of the debrid-only one.
         let hosts = options[0]["hosts"].as_array().unwrap();
         assert_eq!(hosts.len(), 3);
-        assert_eq!(hosts[0]["host"], "mega.nz");
-        assert_eq!(hosts[0]["links"], 1);
-        assert_eq!(hosts[0]["needsDebrid"], true);
-        assert_eq!(hosts[0]["available"], false);
-        assert_eq!(hosts[0]["recommended"], false);
-        assert_eq!(hosts[1]["host"], "gofile.io");
-        assert_eq!(hosts[1]["links"], 2);
+        assert_eq!(hosts[0]["host"], "gofile.io");
+        assert_eq!(hosts[0]["links"], 2);
+        assert_eq!(hosts[0]["needsDebrid"], false);
+        assert_eq!(hosts[0]["available"], true);
+        assert_eq!(hosts[0]["recommended"], true);
+        assert_eq!(hosts[0]["state"], "unknown");
+        assert_eq!(hosts[1]["host"], "pixeldrain.com");
         assert_eq!(hosts[1]["needsDebrid"], false);
         assert_eq!(hosts[1]["available"], true);
-        assert_eq!(hosts[1]["recommended"], true);
-        assert_eq!(hosts[2]["host"], "pixeldrain.com");
-        assert_eq!(hosts[2]["needsDebrid"], false);
-        assert_eq!(hosts[2]["available"], true);
+        assert_eq!(hosts[1]["recommended"], false);
+        assert_eq!(hosts[2]["host"], "mega.nz");
+        assert_eq!(hosts[2]["links"], 1);
+        assert_eq!(hosts[2]["needsDebrid"], true);
+        assert_eq!(hosts[2]["available"], false);
         assert_eq!(hosts[2]["recommended"], false);
+        assert_eq!(hosts[2]["state"], "needs_debrid");
         // An option that is not the recommended one recommends no host at all.
         assert_eq!(options[1]["hosts"][0]["recommended"], false);
     }
@@ -2542,6 +2990,25 @@ mod tests {
         assert_eq!(hosts[0]["needsDebrid"], false);
         assert_eq!(hosts[0]["available"], true);
         assert_eq!(hosts[0]["recommended"], true);
+    }
+
+    #[test]
+    fn an_options_host_says_whether_it_is_a_torrent_and_the_option_names_the_debrid_service() {
+        let hash = "0123456789abcdef0123456789abcdef01234567";
+        let magnet = format!("magnet:?xt=urn:btih:{hash}");
+        let downloads = vec![dl("mixed", "1 GB", "2024-01-01", &[&magnet, "https://example.org/game.torrent", "https://pixeldrain.com/u/a"])];
+        let out = options_json_with_probes(&downloads, true, "Real-Debrid", Some(0), &LinkProbes::new());
+        let options = out.as_array().unwrap();
+        assert_eq!(options[0]["debridService"], "Real-Debrid");
+        let hosts = options[0]["hosts"].as_array().unwrap();
+        let by_host = |name: &str| hosts.iter().find(|h| h["host"] == name).unwrap();
+        assert_eq!(by_host(&format!("torrent:{hash}"))["torrent"], true);
+        assert_eq!(by_host("example.org")["torrent"], true);
+        assert_eq!(by_host("pixeldrain.com")["torrent"], false);
+        // Without a service the option says so (""), which is how the chooser knows the
+        // torrent has only the native road.
+        let out = options_json(&downloads, false, Some(0));
+        assert_eq!(out.as_array().unwrap()[0]["debridService"], "");
     }
 
     #[test]
@@ -3018,6 +3485,200 @@ mod tests {
         assert_eq!(resolution_failure_state("couldn't connect (timed out)"), "unknown");
         assert_eq!(resolution_failure_state("That site needs a debrid service."), "unknown");
         assert_eq!(resolution_failure_state("error 503"), "unknown");
+    }
+
+    #[test]
+    fn link_states_from_statuses_only_404_and_410_are_dead() {
+        for code in [200u16, 206] {
+            assert_eq!(link_state_for_status(code), LinkState::Valid, "{code}");
+        }
+        assert_eq!(link_state_for_status(404), LinkState::Dead);
+        assert_eq!(link_state_for_status(410), LinkState::Dead);
+        for code in [400u16, 401, 403, 405, 429, 500, 502, 503] {
+            assert_eq!(link_state_for_status(code), LinkState::Unknown, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_confirmed_dead_link_is_off_in_the_next_options_and_its_host_is_not_condemned() {
+        // The Kid Icarus case: send.cm answered 404 only once the download
+        // started. Recorded once, the next options build shows that link dead
+        // and off — while another copy on the same host keeps its own verdict.
+        let dead_uri = "https://send.cm/abc123";
+        let alive_uri = "https://send.cm/xyz789";
+        let mut probes: LinkProbes = Default::default();
+        record_check_outcome(&mut probes, dead_uri, "dead", "error 404", 1000);
+        record_link_success(&mut probes, alive_uri, 1000);
+        record_link_success(&mut probes, "https://pixeldrain.com/u/ok", 1000);
+        let downloads = vec![
+            dl("kid", "1 GB", "", &[dead_uri, "https://pixeldrain.com/u/ok"]),
+            dl("other copy", "1 GB", "", &[alive_uri]),
+        ];
+        let out = options_json_with_probes(&downloads, false, "", Some(0), &probes);
+        let options = out.as_array().unwrap();
+        let hosts = options[0]["hosts"].as_array().unwrap();
+        assert_eq!(hosts.len(), 2);
+        assert_eq!(hosts[0]["host"], "pixeldrain.com");
+        assert_eq!(hosts[0]["state"], "valid");
+        assert_eq!(hosts[0]["available"], true);
+        assert_eq!(hosts[0]["recommended"], true);
+        assert_eq!(hosts[1]["host"], "send.cm");
+        assert_eq!(hosts[1]["state"], "dead");
+        assert_eq!(hosts[1]["stateCode"], 404);
+        assert_eq!(hosts[1]["stateReason"], "error 404");
+        assert_eq!(hosts[1]["available"], false);
+        assert_eq!(hosts[1]["recommended"], false);
+        // The other copy on the same host is untouched by the dead marking.
+        let other = options[1]["hosts"].as_array().unwrap();
+        assert_eq!(other[0]["host"], "send.cm");
+        assert_eq!(other[0]["state"], "valid");
+        assert_eq!(other[0]["available"], true);
+    }
+
+    #[test]
+    fn repeated_unknown_answers_never_condemn_a_link() {
+        let uri = "https://send.cm/abc123";
+        let mut probes: LinkProbes = Default::default();
+        record_check_outcome(&mut probes, uri, "unknown", "error 403", 1000);
+        record_check_outcome(&mut probes, uri, "unknown", "error 429", 1100);
+        record_check_outcome(&mut probes, uri, "unknown", "error 500", 1200);
+        assert_eq!(classify_link(uri, false, &probes), LinkState::Unknown);
+        let downloads = vec![dl("x", "1 GB", "", &[uri])];
+        let out = options_json_with_probes(&downloads, false, "", Some(0), &probes);
+        let host = &out.as_array().unwrap()[0]["hosts"][0];
+        assert_eq!(host["state"], "unknown");
+        assert_eq!(host["available"], true);
+        assert_eq!(host["recommended"], true);
+    }
+
+    #[test]
+    fn a_later_success_clears_a_dead_marking_but_silence_after_it_does_not() {
+        let uri = "https://send.cm/abc123";
+        let mut probes: LinkProbes = Default::default();
+        record_check_outcome(&mut probes, uri, "dead", "error 404", 1000);
+        assert_eq!(classify_group(&[uri.to_string()], false, &probes).available, false);
+        // A fresh unknown right after the 404 says nothing new: still dead.
+        record_check_outcome(&mut probes, uri, "unknown", "error 403", 1100);
+        assert_eq!(classify_link(uri, false, &probes), LinkState::Dead);
+        // A success — probe or finished download — clears the marking at once.
+        record_link_success(&mut probes, uri, 1200);
+        assert_eq!(classify_link(uri, false, &probes), LinkState::Valid);
+        assert_eq!(classify_group(&[uri.to_string()], false, &probes).available, true);
+    }
+
+    #[test]
+    fn options_order_valid_then_unknown_then_dead_and_only_dead_is_off() {
+        let mut probes: LinkProbes = Default::default();
+        record_link_success(&mut probes, "https://pixeldrain.com/u/ok", 1000);
+        record_check_outcome(&mut probes, "https://send.cm/gone", "dead", "error 410", 1000);
+        let downloads = vec![dl("x", "1 GB", "", &["https://send.cm/gone", "https://www.mediafire.com/file/a", "https://pixeldrain.com/u/ok"])];
+        let out = options_json_with_probes(&downloads, false, "", Some(0), &probes);
+        let hosts = out.as_array().unwrap()[0]["hosts"].as_array().unwrap();
+        let names: Vec<&str> = hosts.iter().map(|h| h["host"].as_str().unwrap()).collect();
+        assert_eq!(names, vec!["pixeldrain.com", "www.mediafire.com", "send.cm"]);
+        let states: Vec<&str> = hosts.iter().map(|h| h["state"].as_str().unwrap()).collect();
+        assert_eq!(states, vec!["valid", "unknown", "dead"]);
+        let available: Vec<bool> = hosts.iter().map(|h| h["available"].as_bool().unwrap()).collect();
+        assert_eq!(available, vec![true, true, false]);
+        assert_eq!(hosts[2]["stateCode"], 410);
+    }
+
+    #[test]
+    fn one_dead_part_makes_its_group_dead_but_not_the_hosts_other_copy() {
+        // A group's links are the parts of one copy: one dead part, no copy
+        // from that host. The same host's other copy is a different link.
+        let mut probes: LinkProbes = Default::default();
+        record_check_outcome(&mut probes, "https://send.cm/part1", "dead", "error 404", 1000);
+        record_link_success(&mut probes, "https://send.cm/part2", 1000);
+        record_link_success(&mut probes, "https://send.cm/whole", 1000);
+        let group = classify_group(&["https://send.cm/part1".into(), "https://send.cm/part2".into()], false, &probes);
+        assert_eq!(group.state, LinkState::Dead);
+        assert_eq!(group.available, false);
+        assert_eq!(group.code, 404);
+        let other = classify_group(&["https://send.cm/whole".into()], false, &probes);
+        assert_eq!(other.state, LinkState::Valid);
+        assert_eq!(other.available, true);
+    }
+
+    #[test]
+    fn order_groups_with_probes_puts_valid_first_and_never_promotes_a_dead_choice() {
+        let mut probes: LinkProbes = Default::default();
+        record_link_success(&mut probes, "https://pixeldrain.com/u/ok", 1000);
+        record_check_outcome(&mut probes, "https://send.cm/gone", "dead", "error 404", 1000);
+        let groups: Vec<(String, Vec<String>)> = vec![
+            ("send.cm".into(), vec!["https://send.cm/gone".into()]),
+            ("gofile.io".into(), vec!["https://gofile.io/d/a".into()]),
+            ("pixeldrain.com".into(), vec!["https://pixeldrain.com/u/ok".into()]),
+        ];
+        let labels = |gs: &[(String, Vec<String>)]| gs.iter().map(|(h, _)| h.clone()).collect::<Vec<_>>();
+        // Graded: valid, then unknown, then dead — even when dead was chosen.
+        assert_eq!(
+            labels(&order_groups_with_probes(groups.clone(), Some("send.cm"), false, &probes)),
+            vec!["pixeldrain.com", "gofile.io", "send.cm"]
+        );
+        // A live choice still goes first; the rest keep the graded order.
+        assert_eq!(
+            labels(&order_groups_with_probes(groups.clone(), Some("gofile.io"), false, &probes)),
+            vec!["gofile.io", "pixeldrain.com", "send.cm"]
+        );
+        assert_eq!(
+            labels(&order_groups_with_probes(groups.clone(), None, false, &probes)),
+            vec!["pixeldrain.com", "gofile.io", "send.cm"]
+        );
+    }
+
+    #[test]
+    fn a_link_known_dead_is_not_reprobed_within_its_window() {
+        let now = now_secs();
+        let dead_uri = "https://send.cm/gone";
+        let mut probes: LinkProbes = Default::default();
+        record_check_outcome(&mut probes, dead_uri, "dead", "error 404", now);
+        assert!(!link_probe_needs(dead_uri, false, &probes, now + 3600));
+        assert!(link_probe_needs(dead_uri, false, &probes, now + PROBE_DEAD_SECS + 1));
+        // The next options construction reads that fresh verdict as-is: the link stays
+        // off, and no second probe is needed to know it is gone.
+        let downloads = vec![dl("dead", "1 GB", "", &[dead_uri])];
+        let out = options_json_with_probes(&downloads, false, "", Some(0), &probes);
+        let host = &out.as_array().unwrap()[0]["hosts"][0];
+        assert_eq!(host["state"], "dead");
+        assert_eq!(host["available"], false);
+        // Magnets and debrid-only links with no service are never probed.
+        assert!(!link_probe_needs("magnet:?xt=urn:btih:abc", false, &probes, now));
+        assert!(!link_probe_needs("https://mega.nz/file/a", false, &probes, now));
+        assert!(link_probe_needs("https://mega.nz/file/a", true, &probes, now));
+        // A fresh valid verdict holds for its own shorter window only.
+        record_link_success(&mut probes, "https://pixeldrain.com/u/ok", now);
+        assert!(!link_probe_needs("https://pixeldrain.com/u/ok", false, &probes, now + 60));
+        assert!(link_probe_needs("https://pixeldrain.com/u/ok", false, &probes, now + PROBE_VALID_SECS + 1));
+    }
+
+    #[test]
+    fn link_probes_survive_a_save_and_read_and_a_bad_file_reads_as_none() {
+        let base = std::env::temp_dir().join(format!("recompdeck-linkhealth-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(load_link_probes(&base).is_empty());
+        let now = now_secs();
+        let mut probes: LinkProbes = Default::default();
+        record_check_outcome(&mut probes, "https://send.cm/gone", "dead", "error 404", now);
+        record_check_outcome(&mut probes, "https://example.org/f.zip", "unknown", "error 403", now);
+        save_link_probes(&base, &probes).unwrap();
+        let back = load_link_probes(&base);
+        assert_eq!(back["https://send.cm/gone"].state, LinkState::Dead);
+        assert_eq!(back["https://send.cm/gone"].code, 404);
+        assert_eq!(back["https://example.org/f.zip"].state, LinkState::Unknown);
+        std::fs::write(link_health_file(&base), b"not json at all").unwrap();
+        assert!(load_link_probes(&base).is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn an_install_failure_says_dead_only_when_it_says_gone() {
+        assert_eq!(error_link_outcome("The site doesn't have Pack.zip anymore (error 404)."), Some((LinkState::Dead, 404)));
+        assert_eq!(error_link_outcome("gone (error 410)"), Some((LinkState::Dead, 410)));
+        assert_eq!(error_link_outcome("won't send (error 403)"), Some((LinkState::Unknown, 403)));
+        assert_eq!(error_link_outcome("busy (error 503)"), Some((LinkState::Unknown, 503)));
+        assert_eq!(error_link_outcome("The Gofile link is gone (deleted or expired)."), Some((LinkState::Dead, 0)));
+        assert_eq!(error_link_outcome("example.com took too long to answer"), None);
     }
 
     #[test]
