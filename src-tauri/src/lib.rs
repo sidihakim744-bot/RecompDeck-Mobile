@@ -1441,7 +1441,7 @@ async fn resume_journal_downloads(app: &AppHandle) {
             let st = app.state::<App>();
             let asked = match e.kind.as_str() {
                 "source" => match e.source_id.as_deref() {
-                    Some(sid) => install_source(app.clone(), st, sid.to_string(), e.option, None).await,
+                    Some(sid) => install_source(app.clone(), st, sid.to_string(), e.option, None, Some(e.torrent_native), e.torrent_limit_kbps).await,
                     None => continue,
                 },
                 _ => install(app.clone(), st, e.id.clone(), None, None, Some(e.asset_name.clone())).await,
@@ -7449,9 +7449,19 @@ async fn source_options(st: State<'_, App>, id: String) -> Res<Value> {
 /// usual setup reads its recomplauncher.json at the first Play. `host`, when given, is the
 /// exact label of one of the option's host groups (`source_options`' `hosts[].host`): that
 /// group is tried first and the others follow as fallbacks, exactly as without it — callers
-/// that pass no host install as they always did.
+/// that pass no host install as they always did. `torrent_native`, when true, is the player
+/// picking the launcher's own torrent engine for this download in the chooser: torrent links
+/// then skip a configured debrid service entirely (see `torrent_tries_debrid_first`); absent
+/// or false, the usual order (debrid first, native after it fails) is unchanged.
+/// `torrent_limit_kbps`, when given and positive, is this download's own speed limit for a
+/// torrent road, chosen at launch in the chooser: the torrent is created with the lower of it
+/// and the global limit (see `install::torrent_limit_bps`), taken when the download starts or
+/// resumes — never changed mid-flight, which librqbit cannot do per torrent. Absent or 0, the
+/// global limit alone applies, as before.
 #[tauri::command]
-async fn install_source(app: AppHandle, st: State<'_, App>, id: String, option: Option<usize>, host: Option<String>) -> Res<()> {
+async fn install_source(app: AppHandle, st: State<'_, App>, id: String, option: Option<usize>, host: Option<String>, torrent_native: Option<bool>, torrent_limit_kbps: Option<i64>) -> Res<()> {
+    let torrent_native = torrent_native.unwrap_or(false);
+    let torrent_limit_kbps = torrent_limit_kbps.filter(|n| *n > 0);
     let ui = st.lib.lock().unwrap().settings.ui.clone();
     let g = sources::find(&st.dir, &ui, &id).ok_or_else(|| Error::Msg("That game isn't in your sources anymore.".into()))?;
     let option = option.unwrap_or(0);
@@ -7475,7 +7485,7 @@ async fn install_source(app: AppHandle, st: State<'_, App>, id: String, option: 
     tauri::async_runtime::spawn(async move {
         let st = app2.state::<App>();
         let report = |p: Progress| tell_install(&app2, p);
-        let run = install_from_source(&st, &g, option, host.as_deref(), &report, cancel.clone()).await;
+        let run = install_from_source(&st, &g, option, host.as_deref(), torrent_native, torrent_limit_kbps, &report, cancel.clone()).await;
         st.jobs.lock().unwrap().remove(&id);
         // Paused (while downloading, or still waiting its turn): stopped with what came
         // kept, answered as a pause and not as a failure — the same distinction the
@@ -7741,6 +7751,14 @@ async fn torrent_stop(id: &str, infohash: Option<&str>, out: Option<&Path>, down
     }
 }
 
+/// Whether a torrent link is handed to a configured debrid service before the launcher's
+/// own torrent engine: the usual order, unless the player picked the native engine for
+/// this download in the chooser (`force_native`), which skips the service entirely. With
+/// no service configured there is nothing to try first either way.
+fn torrent_tries_debrid_first(torrent_link: bool, debrid_configured: bool, force_native: bool) -> bool {
+    torrent_link && debrid_configured && !force_native
+}
+
 /// One torrent URI downloaded natively: metadata first (bounded and cancellable, guarded
 /// against the shown size and the free space before any byte lands), journaled under its
 /// infohash from the moment the download starts, then downloaded into
@@ -7753,6 +7771,8 @@ async fn download_torrent_uri(
     id: &str,
     uri: &str,
     option: usize,
+    torrent_limit_kbps: Option<i64>,
+    torrent_native: bool,
     downloads: &Path,
     shown: Option<u64>,
     cancel: &Arc<AtomicBool>,
@@ -7788,6 +7808,8 @@ async fn download_torrent_uri(
             option: Some(option),
             repo: None,
             bt_infohash: Some(meta.infohash.clone()),
+            torrent_native,
+            torrent_limit_kbps: torrent_limit_kbps.filter(|n| *n > 0),
             asset_name: out_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
             part_path: out_dir.clone(),
             total_bytes: meta.total_bytes,
@@ -7802,11 +7824,15 @@ async fn download_torrent_uri(
     };
     // The player's limit, read the same way the HTTP road reads it (apply_dl_limit, from
     // settings.ui.dl_limit_kbps) and snapshotted at this start: the torrent applies it for
-    // its whole run, so a setting changed mid-download waits for the next one. The size
-    // and space guards above stay on the whole torrent's total; only the download and its
-    // progress are about the files the torrent itself selects.
+    // its whole run, so a setting changed mid-download waits for the next one. This
+    // download's own limit only ever lowers the global one (`install::torrent_limit_bps`),
+    // and the while-a-game-is-running cap is taken into the same snapshot
+    // (`install::torrent_start_bps`). The size and space guards above stay on the whole
+    // torrent's total; only the download and its progress are about the files the torrent
+    // itself selects.
     apply_dl_limit(st);
-    let dl_limit_bps = install::limit_bps();
+    let per_torrent_limit = torrent_limit_kbps.map_or(0, install::limit_from_kbps);
+    let dl_limit_bps = install::torrent_start_bps(per_torrent_limit);
     let paths = match torrent::download(&source, &out_dir, cancel, &progress, dl_limit_bps).await {
         Ok(p) => p,
         Err(Error::Cancelled) => return Err(torrent_stop(id, Some(&meta.infohash), Some(&out_dir), downloads).await),
@@ -7864,6 +7890,8 @@ async fn install_from_source(
     g: &sources::Game,
     option: usize,
     chosen_host: Option<&str>,
+    force_native_torrent: bool,
+    torrent_limit_kbps: Option<i64>,
     report: &(dyn Fn(Progress) + Send + Sync),
     cancel: Arc<AtomicBool>,
 ) -> Res<()> {
@@ -7996,10 +8024,12 @@ async fn install_from_source(
                 // its direct links then download over HTTP below exactly as before), and
                 // the launcher's own torrent download only when there is no service or
                 // that service failed — the failure is remembered, then superseded if the
-                // torrent road also fails.
+                // torrent road also fails. The one exception is the player's own pick in
+                // the chooser (`torrent_tries_debrid_first`): forcing the native engine
+                // skips the service for this download's torrent links from the start.
                 let torrent_link = sources::is_magnet(u) || sources::is_torrent_url(u);
                 let mut links: Option<Vec<String>> = None;
-                if torrent_link && debrid.is_some() {
+                if torrent_tries_debrid_first(torrent_link, debrid.is_some(), force_native_torrent) {
                     match resolve_links(&st.http, debrid.as_ref(), &hosters, u, &cancel).await {
                         Ok(l) => links = Some(l),
                         Err(Error::Cancelled) => return Err(Error::Cancelled),
@@ -8010,7 +8040,7 @@ async fn install_from_source(
                     // The shown size guards a one-torrent group here, before the download:
                     // a torrent carrying far more than the entry lists is not this copy.
                     let shown = if fresh.len() == 1 { sources::size_bytes_of(dl) } else { None };
-                    match download_torrent_uri(st, id, u, option, &downloads, shown, &cancel, report, &mut download_attempted).await {
+                    match download_torrent_uri(st, id, u, option, torrent_limit_kbps, force_native_torrent, &downloads, shown, &cancel, report, &mut download_attempted).await {
                         Ok((bt_files, bt_dir)) => {
                             bt_dirs.push(bt_dir);
                             files.extend(bt_files);
@@ -14470,6 +14500,14 @@ mod tests {
 
     fn launcher_mode_turn() -> std::sync::MutexGuard<'static, ()> {
         LAUNCHER_MODE_TURN.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn a_forced_native_torrent_skips_the_debrid_service() {
+        assert!(super::torrent_tries_debrid_first(true, true, false));
+        assert!(!super::torrent_tries_debrid_first(true, true, true));
+        assert!(!super::torrent_tries_debrid_first(true, false, false));
+        assert!(!super::torrent_tries_debrid_first(false, true, false));
     }
 
     fn play_args(extra: &[&str]) -> Vec<String> {

@@ -396,6 +396,18 @@ impl Drop for DownloadPermit {
     }
 }
 
+/// The limit a torrent is created with: the lower of the player's global limit and this
+/// download's own, either side 0 for none (so a per-torrent limit with no global stands alone,
+/// and no per-torrent limit leaves the global exactly as it was). librqbit fixes a torrent's
+/// ratelimits at creation with no per-torrent update, so this is applied once per start.
+pub fn torrent_limit_bps(global_bps: u64, per_torrent_bps: u64) -> u64 {
+    match (global_bps, per_torrent_bps) {
+        (0, p) => p,
+        (g, 0) => g,
+        (g, p) => g.min(p),
+    }
+}
+
 /// How long to wait so `bytes` delivered over `elapsed` stays within `rate` bytes a second:
 /// nothing when there's no limit or the pace is already within it. The download loop sleeps
 /// in short pieces of this, so pausing and cancelling still answer at once.
@@ -425,6 +437,22 @@ fn rate_for(limit: u64, playing: bool) -> u64 {
     }
 }
 
+/// A torrent's starting limit: the lower of the global and per-torrent limits, then the
+/// while-a-game-is-running cap when a game is running at that moment. A torrent snapshots this
+/// at creation (librqbit fixes ratelimits there), so the cap is honoured from the next start or
+/// resume — the same moment a changed limit is re-taken — never mid-flight.
+fn torrent_start_for(global_bps: u64, per_torrent_bps: u64, playing: bool) -> u64 {
+    rate_for(torrent_limit_bps(global_bps, per_torrent_bps), playing)
+}
+
+/// The torrent starting limit right now (see `torrent_start_for`): the stored global limit, a
+/// per-download limit in bytes a second (0 for none), and whether a game is running now under
+/// the slow-while-playing setting.
+pub fn torrent_start_bps(per_torrent_bps: u64) -> u64 {
+    let playing = SLOW_PLAYING.load(Ordering::Relaxed) && PLAYING.get().map(|f| f()).unwrap_or(false);
+    torrent_start_for(limit_bps(), per_torrent_bps, playing)
+}
+
 /// One download in flight, kept in journal.json in the downloads folder of the library, so a
 /// launcher that closed (or a PC that went off) part way through leaves enough to carry on
 /// after a restart: which install it was, and where its part file is. The entry is rewritten
@@ -449,6 +477,13 @@ pub struct DlEntry {
     pub part_path: PathBuf,
     pub total_bytes: u64,
     pub dest: PathBuf,
+    /// Whether this download was asked to use the launcher's own torrent engine.
+    #[serde(default)]
+    pub torrent_native: bool,
+    /// This download's own torrent speed limit (KB/s), when the chooser gave one. It is
+    /// kept so a resumed torrent starts with the same limit, not only the global one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub torrent_limit_kbps: Option<i64>,
 }
 
 /// What lib.rs knows about a download that the asset alone doesn't say: where its install
@@ -483,8 +518,17 @@ pub fn dl_journal_save(dir: &Path, entries: &[DlEntry]) -> io::Result<()> {
 
 pub(crate) fn dl_journal_upsert(dir: &Path, entry: &DlEntry) {
     let mut entries = dl_journal_load(dir);
+    // A journal rewrite keeps the torrent choices this download was asked with, so a
+    // resumed torrent starts with the same engine and speed limit.
+    let mut entry = entry.clone();
+    if let Some(old) = entries.iter().find(|x| x.id == entry.id) {
+        if entry.torrent_limit_kbps.is_none() {
+            entry.torrent_limit_kbps = old.torrent_limit_kbps;
+        }
+        entry.torrent_native = entry.torrent_native || old.torrent_native;
+    }
     entries.retain(|x| x.id != entry.id);
-    entries.push(entry.clone());
+    entries.push(entry);
     let _ = dl_journal_save(dir, &entries);
 }
 
@@ -581,7 +625,7 @@ async fn download_with_api(
     let part = dir.join(format!("{safe}.{tag}.part"));
     // In the download journal from the start, rewritten every few seconds below: if this
     // process stops now, the next start resumes from this entry and its part file.
-    let entry = meta.map(|m| DlEntry { id: id.to_string(), kind: m.kind.to_string(), source_id: m.source_id.clone(), option: m.option, repo: m.repo.clone(), bt_infohash: None, asset_name: asset.name.clone(), part_path: part.clone(), total_bytes: asset.size, dest: file.clone() });
+    let entry = meta.map(|m| DlEntry { id: id.to_string(), kind: m.kind.to_string(), source_id: m.source_id.clone(), option: m.option, repo: m.repo.clone(), bt_infohash: None, asset_name: asset.name.clone(), part_path: part.clone(), total_bytes: asset.size, dest: file.clone(), torrent_native: false, torrent_limit_kbps: None });
     if let Some(e) = &entry {
         dl_journal_upsert(dir, e);
     }
@@ -2169,6 +2213,17 @@ mod tests {
     }
 
     #[test]
+    fn a_torrent_uses_the_lower_of_the_global_and_its_own_limit() {
+        assert_eq!(torrent_limit_bps(0, 0), 0);
+        assert_eq!(torrent_limit_bps(400, 0), 400);
+        assert_eq!(torrent_limit_bps(0, 250), 250);
+        assert_eq!(torrent_limit_bps(400, 250), 250);
+        assert_eq!(torrent_limit_bps(250, 400), 250);
+        // The torrent takes this value as its creation snapshot.
+        assert_eq!(super::torrent_start_for(400, 250, false), 250);
+    }
+
+    #[test]
     fn simultaneous_counts_clamp_to_one_to_four() {
         assert_eq!(super::simultaneous_from(None), 1);
         assert_eq!(super::simultaneous_from(Some(0)), 1);
@@ -2237,7 +2292,7 @@ mod tests {
     }
 
     fn dl_entry(id: &str, asset: &str, total: u64) -> DlEntry {
-        DlEntry { id: id.into(), kind: "release".into(), source_id: None, option: None, repo: Some("o/r".into()), bt_infohash: None, asset_name: asset.into(), part_path: PathBuf::from(format!("/lib/.downloads/{asset}.part")), total_bytes: total, dest: PathBuf::from(format!("/lib/.downloads/{asset}")) }
+        DlEntry { id: id.into(), kind: "release".into(), source_id: None, option: None, repo: Some("o/r".into()), bt_infohash: None, asset_name: asset.into(), part_path: PathBuf::from(format!("/lib/.downloads/{asset}.part")), total_bytes: total, dest: PathBuf::from(format!("/lib/.downloads/{asset}")), torrent_native: false, torrent_limit_kbps: None }
     }
 
     #[test]
@@ -2254,6 +2309,20 @@ mod tests {
         dl_journal_remove(&dir, "src-1");
         assert!(dl_journal_load(&dir).is_empty());
         assert!(!dl_journal_path(&dir).exists());
+    }
+
+    #[test]
+    fn a_torrent_limit_survives_the_journal_and_older_entries_default_to_none() {
+        let mut entry = dl_entry("torrent", "game.zip", 0);
+        entry.torrent_limit_kbps = Some(512);
+        let saved = serde_json::to_value(&entry).unwrap();
+        let back: DlEntry = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(back.torrent_limit_kbps, Some(512));
+
+        let mut older = saved;
+        older.as_object_mut().unwrap().remove("torrent_limit_kbps");
+        let back: DlEntry = serde_json::from_value(older).unwrap();
+        assert_eq!(back.torrent_limit_kbps, None);
     }
 
     #[test]
