@@ -1418,6 +1418,12 @@ body.phone-on .modal{border-radius:16px}
 .ph-bp.pad .ph-bpon{outline:3px solid #F5EFE3;outline-offset:3px;box-shadow:0 0 0 7px rgba(62,217,182,.5)}
 .ph-bp.pad [data-f].ph-bpon{outline:3px solid #F5EFE3;outline-offset:3px;box-shadow:0 0 0 7px rgba(62,217,182,.45)}
 #phone.ph-bppad .ph-sheet .ph-bpon{outline:3px solid #F5EFE3;outline-offset:2px;box-shadow:0 0 0 6px rgba(62,217,182,.5)}
+/* Capabilities (Settings → Capabilities): the manifest's rows. The status pill reuses the save
+   badge's shape and the warn/ok colours; supported wears the accent, missing just dims. */
+.ph-capst{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:8px;font:700 10.5px var(--ff);border:1px solid var(--edge2);color:var(--dim);align-self:flex-start;white-space:nowrap}
+.ph-capst.st-supported{color:var(--acc);border-color:var(--acc);background:var(--accbg)}
+.ph-capst.st-partial{color:#d9952a;border-color:rgba(245,184,61,.55)}
+.ph-capst.st-blocked{color:#e05a4e;border-color:rgba(224,90,78,.55)}
 
 /* ============================================================================================
    The deep-console world (the phone's own identity, distinct from the PC's warm-ink archive).

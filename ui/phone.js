@@ -1080,6 +1080,7 @@
       <div class="ph-panel ph-set" data-key="about"><h3>${esc(t('About'))}</h3>
         ${link('lang', t('Language'), lang, 'data-act="lang"')}
         ${link('globe', t('On GitHub'), t('A star on GitHub helps more players find RecompDeck.'), 'data-act="repo"')}
+        ${link('layers', t('Capabilities'), t('What this phone version can do, and what it can\'t yet.'), 'data-sub="caps"')}
         ${srow(tf('RecompDeck {v}', { v: S.version || '' }), engine(), '')}
         <div class="ph-srow"><div class="t"><span>${esc(t('Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0'))}</span></div></div></div></div>`;
   }
@@ -1442,11 +1443,45 @@
     if (s.t === 'account') return accountHTML();
     if (s.t === 'copies') return copiesHTML();
     if (s.t === 'sources') return sourcesHTML();
+    if (s.t === 'caps') return subHead(t('Capabilities'), '') + `<div class="ph-in">${capsHTML(P.caps)}</div>`;
     if (s.t === 'ach') return subHead(t('Achievements'), '') + `<div class="ph-in">${achHTML()}</div>`;
     if (s.t === 'player') return playerHTML(s.k);
     if (s.t === 'saves') return subHead(t('Saves'), savesLine()) + `<div class="ph-in" style="padding-bottom:40px">${viewSaves(true)}</div>`;
     const top = ranked();
     return subHead(t('Trending This Week'), t('Ranked by players')) + `<div class="ph-in"><div style="padding:2px 0 40px">${top.map((a, i) => lrow(a, { rank: i + 1, sub: trendSub(a) })).join('')}</div></div>`;
+  }
+  // The capability manifest (phone_native.rs): what this phone version can do next to the computer
+  // one, read-only. The manifest's words arrive as keys in its answer, so they are registered with
+  // N_() here for the i18n tooling (which only collects literals); a test keeps this list in step
+  // with the manifest in Rust, the one place the statuses are decided.
+  const CAP_WORDS = { supported: N_('Supported'), partial: N_('Partial'), missing: N_('Missing'), blocked: N_('Blocked') };
+  const CAP_TEXTS = [
+    N_('Cover Badges'), N_('The core knows which copies match each game, but the phone covers don\'t show those badges yet.'),
+    N_('Download Host Choice'), N_('The phone uses the core\'s recommended download; picking a specific host yourself isn\'t offered yet.'),
+    N_('First-Time Setup Wizard'), N_('A shorter first-time setup runs on the phone today; the full seven-screen wizard isn\'t here yet.'),
+    N_('Torrent Downloads'), N_('Torrents, picking their files and several at once work on a computer; the phone has no torrent screen yet.'),
+    N_('Downloads and Queue'), N_('Resume, cancel and the queue are here; pausing a running download isn\'t offered yet.'),
+    N_('Library Statuses and Tags'), N_('Game statuses show on the phone; your own tags aren\'t shown or edited there yet.'),
+    N_('Game Lifecycle Events'), N_('Not applicable on mobile: Android apps don\'t report the lifecycle events a PC game does.'),
+    N_('Rescan at Startup'), N_('Games installed on the phone are picked up at startup and on return; scanning folders is computer-only.'),
+    N_('Theme Packs'), N_('Not on mobile: the phone has Dark, OLED and Light looks, but no theme packs.'),
+    N_('Command Palette'), N_('There\'s no Ctrl+K palette on a keyboard-less phone yet; search covers finding games.'),
+    N_('Big Picture Phone Mode'),
+    N_('Install-Finished Notifications'), N_('A notification when a download ends, when Android has granted the notification permission.'),
+  ];
+  function capsHTML(list) {
+    if (!list) return `<p class="ph-mut">${esc(t('Loading…'))}</p>`;
+    if (!list.length) return `<p class="ph-mut">${esc(t('Capabilities unavailable right now.'))}</p>`;
+    const row = (c) => `<div class="ph-srow"><div class="t"><b>${esc(t(c.labelKey))}</b>${c.note ? `<span>${esc(t(c.note))}</span>` : ''}</div><span class="ph-capst st-${esc(c.status)}">${esc(t(CAP_WORDS[c.status] || CAP_WORDS.missing))}</span></div>`;
+    return `<div class="ph-panel ph-set">${list.map(row).join('')}</div>`;
+  }
+  async function capsWant() {
+    if (P.caps || P.capsAsking) return;
+    P.capsAsking = true;
+    try { P.caps = await invoke('phone_capabilities'); } catch (e) { P.caps = (P.world && P.world.capabilities) || []; }
+    P.capsAsking = false;
+    const s = P.subs[P.subs.length - 1];
+    if (el.sp && s && s.t === 'caps') { const y = el.sp.scrollTop; paint(el.sp, subHTML(s)); el.sp.scrollTop = y; }
   }
   // All consoles: the row nearest the middle stands out, with a light tick as each one passes.
   function consFlow(tick) {
@@ -2570,6 +2605,27 @@
     if (S.os === 'android') invoke('android_edges', { phone: true, light: theme === 'light' }).catch(() => {});
   }
 
+  // ---------- where the phone opens ----------
+  // One door, answered by the core: phone_state (phone_native.rs) says whether first-time setup is
+  // done, and this picks the wizard or the hub (Home and the tabs as they are). The settings' own
+  // setup_done is the fallback when the core can't be asked, so a core hiccup never strands the
+  // player in, or out of, setup. Navigation itself doesn't change: the swipe and the dock stay.
+  function startScreen(world, settingsDone, osAndroid, inBp) {
+    const done = world && typeof world.firstRunDone === 'boolean' ? world.firstRunDone : !!settingsDone;
+    if (osAndroid && !done && !inBp) return 'wizard';
+    return 'hub';
+  }
+  async function routeStart() {
+    let world = P.world || null;
+    if (!world) {
+      try { world = await invoke('phone_state'); } catch (e) { world = null; }
+      if (world) P.world = world;
+    }
+    const screen = startScreen(world, S.settings && S.settings.setup_done, S.os === 'android', !!bp);
+    if (screen === 'wizard') setTimeout(() => ftsOpen(), 450);
+    return screen;
+  }
+
   // ---------- starting up ----------
   // The logo over a wall of covers sliding up and down, while the list comes in. Each column starts
   // part way through its loop, so the wall is already moving on the first frame. Shown once, when the app opens.
@@ -2625,8 +2681,8 @@
     fresh(P.tab);
     const v = viewEl(P.tab), pics = v ? firstScreen(v) : [];
     Promise.race([Promise.all(pics.map(pictureIn)), wait(1200)]).then(() => requestAnimationFrame(() => {
-      // The first time on this phone (or Run first-time setup again): a few steps before Home.
-      if (S.os === 'android' && !S.settings.setup_done && !bp) setTimeout(() => ftsOpen(), 450);
+      // Wizard or hub, by the core's answer (routeStart): first time here gets the steps first.
+      routeStart();
       // While the wall fades, nothing is drawn again: what came in meanwhile (the trending list, the
       // saves, the achievements) redrew Home under the fade, and on a phone that was the stutter
       // as the wall gave way. It's drawn once, after.
@@ -3147,6 +3203,7 @@
     if (d.sub) {
       if (P.stack.length) closeGame(true);
       if (d.sub === 'copies') copyWant();
+      if (d.sub === 'caps') capsWant();
       return openSub(d.k ? { t: d.sub, k: d.k } : { t: d.sub });
     }
     if (d.con) { closeSearch(); return openSub({ t: 'con', k: d.con }); }
