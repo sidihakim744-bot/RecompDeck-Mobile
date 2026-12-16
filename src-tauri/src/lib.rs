@@ -7814,6 +7814,13 @@ async fn download_torrent_uri(
             part_path: out_dir.clone(),
             total_bytes: meta.total_bytes,
             dest: out_dir.clone(),
+            order: 0,
+            queued: false,
+            tag: None,
+            dir: None,
+            host: None,
+            waits_build: false,
+            group: None,
         },
     );
     *attempted = true;

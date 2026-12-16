@@ -269,6 +269,10 @@ pub fn pause(id: &str) {
 pub fn paused(id: &str) -> bool {
     PAUSED.lock().unwrap().iter().any(|x| x == id)
 }
+/// Every paused download's id: the download queue's Pause all hold is lifted once none is left.
+pub fn paused_ids() -> Vec<String> {
+    PAUSED.lock().unwrap().clone()
+}
 pub fn unpause(id: &str) {
     PAUSED.lock().unwrap().retain(|x| x != id);
 }
@@ -477,13 +481,37 @@ pub struct DlEntry {
     pub part_path: PathBuf,
     pub total_bytes: u64,
     pub dest: PathBuf,
-    /// Whether this download was asked to use the launcher's own torrent engine.
+    /// The download queue's place for this job (1-based, in the order jobs start), so a job
+    /// still waiting when the launcher stops takes its own place in the queue after a restart,
+    /// not the head of it. 0 in a journal written before the queue had an order: those keep
+    /// the order they were written in. (Friction note: the probes/torrent lane may add its
+    /// own `bt_files` field beside these — reconciling that field is theirs to merge here.)
+    #[serde(default)]
+    pub order: u64,
+    /// Still waiting its turn in the core's download queue, not yet started: such an entry is
+    /// restored into the queue as it stands, even though its part file may not exist yet.
+    #[serde(default)]
+    pub queued: bool,
+    /// The install arguments the queue started it with, kept here so a waiting job can be
+    /// asked for again the same way after a restart (an older journal has none of them, and
+    /// asks with the defaults it always did).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
     #[serde(default)]
     pub torrent_native: bool,
-    /// This download's own torrent speed limit (KB/s), when the chooser gave one. It is
-    /// kept so a resumed torrent starts with the same limit, not only the global one.
+    /// This download's own torrent speed limit (KB/s), when the chooser gave one; carried
+    /// now so the queue's job shape matches the desktop's, wired when the source road
+    /// takes a per-download torrent limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub torrent_limit_kbps: Option<i64>,
+    #[serde(default)]
+    pub waits_build: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 /// What lib.rs knows about a download that the asset alone doesn't say: where its install
@@ -518,14 +546,31 @@ pub fn dl_journal_save(dir: &Path, entries: &[DlEntry]) -> io::Result<()> {
 
 pub(crate) fn dl_journal_upsert(dir: &Path, entry: &DlEntry) {
     let mut entries = dl_journal_load(dir);
-    // A journal rewrite keeps the torrent choices this download was asked with, so a
-    // resumed torrent starts with the same engine and speed limit.
+    // A download starting rewrites its waiting entry with the real part file: the queue's
+    // order and the arguments it was asked with are the waiting entry's, so they carry over
+    // rather than being lost at the moment the download begins.
     let mut entry = entry.clone();
     if let Some(old) = entries.iter().find(|x| x.id == entry.id) {
+        if entry.order == 0 {
+            entry.order = old.order;
+        }
+        if entry.tag.is_none() {
+            entry.tag = old.tag.clone();
+        }
+        if entry.dir.is_none() {
+            entry.dir = old.dir.clone();
+        }
+        if entry.host.is_none() {
+            entry.host = old.host.clone();
+        }
+        if entry.group.is_none() {
+            entry.group = old.group.clone();
+        }
         if entry.torrent_limit_kbps.is_none() {
             entry.torrent_limit_kbps = old.torrent_limit_kbps;
         }
         entry.torrent_native = entry.torrent_native || old.torrent_native;
+        entry.waits_build = entry.waits_build || old.waits_build;
     }
     entries.retain(|x| x.id != entry.id);
     entries.push(entry);
@@ -625,7 +670,7 @@ async fn download_with_api(
     let part = dir.join(format!("{safe}.{tag}.part"));
     // In the download journal from the start, rewritten every few seconds below: if this
     // process stops now, the next start resumes from this entry and its part file.
-    let entry = meta.map(|m| DlEntry { id: id.to_string(), kind: m.kind.to_string(), source_id: m.source_id.clone(), option: m.option, repo: m.repo.clone(), bt_infohash: None, asset_name: asset.name.clone(), part_path: part.clone(), total_bytes: asset.size, dest: file.clone(), torrent_native: false, torrent_limit_kbps: None });
+    let entry = meta.map(|m| DlEntry { id: id.to_string(), kind: m.kind.to_string(), source_id: m.source_id.clone(), option: m.option, repo: m.repo.clone(), bt_infohash: None, asset_name: asset.name.clone(), part_path: part.clone(), total_bytes: asset.size, dest: file.clone(), order: 0, queued: false, tag: None, dir: None, host: None, torrent_native: false, torrent_limit_kbps: None, waits_build: false, group: None });
     if let Some(e) = &entry {
         dl_journal_upsert(dir, e);
     }
@@ -2292,7 +2337,7 @@ mod tests {
     }
 
     fn dl_entry(id: &str, asset: &str, total: u64) -> DlEntry {
-        DlEntry { id: id.into(), kind: "release".into(), source_id: None, option: None, repo: Some("o/r".into()), bt_infohash: None, asset_name: asset.into(), part_path: PathBuf::from(format!("/lib/.downloads/{asset}.part")), total_bytes: total, dest: PathBuf::from(format!("/lib/.downloads/{asset}")), torrent_native: false, torrent_limit_kbps: None }
+        DlEntry { id: id.into(), kind: "release".into(), source_id: None, option: None, repo: Some("o/r".into()), bt_infohash: None, asset_name: asset.into(), part_path: PathBuf::from(format!("/lib/.downloads/{asset}.part")), total_bytes: total, dest: PathBuf::from(format!("/lib/.downloads/{asset}")), order: 0, queued: false, tag: None, dir: None, host: None, torrent_native: false, torrent_limit_kbps: None, waits_build: false, group: None }
     }
 
     #[test]
