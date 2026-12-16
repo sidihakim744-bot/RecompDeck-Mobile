@@ -264,8 +264,10 @@ pub struct App {
     running: Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>,
     pids: Mutex<HashMap<String, u32>>,
     started: Mutex<HashMap<String, u64>>,
-    /// One download at a time; the rest wait their turn.
-    download_slot: Arc<tokio::sync::Semaphore>,
+    /// How many downloads run at once, all roads together (see `install::DownloadSlots`):
+    /// the `dl_simultaneous` setting (default 1, the one-at-a-time this always was), re-read
+    /// as each download starts; the rest wait visibly in the queued phase.
+    download_slot: Arc<install::DownloadSlots>,
     /// Games being moved to another drive (their folder is briefly in two places).
     moving: Mutex<HashSet<String>>,
     /// Games whose files are being deleted right now (see `uninstall`). Nothing else may touch
@@ -447,27 +449,37 @@ fn replacement<'a>(fresh: &'a [Release], was_pre: bool, have: &str, fits: impl F
     (!same_tag(&r.tag_name, have)).then_some(r)
 }
 
-/// One download at a time, shared by a release install and a source install: free slot at
-/// once, otherwise the job waits visibly in the queued phase, answering a cancel (or a
-/// pause, which sets the same flag) at once instead of when its turn comes.
-async fn acquire_download_slot(st: &App, id: &str, report: &(dyn Fn(Progress) + Send + Sync), cancel: &AtomicBool) -> Res<tokio::sync::OwnedSemaphorePermit> {
-    match st.download_slot.clone().try_acquire_owned() {
-        Ok(p) => Ok(p),
-        Err(_) => {
-            report(Progress::new(id, "queued", 0, 0));
-            let slot = st.download_slot.clone();
-            let wait = slot.acquire_owned();
-            tokio::pin!(wait);
-            loop {
-                tokio::select! {
-                    p = &mut wait => break p.map_err(|e| Error::Msg(e.to_string())),
-                    _ = tokio::time::sleep(std::time::Duration::from_millis(300)) => {
-                        if cancel.load(Ordering::Relaxed) {
-                            return Err(Error::Cancelled);
-                        }
-                    }
-                }
-            }
+/// settings.ui.dl_simultaneous (1..=4, default 1; see `install::simultaneous_from`), read
+/// when a download starts — and again while one waits, so raising the setting lets a waiter
+/// in without a restart. Lowering it never cuts a running download off: the active count
+/// just has to fall under the new limit before the next start.
+fn apply_simultaneous(st: &App) {
+    let ui = st.lib.lock().unwrap().settings.ui.clone();
+    if let Some(n) = ui.get("dl_simultaneous").and_then(Value::as_i64) {
+        st.download_slot.set_limit(install::simultaneous_from(Some(n)));
+    }
+}
+
+/// One of the simultaneous-download slots (see `install::DownloadSlots`: one budget shared by
+/// a release install's HTTP download and a source install's, torrent or HTTP — never a budget
+/// per road), free at once or the job waits visibly in the queued phase, answering a cancel
+/// (or a pause, which sets the same flag) at once instead of when its turn comes. The permit
+/// is a guard: however the job then ends — finish, error, cancel, pause — dropping it frees
+/// exactly its slot, once.
+async fn acquire_download_slot(st: &App, id: &str, report: &(dyn Fn(Progress) + Send + Sync), cancel: &AtomicBool) -> Res<install::DownloadPermit> {
+    apply_simultaneous(st);
+    if let Some(p) = st.download_slot.try_acquire() {
+        return Ok(p);
+    }
+    report(Progress::new(id, "queued", 0, 0));
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Error::Cancelled);
+        }
+        apply_simultaneous(st);
+        if let Some(p) = st.download_slot.try_acquire() {
+            return Ok(p);
         }
     }
 }
@@ -14026,7 +14038,7 @@ pub fn run() {
                 running: Mutex::default(),
                 pids: Mutex::default(),
                 started: Mutex::default(),
-                download_slot: Arc::new(tokio::sync::Semaphore::new(1)),
+                download_slot: install::DownloadSlots::new(1),
                 moving: Mutex::default(),
                 uninstalling: Mutex::default(),
                 overlay_open: AtomicBool::new(false),
@@ -16355,7 +16367,7 @@ mod tests {
             running: Mutex::default(),
             pids: Mutex::default(),
             started: Mutex::default(),
-            download_slot: Arc::new(tokio::sync::Semaphore::new(1)),
+            download_slot: install::DownloadSlots::new(1),
             moving: Mutex::default(),
             uninstalling: Mutex::default(),
             overlay_open: AtomicBool::new(false),

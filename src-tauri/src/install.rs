@@ -322,6 +322,80 @@ pub fn limit_from_kbps(kbps: i64) -> u64 {
         kbps.clamp(10, 100_000) as u64 * 1024
     }
 }
+/// How many downloads may run at once, all roads together (see `DownloadSlots`): the player's
+/// `dl_simultaneous` setting, bounded so a stray value can't open the floodgates or stall at 0.
+pub const SIMULTANEOUS_MIN: usize = 1;
+pub const SIMULTANEOUS_MAX: usize = 4;
+
+/// The simultaneous-downloads count for a setting value: absent (or unfollowable) is 1, the
+/// one-at-a-time this always meant; anything else is clamped into 1..=4.
+pub fn simultaneous_from(value: Option<i64>) -> usize {
+    value.map_or(SIMULTANEOUS_MIN, |n| n.clamp(SIMULTANEOUS_MIN as i64, SIMULTANEOUS_MAX as i64) as usize)
+}
+
+/// How many downloads run at once, shared by every road (a release's HTTP download and a source
+/// install's, torrent or HTTP alike): one budget, not one per road, so setting 2 means two
+/// downloads active in total — never two HTTP plus two torrents by accident. The limit can
+/// change while the launcher runs (the setting is re-read as each download starts, like
+/// `dl_limit_kbps`): raising it lets waiters in straight away, lowering it only means nobody
+/// new starts until the active ones end — a running download is never cut off for it. A permit
+/// is an RAII guard: dropping it (finish, error, cancel or pause ending the job) frees exactly
+/// that one slot, once, so the count can't leak or double-free however a job ends.
+#[derive(Debug)]
+pub struct DownloadSlots {
+    state: std::sync::Mutex<(usize, usize)>, // (limit, active)
+}
+
+/// One held download slot. Dropping it frees the slot; there is no release call to forget or
+/// repeat, so pause/cancel/error/success all end with the count right.
+#[derive(Debug)]
+pub struct DownloadPermit {
+    slots: Arc<DownloadSlots>,
+}
+
+impl DownloadSlots {
+    pub fn new(limit: usize) -> Arc<Self> {
+        Arc::new(DownloadSlots { state: std::sync::Mutex::new((limit.clamp(SIMULTANEOUS_MIN, SIMULTANEOUS_MAX), 0)) })
+    }
+
+    /// Takes a slot when fewer than the limit are active, else None (the caller waits visibly
+    /// in the queued phase and tries again, answering a cancel at once).
+    pub fn try_acquire(self: &Arc<Self>) -> Option<DownloadPermit> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.1 < state.0 {
+            state.1 += 1;
+            Some(DownloadPermit { slots: self.clone() })
+        } else {
+            None
+        }
+    }
+
+    /// Sets how many may run at once (clamped). Active downloads keep their slots whatever the
+    /// new limit is; waiters only get in once the active count is under it.
+    pub fn set_limit(&self, limit: usize) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.0 = limit.clamp(SIMULTANEOUS_MIN, SIMULTANEOUS_MAX);
+    }
+
+    pub fn limit(&self) -> usize {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).0
+    }
+
+    pub fn active(&self) -> usize {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).1
+    }
+}
+
+impl Drop for DownloadPermit {
+    fn drop(&mut self) {
+        // Never panic on the way out (a poisoned lock here must not unwind twice): a lost
+        // unlock only means the count is read again under the recovered lock next time.
+        if let Ok(mut state) = self.slots.state.lock() {
+            state.1 = state.1.saturating_sub(1);
+        }
+    }
+}
+
 /// How long to wait so `bytes` delivered over `elapsed` stays within `rate` bytes a second:
 /// nothing when there's no limit or the pace is already within it. The download loop sleeps
 /// in short pieces of this, so pausing and cancelling still answer at once.
@@ -2092,6 +2166,74 @@ mod tests {
         assert_eq!(limit_from_kbps(5), 10 * 1024);
         assert_eq!(limit_from_kbps(100), 100 * 1024);
         assert_eq!(limit_from_kbps(200_000), 100_000 * 1024);
+    }
+
+    #[test]
+    fn simultaneous_counts_clamp_to_one_to_four() {
+        assert_eq!(super::simultaneous_from(None), 1);
+        assert_eq!(super::simultaneous_from(Some(0)), 1);
+        assert_eq!(super::simultaneous_from(Some(-3)), 1);
+        assert_eq!(super::simultaneous_from(Some(1)), 1);
+        assert_eq!(super::simultaneous_from(Some(2)), 2);
+        assert_eq!(super::simultaneous_from(Some(4)), 4);
+        assert_eq!(super::simultaneous_from(Some(99)), 4);
+    }
+
+    #[test]
+    fn slots_at_one_behave_like_the_old_single_download() {
+        let slots = super::DownloadSlots::new(1);
+        let first = slots.try_acquire();
+        assert!(first.is_some());
+        assert!(slots.try_acquire().is_none(), "a second download waits while one runs");
+        drop(first);
+        assert_eq!(slots.active(), 0);
+        let again = slots.try_acquire();
+        assert!(again.is_some(), "the freed slot can be taken again");
+        drop(again);
+        assert_eq!(slots.active(), 0);
+    }
+
+    #[test]
+    fn slots_never_let_more_than_the_limit_run_at_once() {
+        for limit in [2usize, 3, 4] {
+            let slots = super::DownloadSlots::new(limit);
+            let mut held = Vec::new();
+            for _ in 0..limit {
+                held.push(slots.try_acquire().expect("under the limit a slot is free"));
+            }
+            assert_eq!(slots.active(), limit);
+            assert!(slots.try_acquire().is_none(), "limit {limit}: one more must wait");
+            // Freeing one (a pause, a cancel, an error, a finish: all just drop the guard)
+            // lets exactly one more in, and the count ends where it started.
+            drop(held.pop());
+            assert_eq!(slots.active(), limit - 1);
+            let resumed = slots.try_acquire().expect("the freed slot is usable");
+            assert!(slots.try_acquire().is_none());
+            drop(resumed);
+            drop(held);
+            assert_eq!(slots.active(), 0, "limit {limit}: every slot came back");
+        }
+    }
+
+    #[test]
+    fn slots_clamp_their_limit_and_a_raised_limit_lets_waiters_in() {
+        let slots = super::DownloadSlots::new(1);
+        let held = slots.try_acquire().unwrap();
+        assert!(slots.try_acquire().is_none());
+        slots.set_limit(99);
+        assert_eq!(slots.limit(), 4, "the setting's ceiling holds");
+        let second = slots.try_acquire().expect("raising the limit frees a waiting download");
+        assert_eq!(slots.active(), 2);
+        // Lowering never revokes a running download: it only stops new starts until some end.
+        slots.set_limit(0);
+        assert_eq!(slots.limit(), 1, "the setting's floor holds");
+        assert!(slots.try_acquire().is_none());
+        drop(second);
+        assert!(slots.try_acquire().is_none(), "still one running until the first ends");
+        drop(held);
+        let last = slots.try_acquire().expect("all ended, so a slot is free again");
+        drop(last);
+        assert_eq!(slots.active(), 0);
     }
 
     fn dl_entry(id: &str, asset: &str, total: u64) -> DlEntry {
