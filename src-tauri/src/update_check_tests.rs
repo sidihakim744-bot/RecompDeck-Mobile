@@ -109,14 +109,23 @@ fn manual_checks_refresh_the_approved_release() {
     if isolated("update_check_tests::manual_checks_refresh_the_approved_release") { return; }
     let site = Site::new(1);
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-        assert!(check_updates_for(&site.app, None, true).await.unwrap().is_empty());
+        // The approved release is the installed one (v1): the checked release
+        // offers nothing, so the check falls through to the newest GitHub has
+        // (v3) instead of reporting no update — a catalog whose checked tag
+        // stopped advancing must not freeze update offers with it.
+        let updates = check_updates_for(&site.app, None, true).await.unwrap();
+        assert_eq!(updates.get("game").map(String::as_str), Some("v3"));
         assert_eq!(site.catalogs.load(Ordering::SeqCst), 1);
         site.approved.store(2, Ordering::SeqCst);
-        // Background checks keep using the session's cached approval.
-        assert!(check_updates_for(&site.app, None, false).await.unwrap().is_empty());
+        // Background checks keep using the session's cached approval (still the
+        // installed v1, so still the fall-through to the newest: v3) and do not
+        // refetch the catalog.
+        let updates = check_updates_for(&site.app, None, false).await.unwrap();
+        assert_eq!(updates.get("game").map(String::as_str), Some("v3"));
         assert_eq!(site.catalogs.load(Ordering::SeqCst), 1);
         let updates = check_updates_for(&site.app, None, true).await.unwrap();
-        // v3 is already released too, but the site has only approved v2.
+        // Now the site has approved v2: the checked release is offered again,
+        // ahead of the newer v3 GitHub also has.
         assert_eq!(updates.get("game").map(String::as_str), Some("v2"));
         assert_eq!(site.catalogs.load(Ordering::SeqCst), 2);
     });

@@ -1453,8 +1453,14 @@ function poster(a, mine, inst, wide, w, rank, move) {
           : !S.library[a.id] && isSaved(a.id) && !mine ? `<span class="badge tl lib">${esc(t('In Library'))}</span>`
             : own ? `<span class="badge tl">${esc(t('You have it'))}</span>` : '';
   // A game from a download source wears its source's name, so it's clear where it came from.
+  // The kind says what the package is (a repack, a pre-installed set…): information of its own,
+  // not the source's identity, so the source-badge switch doesn't hide it. Under the source
+  // badge when both are there (see the .badge.tl.kind rules); guarded like the other helpers
+  // here, since tests load poster() on its own.
+  const kindLabel = typeof sourceKindLabel === 'function' ? sourceKindLabel(a.source_kind) : '';
   const lb = (S.library[a.id] && S.library[a.id].local ? `<span class="badge tl dev">${esc(S.library[a.id].tag === 'own' ? t('Added by You') : t('Local build'))}</span>` : '')
-    + (a.source && co.source ? `<span class="badge tl src"${/^#[0-9a-f]{6}$/i.test(a.source_color || '') ? ` style="color:${esc(a.source_color)};border-color:${esc(a.source_color)}66"` : ''}>${esc(a.source)}</span>` : '');
+    + (a.source && co.source ? `<span class="badge tl src"${/^#[0-9a-f]{6}$/i.test(a.source_color || '') ? ` style="color:${esc(a.source_color)};border-color:${esc(a.source_color)}66"` : ''}>${esc(a.source)}</span>` : '')
+    + (kindLabel ? `<span class="badge tl kind">${esc(kindLabel)}</span>` : '');
   // Easy Setup on turnkey recomps. Setup Required only on a game in the player's Library, as a to-do.
   const prog = job ? `<span class="bar-p"><i data-prog-bar="${esc(a.id)}" style="width:${pct(job)}%"></i></span>` : '';
   const vg = !mine && !prog && verGroup(a);
@@ -6187,12 +6193,104 @@ function pathGroup(g) {
     + (g.foot ? `<p class="pl-foot">${g.foot}</p>` : '')
     + (g.more ? `<div class="card">${g.more}</div>` : '') + '</section>';
 }
+// ---------- Download sources: kinds, the refused-source way in ----------
+// The core's refusal when a source's host only answers browsers (the code prefix, when the
+// transport adds one, is stripped before comparing). Kept as one text so both the add field and
+// the phone's add sheet recognise it the same way.
+const SOURCE_BLOCKED_TEXT = "The source's host only answers browsers, so the launcher can't read it. Open that source in your browser and add it from there, or pick another one.";
+// The core's refusal words, ready to show: its code prefix is stripped here and the rest is
+// translated at the moment of display, so the raw text stays on S and every view shows the
+// same translated words.
+function sourceErrorText(msg) {
+  return t(String(msg || '').replace(/^[A-Z_]+\|/, ''));
+}
+// The eight kinds a source can have, as the core names them. The labels go through t() one by
+// one, so every one of them is picked up for translation.
+const SOURCE_KINDS = ['repack', 'preinstalled', 'scene', 'drm-free', 'rom', 'mods', 'catalog', 'mixed'];
+function sourceKindLabel(kind) {
+  switch (kind) {
+    case 'repack': return t('Repack');
+    case 'preinstalled': return t('Pre-installed');
+    case 'scene': return t('Scene Release');
+    case 'drm-free': return t('DRM-Free');
+    case 'rom': return t('ROM / Emulation');
+    case 'mods': return t('Mods & Updates');
+    case 'catalog': return t('Catalog Only');
+    case 'mixed': return t('Mixed');
+    default: return '';
+  }
+}
+// The kind chip a source row wears beside its name: what the source is (a repack, a
+// pre-installed set…), the core's guess or the player's word alike (the classify dialog says
+// which). Nothing when the kind is unknown.
+function sourceKindChip(kind) {
+  const label = sourceKindLabel(kind);
+  return label ? `<span class="tag kind">${esc(label)}</span>` : '';
+}
+// The guided way in for a source the core can't read itself: its host only answers browsers,
+// so the list is fetched through the system browser (the player solves its challenge there),
+// or pasted in by hand. Shown under the add field while the refusal stands; the raw message
+// stays on S and is translated here, at display.
+function sourceBlockedPanel() {
+  const b = S.sourceBlocked;
+  if (!b || !b.url) return '';
+  return `<div class="set-row src-blocked"><div class="k"><b>${esc(t('Add a source'))}</b><span role="alert">${esc(sourceErrorText(b.error))}</span></div><span class="acts"><button type="button" class="btn sm main" data-act="source-browser-fetch" data-url="${esc(b.url)}">${esc(t('Fetch in browser'))}</button><button type="button" class="btn sm" data-act="source-paste" data-url="${esc(b.url)}">${esc(t('Paste the JSON the page shows, then validate.'))}</button></span></div>`;
+}
+// The "Classify as…" dialog: the eight kinds, then Automatic (the core's own guess again, which
+// clears the player's word). The tick marks the source's current one: its manual kind, or
+// Automatic when the classification is the core's.
+function sourceKindModal(url) {
+  const source = (S.sources || []).find((s) => s.url === url);
+  if (!source) return null;
+  const manual = source.kindSource === 'manual' ? source.kind : '';
+  const row = (id, label) => {
+    const on = manual === id;
+    return `<button type="button" class="choice" role="radio" aria-checked="${on}" data-x="kind" data-kind="${esc(id)}">${esc(label)}${on ? '<span class="kind-check" aria-hidden="true">✓</span>' : ''}</button>`;
+  };
+  return modal(`<h2>${esc(t('Classify as…'))}</h2><p class="muted">${esc(url)}</p><div class="choices" role="radiogroup" aria-label="${esc(t('Classify as…'))}">${SOURCE_KINDS.map((k) => row(k, sourceKindLabel(k))).join('')}${row('', t('Automatic'))}</div><div class="acts"><button type="button" class="btn" data-x="no">${esc(t('Cancel'))}</button></div>`, async (x, close) => {
+    if (x.dataset.x !== 'kind') return;
+    const kind = x.dataset.kind || null;
+    try {
+      S.sources = await invoke('source_meta_set', { url, patch: { kind } });
+      srcTwinReset();
+      close();
+      if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
+      loadCatalog(true).catch(() => { /* the next look shows it */ });
+    } catch (err) { fail(err); }
+  }, t('Classify as…'));
+}
+// The JSON pasted by hand for a source the core can't read itself: what the page shows is
+// taken in as-is, the same answer source_add gives. The raw refusal stays behind the scenes;
+// the error line here shows the translated words.
+function sourcePasteModal(url) {
+  const m = modal(`<h2>${esc(t('Add a source'))}</h2><p>${esc(t('Paste the JSON the page shows, then validate.'))}</p><textarea class="field" id="src-paste" rows="7" spellcheck="false" autocomplete="off" aria-label="${esc(t('Add a source'))}"></textarea><p class="src-paste-err" id="src-paste-err" role="alert" hidden></p><div class="acts"><button type="button" class="btn" data-x="no">${esc(t('Cancel'))}</button><button type="button" class="btn main" data-x="yes">${esc(t('Validate'))}</button></div>`, async (x, close) => {
+    if (x.dataset.x !== 'yes') return;
+    const text = ($('#src-paste', m) || {}).value || '';
+    try {
+      const r = await invoke('source_ingest_json', { url, text });
+      S.settings.ui = Object.assign({}, S.settings.ui, { sources: r.sources });
+      S.sources = r.sources;
+      delete S.sourceBlocked;
+      close();
+      toast(tf('{n} games added from the source.', { n: r.games }));
+      if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
+      loadCatalog(true).catch(() => { /* the next look shows it */ });
+    } catch (err) {
+      const e = $('#src-paste-err', m);
+      if (e) { e.hidden = false; e.textContent = sourceErrorText(err && err.message ? err.message : err); }
+    }
+  }, t('Paste the JSON the page shows, then validate.'));
+  return m;
+}
+
 function pageSettings() {
   const st = S.settings, ui = st.ui || {}, sw = (k, on, label, act = 'toggle', off = false) => `<button type="button" class="switch" role="switch" aria-checked="${!!on && !off}" aria-label="${esc(label)}" data-act="${act}" data-k="${k}"${off ? ' disabled' : ''}></button>`;
   const libs = S.libs.length ? S.libs : [{ path: st.library_dir, default: true, games: Object.keys(S.library).length }];
   const pc = S.pc, ok = (v) => okMark(!!v);
   const nOwned = ownedGames().length;
-  const row = (b, s, ctl) => `<div class="set-row"><div class="k"><b>${esc(b)}</b><span>${esc(s)}</span></div>${ctl}</div>`;
+  // The optional last part is raw markup inside the title (the sources' kind chip); every
+  // other row leaves it out and the title stays escaped.
+  const row = (b, s, ctl, tag = '') => `<div class="set-row"><div class="k"><b>${esc(b)}${tag}</b><span>${esc(s)}</span></div>${ctl}</div>`;
   const group = (title, inner, extra = '') => `<section class="set-group"><div class="set-gh"><h3>${esc(title)}</h3>${extra}</div><div class="card">${inner}</div></section>`;
   // Keep downloaded files: with it on, Open goes to the kept zips, which sit in a hidden folder
   // players wouldn't find on their own. Each library keeps its own games' zips, so every library
@@ -6315,11 +6413,12 @@ function pageSettings() {
             + `<button type="button" class="btn sm" data-act="source-save" data-url="${esc(s.url)}">${esc(t('Save'))}</button>`
             + `<button type="button" class="btn sm" data-act="source-toggle" data-url="${esc(s.url)}">${esc(s.enabled ? t('On') : t('Off'))}</button>`
             + `<button type="button" class="btn sm" data-act="source-browse" data-url="${esc(s.url)}">${esc(t('Games'))}</button>`
+            + `<button type="button" class="btn sm" data-act="source-classify" data-url="${esc(s.url)}">${esc(t('Classify as…'))}</button>`
             + `<button type="button" class="btn sm" data-act="source-up" data-url="${esc(s.url)}"${i === 0 ? ' disabled' : ''} aria-label="${esc(t('Move up'))}" title="${esc(t('Move up'))}">↑</button>`
             + `<button type="button" class="btn sm" data-act="source-down" data-url="${esc(s.url)}"${i === S.sources.length - 1 ? ' disabled' : ''} aria-label="${esc(t('Move down'))}" title="${esc(t('Move down'))}">↓</button>`
             + `<button type="button" class="btn sm" data-act="source-refresh" data-url="${esc(s.url)}">${esc(t('Refresh'))}</button>`
             + `<button type="button" class="btn sm" data-act="source-remove" data-url="${esc(s.url)}">${esc(t('Remove'))}</button>`
-            + `</span>`)).join('')
+            + `</span>`, sourceKindChip(s.kind))).join('')
         : `<div class="set-row"><div class="k"><b>${esc(t('No source yet'))}</b><span>${esc(t('Add a list of games by its link, and its games show in the Catalog ready to install.'))}</span></div></div>`;
       // The optional debrid service: its name here, its key only in the app's own data folder.
       if (S.debrid === undefined) {
@@ -6331,6 +6430,8 @@ function pageSettings() {
       body = group(t('Download sources'),
         row(t('Add a source'), t('A link to a list of games (a JSON list, like Hydra\'s source files), or a file on this PC. Its games join the Catalog with a badge.'),
           `<span class="acts"><input class="field sm" id="src-url" type="url" placeholder="https://..." spellcheck="false" autocomplete="off" maxlength="300" aria-label="${esc(t('Add a source'))}"><button type="button" class="btn sm main" data-act="source-add">${esc(t('Add'))}</button><button type="button" class="btn sm" data-act="source-import">${esc(t('Import a file…'))}</button></span>`)
+        // The refused source's guided way in, right under the field that was refused.
+        + sourceBlockedPanel()
         + row(t('Download the game too'), t('When you install a recomp for the first time, RecompDeck offers the original game from your sources too — you confirm which copy.'),
           sw('auto_game_dl', (S.settings.ui || {}).auto_game_dl !== false, t('Download the game too'), 'ui-toggle'))
         + list,
@@ -8563,6 +8664,14 @@ async function packInstalled(id, name, games, open) {
   // Its own named inputs say whether it's set up; the install's one copy may be another game's.
   const ready = su && (su.inputs?.length ? su.inputs_ready : su.copy);
   if (su && su.needs && !ready) setupModal(from);
+}
+// A game from a download source, once it's in. A package that arrived ready (its folder has its
+// own manifest, and its kind needs no setup) is ready to play: the setup ask is skipped. Any
+// trouble asking falls back to the ask below, as before.
+async function sourceInstallDone(id, name, doneToast) {
+  const ready = await invoke('source_copy_ready', { id }).catch(() => false);
+  if (ready) { doneToast(t('Ready to play.')); return; }
+  return matchSource(id, name);
 }
 // A game from a download source, once it's in: which installed recomp its files fit is checked
 // against each manifest (a verified dump first). A verified hit is set up directly; a name
@@ -11477,6 +11586,18 @@ async function act(el, e) {
       const input = document.getElementById('src-url');
       return addSourceByUrl(input ? input.value : '');
     }
+    // The refused source's guided way in: the system browser opens the source (there the
+    // player solves its challenge), and the JSON the page shows can also be pasted by hand.
+    case 'source-browser-fetch': {
+      try {
+        await invoke('source_browser_fetch', { url: el.dataset.url });
+        toast(t('Open the source in your browser, solve its challenge, then paste the JSON here.'));
+      } catch (err) { fail(err); }
+      return;
+    }
+    case 'source-paste': return sourcePasteModal(el.dataset.url);
+    // What the source is, in the player's word or the core's guess (the dialog says which).
+    case 'source-classify': return sourceKindModal(el.dataset.url);
     case 'debrid-signin': {
       const cidEl = document.getElementById('db-client');
       const cid = cidEl ? cidEl.value.trim() : '';
@@ -11795,9 +11916,21 @@ async function act(el, e) {
         await invoke('source_refresh', { url: el.dataset.url || null });
         S.sources = await invoke('source_list'); srcTwinReset();
         await loadCatalog(true);
+        delete S.sourceBlocked;
         toast(t('Sources read again.'));
         if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
-      } catch (err) { fail(err); }
+      } catch (err) {
+        // A single source's refresh that meets the browsers-only refusal leaves the same
+        // guided way in as a refused add; with no source to point at (Refresh all) the
+        // words go to the toast, and every other failure keeps the toast too.
+        const raw = String(err && err.message ? err.message : err);
+        if (raw.replace(/^[A-Z_]+\|/, '') === SOURCE_BLOCKED_TEXT && el.dataset.url) {
+          S.sourceBlocked = { url: el.dataset.url, error: raw };
+          if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
+          return;
+        }
+        fail(err);
+      }
       return;
     case 'move-listing': return moveListing(id, el.dataset.to);
     case 'dlss-remove': try { await invoke('dlss_remove'); S.dlssState = { applies: true, have: false }; toast(t('NVIDIA DLSS file removed.')); if (S.view === 'settings') setSection('library', false); } catch (e) { fail(e); } return;
@@ -12844,9 +12977,10 @@ onInstall(({ payload: p }) => {
       const after = () => {
         // The finished toast, with its way to Downloads when the helper is here.
         const doneToast = (m) => (typeof toastDone === 'function' ? toastDone(m) : toast(m));
-        // A game from a download source: which installed recomp its files fit is checked against
-        // each manifest, and the player picks one to set up.
-        if (byId(id) && byId(id).source) return matchSource(id, name);
+        // A game from a download source: a package that arrived ready is ready to play;
+        // otherwise which installed recomp its files fit is checked against each manifest,
+        // and the player picks one to set up.
+        if (byId(id) && byId(id).source) return sourceInstallDone(id, name, doneToast);
         // An update never opens the setup by itself: its files were asked for when it was first set up, and Play asks again if they're missing.
         if (S.easy.has(id) && wasInstalled) afterUpdate(id, name);
         else if (S.easy.has(id) && !busy) loadSetup(id).then(async () => { const su = S.setup[id]; if (su && su.needs && su.status && !su.status.ready && !auto) doneToast(tf('{name} is installed. Set it up from its page.', { name })); else if (su && su.needs && su.status && !su.status.ready) await setupModal(id); else doneToast(tf('{name} is ready to play.', { name })); });
@@ -13041,6 +13175,8 @@ T.event.listen('toast', ({ payload }) => toast(t(String(payload)), true));
 async function addSourceByUrl(url) {
   url = String(url || '').trim();
   if (!url) return;
+  // The panel answers the last attempt only: a new add starts clean, whatever it ends as.
+  delete S.sourceBlocked;
   try {
     const r = await invoke('source_add', { url });
     S.settings.ui = Object.assign({}, S.settings.ui, { sources: r.sources });
@@ -13048,7 +13184,18 @@ async function addSourceByUrl(url) {
     await loadCatalog(true);
     toast(tf('{n} games added from the source.', { n: r.games }));
     if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
-  } catch (err) { fail(err); }
+  } catch (err) {
+    // A source whose host only answers browsers is not a failure to swallow: the panel under
+    // the add field offers the two ways in (the system browser, or the JSON pasted by hand).
+    // Every other refusal keeps the plain toast.
+    const raw = String(err && err.message ? err.message : err);
+    if (raw.replace(/^[A-Z_]+\|/, '') === SOURCE_BLOCKED_TEXT) {
+      S.sourceBlocked = { url, error: raw };
+      if (S.view === 'settings' && S.setTab === 'sources') setSection('sources', false);
+      return;
+    }
+    fail(err);
+  }
 }
 // A link that starts the launcher: its ask or page waits out the first-time setup, like a game
 // link waits for the catalog — either would open behind it. Neither the source ask nor a search

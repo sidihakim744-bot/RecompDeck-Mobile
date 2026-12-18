@@ -202,6 +202,9 @@ body.isl-on main::after{content:'';display:block;height:84px}
 .tag.paused{color:var(--warn);background:rgba(245,184,61,.08);border-color:rgba(245,184,61,.34)}
 .tag.complete{color:#3ee08f;background:rgba(62,224,143,.08);border-color:rgba(62,224,143,.36);gap:5px}
 .tag.quiet{color:var(--muted);font-weight:600;cursor:help}
+/* A source's kind in its settings row's title: a quiet chip, the core's guess or the player's
+   word alike, no colour of its own. */
+.set-row .tag.kind{flex:none;height:19px;padding:0 7px;margin-left:8px;border-radius:6px;font-size:11px;font-weight:600;color:var(--muted);vertical-align:2px}
 
 /* ---------- box art tiles ---------- */
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:26px 20px}
@@ -249,6 +252,11 @@ body.isl-on main::after{content:'';display:block;height:84px}
 .qp.add{background:rgba(11,18,32,.82);color:var(--cyan);border:1.5px solid rgba(52,242,232,.6);backdrop-filter:blur(6px)}
 .badge.tl.lib{color:var(--cyan)}
 .badge.tl.src{color:var(--cyan);border:1px dashed rgba(52,242,232,.45);max-width:70%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* A source game's kind (a repack, a pre-installed set…): its own information, so the
+   source-badge switch doesn't hide it. Stacked under the source badge when both are there,
+   like the state badge under the library one (.badge.tl.state.low). */
+.badge.tl.kind{max-width:82%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.badge.tl.src + .badge.tl.kind{top:39px}
 
 /* ---------- home ---------- */
 /* The banner follows the window's width, but also never takes more than half its height: on a

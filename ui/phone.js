@@ -920,6 +920,12 @@
     S.sources = null;
     invoke('source_list').then((v) => { S.sources = v; soon(); }).catch(() => { S.sources = []; soon(); });
   }
+  // The core's refusal, ready to show: its code prefix is stripped here and the rest is
+  // translated at the moment of display, as sourceErrorText does on the desktop. Guarded
+  // like the other app.js helpers here, since tests draw the phone on its own.
+  const sourceBlockedError = (error) => (typeof sourceErrorText === 'function'
+    ? sourceErrorText(error)
+    : t(String(error || '').replace(/^[A-Z_]+\|/, '')));
   function sourcesLine() {
     const list = S.sources;
     if (list === null || list === undefined) return t('Reading your sources…');
@@ -931,17 +937,54 @@
     const list = S.sources;
     const age = (a) => a == null ? t('not read yet') : a < 3600 ? tf('{n} min ago', { n: Math.max(1, Math.floor(a / 60)) }) : tf('{n} h ago', { n: Math.floor(a / 3600) });
     const total = (list || []).reduce((n, s) => n + (Number(s.games) || 0), 0);
-    const row = (s) => `<div class="ph-srow" data-key="src:${esc(s.url)}">${ic('layers', 's')}<div class="t"><b dir="auto">${esc(s.label || s.url)}</b><span>${esc(`${tf('{n} games', { n: s.games })} · ${age(s.age)}${s.enabled ? '' : ' · ' + t('Off')}`)}</span></div><button type="button" class="ph-sw" role="switch" aria-checked="${s.enabled ? 'true' : 'false'}" data-sw="srctoggle" data-url="${esc(s.url)}" aria-label="${esc(s.label || s.url)}"><i></i></button><button type="button" class="ph-ibtn ph-press ph-mut" data-act="ph-src-remove" data-url="${esc(s.url)}" aria-label="${esc(t('Remove'))}">${ic('trash', 's')}</button></div>`;
+    // The kind chip (a repack, a pre-installed set…): what the source is, the core's guess or
+    // the player's word alike (the classify sheet says which). Nothing when the kind is
+    // unknown. Guarded like the other app.js helpers here, since tests draw the phone on its own.
+    const kindOf = (s) => (typeof sourceKindLabel === 'function' ? sourceKindLabel(s.kind) : '');
+    const row = (s) => {
+      const kind = kindOf(s);
+      return `<div class="ph-srow" data-key="src:${esc(s.url)}">${ic('layers', 's')}<div class="t"><b dir="auto">${esc(s.label || s.url)}${kind ? `<span class="ph-kind">${esc(kind)}</span>` : ''}</b><span>${esc(`${tf('{n} games', { n: s.games })} · ${age(s.age)}${s.enabled ? '' : ' · ' + t('Off')}`)}</span><button type="button" class="ph-btn sec sm ph-press ph-srckind" data-act="ph-src-classify" data-url="${esc(s.url)}">${esc(t('Classify as…'))}</button></div><button type="button" class="ph-sw" role="switch" aria-checked="${s.enabled ? 'true' : 'false'}" data-sw="srctoggle" data-url="${esc(s.url)}" aria-label="${esc(s.label || s.url)}"><i></i></button><button type="button" class="ph-ibtn ph-press ph-mut" data-act="ph-src-remove" data-url="${esc(s.url)}" aria-label="${esc(t('Remove'))}">${ic('trash', 's')}</button></div>`;
+    };
     const body = list === null || list === undefined
       ? `<div class="ph-row ph-padx" style="gap:12px;padding-top:26px"><span class="ph-spin"></span><span class="ph-mut">${esc(t('Reading your sources…'))}</span></div>`
       : list.length
         ? `<div class="ph-panel ph-set" data-key="srclist">${list.map(row).join('')}</div>`
         : `<p class="ph-mut ph-padx" data-key="srcnone">${esc(t('No source yet'))} ${esc(t('Add a list of games by its link, and its games show in the Catalog ready to install.'))}</p>`;
+    // The refused source's guided way in, right under the add field: its host only answers
+    // browsers, so the list is fetched through the system browser (the player solves its
+    // challenge there) or pasted in by hand. The raw refusal stays on S and is translated
+    // here, at display (the desktop's sourceBlockedPanel, on the page).
+    const blocked = S.sourceBlocked && S.sourceBlocked.url
+      ? `<div class="ph-panel ph-note ph-srcblocked" data-key="srcblocked"><span class="ib">${ic('warn', 's')}</span><span class="ph-col ph-grow"><b>${esc(t('Add a source'))}</b><small>${esc(sourceBlockedError(S.sourceBlocked.error))}</small><span class="ph-row" style="gap:8px;margin-top:10px"><button type="button" class="ph-btn sec sm ph-press" data-act="ph-src-fetch" data-url="${esc(S.sourceBlocked.url)}">${esc(t('Fetch in browser'))}</button><button type="button" class="ph-btn sec sm ph-press" data-act="ph-src-paste" data-url="${esc(S.sourceBlocked.url)}">${esc(t('Paste the JSON the page shows, then validate.'))}</button></span></span></div>`
+      : '';
     return subHead(t('Download sources'), list && list.length ? tf('{n} games', { n: total }) : t('Add a list of games by its link, and its games show in the Catalog ready to install.'))
       + `<div class="ph-in" style="padding-bottom:40px"><div class="ph-padx">
         <div class="ph-srow ph-devname"><div class="t"><b>${esc(t('Add a source'))}</b></div></div>
         <div class="ph-devin"><input id="ph-src-url" type="url" placeholder="https://..." spellcheck="false" autocomplete="off" maxlength="300" aria-label="${esc(t('Add a source'))}"><button type="button" class="ph-btn sec ph-press" data-act="ph-src-add">${esc(t('Add'))}</button></div>
+        ${blocked}
         </div>${body}<div class="ph-padx" style="margin-top:14px"><button type="button" class="ph-btn sec wide ph-press" data-act="ph-src-refresh"${list ? '' : ' disabled'}>${esc(t('Refresh all'))}</button></div></div>`;
+  }
+  // What the source is, in the player's word or the core's guess (the sheet's tick says which):
+  // the eight kinds, then Automatic (the core's own guess again, which clears the player's
+  // word). The tick marks the source's current one: its manual kind, or Automatic when the
+  // classification is the core's.
+  function srcKindSheet(url) {
+    const source = (S.sources || []).find((s) => s.url === url);
+    if (!source) return;
+    const manual = source.kindSource === 'manual' ? source.kind : '';
+    const kinds = typeof SOURCE_KINDS !== 'undefined' && Array.isArray(SOURCE_KINDS) ? SOURCE_KINDS : [];
+    const label = (k) => (typeof sourceKindLabel === 'function' ? sourceKindLabel(k) : k);
+    const row = (id, name) => `<button type="button" class="ph-step ph-press${manual === id ? ' on' : ''}" data-act="ph-src-kind" data-kind="${esc(id)}" data-url="${esc(url)}"><b class="ph-grow">${esc(name)}</b>${manual === id ? ic('check', 's') : ''}</button>`;
+    sheet(`<p class="ph-eyebrow">${esc(t('Classify as…'))}</p>${kinds.map((k) => row(k, label(k))).join('')}${row('', t('Automatic'))}`);
+  }
+  // The JSON pasted by hand for a source the core can't read itself: what the page shows is
+  // taken in as-is, the same answer source_add gives. The raw refusal stays behind the
+  // scenes; the error line here shows the translated words.
+  function srcPasteSheet(url) {
+    sheet(`<p class="ph-eyebrow">${esc(t('Add a source'))}</p><p class="ph-mut">${esc(t('Paste the JSON the page shows, then validate.'))}</p>
+      <textarea class="ph-rvta" id="ph-src-paste" rows="6" spellcheck="false" autocomplete="off" aria-label="${esc(t('Add a source'))}"></textarea>
+      <p class="ph-mut ph-pasteerr" id="ph-src-paste-err" role="alert" hidden></p>
+      <div class="ph-row" style="gap:10px;margin-top:12px"><button type="button" class="ph-btn sec ph-press" data-close="1">${esc(t('Cancel'))}</button><button type="button" class="ph-btn pri ph-press" data-act="ph-src-paste-go" data-url="${esc(url)}">${esc(t('Validate'))}</button></div>`);
   }
   function steamPhoneRows() {
     const games = typeof steamGamesFiltered === 'function' ? steamGamesFiltered(S.steamGames, S.steamGamesQ) : (S.steamGames || []);
@@ -2836,6 +2879,8 @@
       case 'ph-src-add': {
         const url = ((root.querySelector('#ph-src-url') || {}).value || '').trim();
         if (!url) return;
+        // The panel answers the last attempt only: a new add starts clean, whatever it ends as.
+        delete S.sourceBlocked;
         try {
           const r = await invoke('source_add', { url });
           S.settings.ui = Object.assign({}, S.settings.ui, { sources: r.sources });
@@ -2843,7 +2888,19 @@
           if (typeof srcTwinReset === 'function') srcTwinReset();
           await loadCatalog(true);
           toast(tf('{n} games added from the source.', { n: r.games }));
-        } catch (err) { return fail(err); }
+        } catch (err) {
+          // A source whose host only answers browsers is not a failure to swallow: the panel
+          // under the add field offers the two ways in (the system browser, or the JSON
+          // pasted by hand). Every other refusal keeps the plain toast. SOURCE_BLOCKED_TEXT
+          // is app.js's own const (app.js loads first), so the two views recognise the
+          // refusal the same way.
+          const raw = String(err && err.message ? err.message : err);
+          if (raw.replace(/^[A-Z_]+\|/, '') === SOURCE_BLOCKED_TEXT) {
+            S.sourceBlocked = { url, error: raw };
+            return refresh();
+          }
+          return fail(err);
+        }
         return refresh();
       }
       case 'ph-src-remove': {
@@ -2862,9 +2919,61 @@
           S.sources = await invoke('source_list');
           if (typeof srcTwinReset === 'function') srcTwinReset();
           await loadCatalog(true);
+          delete S.sourceBlocked;
           toast(t('Sources read again.'));
-        } catch (err) { return fail(err); }
+        } catch (err) {
+          // A single source's refresh that meets the browsers-only refusal leaves the same
+          // guided way in as a refused add; with no source to point at (Refresh all) the
+          // words go to the toast, and every other failure keeps the toast too (the
+          // desktop's source-refresh, on the page).
+          const raw = String(err && err.message ? err.message : err);
+          if (raw.replace(/^[A-Z_]+\|/, '') === SOURCE_BLOCKED_TEXT && b.dataset.url) {
+            S.sourceBlocked = { url: b.dataset.url, error: raw };
+            return refresh();
+          }
+          return fail(err);
+        }
         return refresh();
+      }
+      // What the source is: the eight kinds, or Automatic (the core's guess again, which
+      // clears the player's word). The tick in the sheet says the source's current one.
+      case 'ph-src-classify': return srcKindSheet(b.dataset.url);
+      case 'ph-src-kind': {
+        try {
+          S.sources = await invoke('source_meta_set', { url: b.dataset.url, patch: { kind: b.dataset.kind || null } });
+          if (typeof srcTwinReset === 'function') srcTwinReset();
+          closeSheet();
+          refresh();
+          loadCatalog(true).catch(() => { /* the next look shows it */ });
+        } catch (err) { return fail(err); }
+        return;
+      }
+      // The refused source's guided way in: the system browser opens the source (there the
+      // player solves its challenge), and the JSON the page shows can also be pasted by hand.
+      case 'ph-src-fetch': {
+        try {
+          await invoke('source_browser_fetch', { url: b.dataset.url });
+          toast(t('Open the source in your browser, solve its challenge, then paste the JSON here.'));
+        } catch (err) { return fail(err); }
+        return;
+      }
+      case 'ph-src-paste': return srcPasteSheet(b.dataset.url);
+      case 'ph-src-paste-go': {
+        const text = ((root.querySelector('#ph-src-paste') || {}).value || '');
+        try {
+          const r = await invoke('source_ingest_json', { url: b.dataset.url, text });
+          S.settings.ui = Object.assign({}, S.settings.ui, { sources: r.sources });
+          S.sources = r.sources;
+          delete S.sourceBlocked;
+          closeSheet();
+          toast(tf('{n} games added from the source.', { n: r.games }));
+          refresh();
+          loadCatalog(true).catch(() => { /* the next look shows it */ });
+        } catch (err) {
+          const e = root.querySelector('#ph-src-paste-err');
+          if (e) { e.hidden = false; e.textContent = sourceBlockedError(err && err.message ? err.message : err); }
+        }
+        return;
       }
       // Game accounts (optional): Steam by the player's own key, GOG and Epic experimentally
       // by a sign-in code. Neither the Steam key nor a GOG or Epic code is shown back.

@@ -15,6 +15,25 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// A source list older than this is fetched again when the launcher asks for its games.
 pub const FRESH: u64 = 6 * 60 * 60;
 
+/// The source's host only answers browsers, so the launcher cannot read the list.
+pub const SOURCE_BLOCKED: &str = "The source's host only answers browsers, so the launcher can't read it. Open that source in your browser and add it from there, or pick another one.";
+
+/// The list answered, but it has no game the launcher can use.
+pub const SOURCE_NO_GAMES: &str = "That list has no game with a link the launcher reads.";
+
+/// The largest pasted list the launcher will take: a source list is a few megabytes at
+/// most, and a paste comes through the window, so anything past this is a mistake (the
+/// whole game collection copied along with the list, say) rather than a list to save.
+pub const SOURCE_INGEST_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+/// The pasted text is bigger than any list the launcher will take.
+pub const SOURCE_INGEST_TOO_LARGE: &str = "That pasted list is more than 64 MB, so the launcher won't take it.";
+
+/// The pasted text is not JSON the launcher can read at all (a challenge page copied
+/// instead of the list, say). Kept distinct from "no games": the text itself was wrong,
+/// not the list it holds.
+pub const SOURCE_INGEST_NOT_JSON: &str = "That text isn't a list the launcher can read. Copy the JSON the page shows, exactly as it appears, and paste it again.";
+
 /// One download option of a source's game: a title, and the links it can be got from.
 #[derive(Debug, Clone)]
 pub struct Download {
@@ -37,7 +56,8 @@ pub struct Game {
 }
 
 /// What the player made of one source (Settings' `ui.sources_meta`): its own name, colour,
-/// whether it's shown, and its place in the list. Every field is optional.
+/// whether it's shown, its place in the list, and whether the player pasted its list
+/// themselves (`userProvided`, see `user_provided`). Every field is optional.
 pub fn meta(ui: &Value, url: &str) -> Value {
     ui.get("sources_meta").and_then(|m| m.get(url)).cloned().unwrap_or_else(|| json!({}))
 }
@@ -65,11 +85,96 @@ pub fn is_enabled(ui: &Value, url: &str) -> bool {
     meta(ui, url).get("enabled").and_then(Value::as_bool).unwrap_or(true)
 }
 
+/// The kind a source effectively has: the kind the player chose (`kind`, one of
+/// `SOURCE_KINDS`), else the kind its own list declares (`kindAuto`, written by
+/// `set_detected_kind` in lib.rs), else none. A stored value that isn't one of the eight
+/// kinds reads as none, so settings can never carry a kind the window doesn't know.
+pub fn source_kind(ui: &Value, url: &str) -> Option<String> {
+    let m = meta(ui, url);
+    let manual = m.get("kind").and_then(Value::as_str).filter(|k| kind_known(k));
+    if let Some(k) = manual {
+        return Some(k.to_string());
+    }
+    m.get("kindAuto").and_then(Value::as_str).filter(|k| kind_known(k)).map(|k| k.to_string())
+}
+
+/// Where a source's effective kind comes from: "manual" when the player chose it, "auto"
+/// when the source's own list declares it, null when neither says (see `source_kind`).
+pub fn kind_source(ui: &Value, url: &str) -> Option<&'static str> {
+    let m = meta(ui, url);
+    if m.get("kind").and_then(Value::as_str).is_some_and(|k| kind_known(k)) {
+        return Some("manual");
+    }
+    if m.get("kindAuto").and_then(Value::as_str).is_some_and(|k| kind_known(k)) {
+        return Some("auto");
+    }
+    None
+}
+
+/// Whether the player pasted this source's list themselves (opened the address in their
+/// browser, copied the JSON it showed, and pasted it in: `source_ingest_json`). Such a
+/// list is the player's own copy: it is served from disk and never fetched again on its
+/// own, only when the player asks for a refresh. Older settings have no such field, and
+/// read as false — the source behaves exactly as it always did.
+pub fn user_provided(ui: &Value, url: &str) -> bool {
+    meta(ui, url).get("userProvided").and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Mark a source as pasted by the player, keeping everything else the player set for it
+/// (its name, colour, place and on/off): renaming a pasted source must not unmark it.
+pub fn mark_user_provided(ui: &mut Value, url: &str) {
+    if !ui.is_object() {
+        *ui = json!({});
+    }
+    let mut entry = meta(ui, url);
+    if !entry.is_object() {
+        entry = json!({});
+    }
+    entry["userProvided"] = json!(true);
+    let mut all = ui.get("sources_meta").and_then(Value::as_object).cloned().unwrap_or_default();
+    all.insert(url.to_string(), entry);
+    ui["sources_meta"] = Value::Object(all);
+}
+
+/// Put a source in the player's list if it isn't there yet: the same addition
+/// `source_add` makes, so pasting a list for a source the player already has changes
+/// its copy and its mark, never its place or a second entry.
+pub fn ensure_listed(ui: &mut Value, url: &str) {
+    if !ui.is_object() {
+        *ui = json!({});
+    }
+    let mut list = urls(ui);
+    if !list.contains(&url.to_string()) {
+        list.push(url.to_string());
+    }
+    ui["sources"] = json!(list);
+}
+
 /// The sources in the player's order (one without a place comes last, in the order it was added).
 pub fn ordered(ui: &Value) -> Vec<String> {
     let mut list = urls(ui);
     list.sort_by_key(|u| (meta(ui, u).get("order").and_then(Value::as_u64).unwrap_or(u64::MAX), 0));
     list
+}
+
+/// Put the sources the core has saved into a settings copy that is about to replace
+/// them: the list and its meta (names, colours, order, on/off, the player's pasted
+/// marks) change only through the source commands, so a window holding an older copy
+/// must not erase them by saving something else.
+pub fn keep_sources_in(ui: &mut Value, saved_ui: &Value) {
+    if !ui.is_object() {
+        return;
+    }
+    for key in ["sources", "sources_meta"] {
+        match saved_ui.get(key) {
+            Some(v) => ui[key] = v.clone(),
+            None => {
+                if let Some(map) = ui.as_object_mut() {
+                    map.remove(key);
+                }
+            }
+        }
+    }
 }
 
 fn now_secs() -> u64 {
@@ -121,6 +226,14 @@ pub fn on_disk(base: &Path, url: &str) -> Option<(Value, u64)> {
     Some((raw.get("data")?.clone(), now_secs().saturating_sub(saved)))
 }
 
+/// Delete a source's on-disk copy: the source is gone from the player's list, and a copy
+/// left behind would be served to a re-add within the freshness window — the old games
+/// would come back before the host is ever asked. A copy that was never there is not an
+/// error.
+pub fn forget(base: &Path, url: &str) {
+    let _ = std::fs::remove_file(cache_file(base, url));
+}
+
 /// Whether a fetched list may replace the copy on disk: only when it still holds a game.
 /// A source that emptied itself (or answered a shape the launcher reads as no games) must
 /// not overwrite a good cache, or one bad fetch leaves the catalogue empty until the next
@@ -151,21 +264,60 @@ pub(crate) fn save(base: &Path, url: &str, data: &Value) -> std::io::Result<()> 
     std::fs::rename(&tmp, &dest)
 }
 
-/// Fetch a source list (from disk when it's fresh enough and `force` is off). An imported
+/// Save a list the player pasted themselves as this source's copy on disk, and say how
+/// many of its games the launcher can use. The text is taken exactly as pasted: too big
+/// is refused before it is read, text that isn't JSON gets its own answer, and a list
+/// with no usable game saves nothing — a bad paste must never replace a good copy, and
+/// a failed one must leave no copy behind at all. Nothing here touches the player's
+/// settings: marking the source and listing it are the caller's next step, once this
+/// has succeeded (`mark_user_provided`, `ensure_listed`).
+pub fn ingest_json(base: &Path, url: &str, text: &str) -> Result<usize, Error> {
+    if text.len() > SOURCE_INGEST_MAX_BYTES {
+        return Err(Error::Msg(SOURCE_INGEST_TOO_LARGE.into()));
+    }
+    let data: Value = serde_json::from_str(text).map_err(|_| Error::Msg(SOURCE_INGEST_NOT_JSON.into()))?;
+    let games = parse(url, &data).len();
+    if games == 0 {
+        return Err(Error::Msg(SOURCE_NO_GAMES.into()));
+    }
+    save(base, url, &data)?;
+    Ok(games)
+}
+
+/// The copy on disk `fetch` may answer from without asking the network, decided apart
+/// from the request so it can be tested without one. A list the player pasted themselves
+/// is answered from disk at any age when `force` is off: it was the player's copy, and
+/// asking again on our own would only meet the browser challenge that made them paste
+/// it. `force` is the player's own Refresh press, so it always asks again — and a
+/// failed ask leaves the pasted copy standing (see `fetch`'s fallbacks). Any other list
+/// keeps the usual rule: fresh enough answers from disk, stale asks again. No copy on
+/// disk at all answers nothing either way, marker or not.
+pub fn cached_answer(user_provided: bool, force: bool, on_disk: Option<&(Value, u64)>) -> Option<Value> {
+    if force {
+        return None;
+    }
+    let (data, age) = on_disk?;
+    if user_provided || *age < FRESH {
+        Some(data.clone())
+    } else {
+        None
+    }
+}
+
+/// Fetch a source list (from disk when `cached_answer` allows it). An imported
 /// file is read from its path, and read again on every refresh (the player may have edited it).
-pub async fn fetch(http: &reqwest::Client, base: &Path, url: &str, force: bool) -> Result<Value, Error> {
+pub async fn fetch(http: &reqwest::Client, base: &Path, ui: &Value, url: &str, force: bool) -> Result<Value, Error> {
     if let Some(path) = local_path(url) {
         let text = std::fs::read_to_string(path).map_err(|e| Error::Msg(format!("Couldn't read {path}: {e}")))?;
         let data: Value = serde_json::from_str(&text).map_err(|e| Error::Msg(format!("That file isn't a list the launcher reads: {e}")))?;
         let _ = save(base, url, &data);
         return Ok(data);
     }
-    if !force {
-        if let Some((data, age)) = on_disk(base, url) {
-            if age < FRESH {
-                return Ok(data);
-            }
-        }
+    // A pasted list (or a fresh one) answers from disk here; a pasted one whose copy is
+    // gone or unreadable gets no answer and falls through to the network as usual — the
+    // marker alone never turns into an error.
+    if let Some(data) = cached_answer(user_provided(ui, url), force, on_disk(base, url).as_ref()) {
+        return Ok(data);
     }
     let resp = match http.get(url).timeout(Duration::from_secs(30)).send().await {
         Ok(r) => r,
@@ -185,9 +337,27 @@ pub async fn fetch(http: &reqwest::Client, base: &Path, url: &str, force: bool) 
         }
         return Err(Error::Msg(format!("The source answered {}.", resp.status().as_u16())));
     }
-    let data: Value = resp.json().await.map_err(|e| Error::Msg(format!("The source isn't a list the launcher reads: {e}")))?;
+    // The body is read whole before it is parsed: a 200 can still carry a browser
+    // challenge page, and an HTML answer is the blocked answer, not a broken list.
+    let bytes = match resp.bytes().await {
+        Ok(b) => b,
+        Err(e) => return Err(Error::Msg(format!("The source isn't a list the launcher reads: {e}"))),
+    };
+    if is_html(&bytes) {
+        return Err(Error::Msg(SOURCE_BLOCKED.into()));
+    }
+    let data: Value = serde_json::from_slice(&bytes).map_err(|e| Error::Msg(format!("The source isn't a list the launcher reads: {e}")))?;
     let _ = save(base, url, &data);
     Ok(data)
+}
+
+/// Whether a response begins with an HTML page. Some hosts answer a successful request
+/// with a browser challenge instead of the list, so the status alone cannot spot it.
+fn is_html(body: &[u8]) -> bool {
+    let start = body.iter().position(|byte| !byte.is_ascii_whitespace()).unwrap_or(body.len());
+    let end = start.saturating_add(64).min(body.len());
+    let head = String::from_utf8_lossy(&body[start..end]).to_ascii_lowercase();
+    head.starts_with("<html") || head.starts_with("<!doctype html")
 }
 
 fn str_of(v: &Value, k: &str) -> String {
@@ -293,6 +463,81 @@ pub fn parse(url: &str, data: &Value) -> Vec<Game> {
         out.extend(game(url, &str_of(item, "name"), downloads_of(item)));
     }
     out
+}
+
+/// The kinds a source can have, as the eight stable ids the window labels them (see
+/// docs/DOWNLOAD-SOURCES.md): what a source's games are, so the launcher, the window and
+/// the player mean the same thing by a kind. Closed set: a new kind is a product decision.
+pub const SOURCE_KINDS: [&str; 8] = ["repack", "preinstalled", "scene", "drm-free", "rom", "mods", "catalog", "mixed"];
+
+/// Whether a string is one of the eight kinds.
+pub fn kind_known(kind: &str) -> bool {
+    SOURCE_KINDS.contains(&kind)
+}
+
+/// The words a source list may declare a kind with, folded (see `fold_kind_word`), and
+/// the kind each names. Closed vocabulary on purpose: the launcher never invents a kind a
+/// list didn't declare, so anything outside these words stays unclassified.
+const KIND_WORDS: [(&str, &str); 21] = [
+    ("repack", "repack"),
+    ("preinstall", "preinstalled"),
+    ("preinstalled", "preinstalled"),
+    ("scene", "scene"),
+    ("drmfree", "drm-free"),
+    ("nodrm", "drm-free"),
+    ("rom", "rom"),
+    ("roms", "rom"),
+    ("emulation", "rom"),
+    ("emulators", "rom"),
+    ("mod", "mods"),
+    ("mods", "mods"),
+    ("update", "mods"),
+    ("updates", "mods"),
+    ("dlc", "mods"),
+    ("dlcs", "mods"),
+    ("catalog", "catalog"),
+    ("metadata", "catalog"),
+    ("info", "catalog"),
+    ("infoonly", "catalog"),
+    ("mixed", "mixed"),
+];
+
+/// A declared kind word folded for comparing: case, dashes, spaces and underscores away,
+/// so "DRM-Free", "drm free" and "drmfree" are one word.
+fn fold_kind_word(s: &str) -> String {
+    s.chars().filter(|c| !matches!(c, '-' | '_' | ' ')).collect::<String>().to_lowercase()
+}
+
+/// The kind a declared word names, or none: outside the `KIND_WORDS` vocabulary nothing
+/// names a kind, and an unknown word is left to the player rather than guessed at.
+fn kind_word_to_kind(word: &str) -> Option<&'static str> {
+    let folded = fold_kind_word(word);
+    KIND_WORDS.iter().find(|(w, _)| *w == folded).map(|(_, kind)| *kind)
+}
+
+/// What one source list declares about itself, read from the list's own JSON: the
+/// top-level fields a list may carry a kind in (`type`, `kind`, `category`, `format`,
+/// `contentType`, the first one that declares wins), then plainly-named booleans
+/// (`"repack": true`). Only explicit declarations map — the `KIND_WORDS` vocabulary,
+/// case/dash/space-insensitive — and everything else is None: an unclassified source is
+/// classified by the player, never guessed at. The address stays in the call shape shared
+/// with `parse`, but a kind is read from the list itself, never from where it lives.
+pub fn detect_kind(data: &Value, url: &str) -> Option<String> {
+    let _ = url;
+    let obj = data.as_object()?;
+    for field in ["type", "kind", "category", "format", "contentType"] {
+        let Some(kind) = obj.get(field).and_then(Value::as_str).and_then(kind_word_to_kind) else { continue };
+        return Some(kind.to_string());
+    }
+    for (key, value) in obj {
+        if value.as_bool() != Some(true) {
+            continue;
+        }
+        if let Some(kind) = kind_word_to_kind(key) {
+            return Some(kind.to_string());
+        }
+    }
+    None
 }
 
 /// A game's name folded to its words: the same game in two sources has the same key ("The
@@ -566,8 +811,10 @@ pub fn find(base: &Path, ui: &Value, id: &str) -> Option<Game> {
 }
 
 /// The catalogue entry of a source game: what the game list shows. Its download options
-/// stay in the source list, read again when it's installed (source_options).
-pub fn entry(g: &Game) -> Value {
+/// stay in the source list, read again when it's installed (source_options). `ui` is the
+/// player's settings: a source's kind is what the player and its list made of it, not
+/// something the list's games carry.
+pub fn entry(g: &Game, ui: &Value) -> Value {
     json!({
         "id": g.id,
         "name": g.name,
@@ -581,6 +828,7 @@ pub fn entry(g: &Game) -> Value {
         "source": g.source,
         "source_color": g.color,
         "needsDebrid": game_needs_debrid(g),
+        "source_kind": source_kind(ui, &g.source_url),
     })
 }
 
@@ -2840,6 +3088,38 @@ mod tests {
     }
 
     #[test]
+    fn a_settings_save_keeps_the_sources_the_core_saved() {
+        let url = "https://example.com/a.json";
+        // The kinds go with the rest of the meta: the whole blob is copied, so a window
+        // saving settings never erases what the player (or detection) made of a source.
+        let saved = json!({"sources": [url], "sources_meta": {url: {"name": "Mine", "userProvided": true, "kind": "mods", "kindAuto": "repack"}}});
+        let mut ui = json!({"sources": [], "sources_meta": {}, "other": 1});
+        keep_sources_in(&mut ui, &saved);
+        assert_eq!(ui["sources"], saved["sources"]);
+        assert_eq!(ui["sources_meta"], saved["sources_meta"]);
+        assert_eq!(ui["other"], 1);
+        // Nothing saved either: the window's copy of them goes with it, the rest stays.
+        keep_sources_in(&mut ui, &json!({}));
+        assert!(ui.get("sources").is_none());
+        assert!(ui.get("sources_meta").is_none());
+        assert_eq!(ui["other"], 1);
+    }
+
+    #[test]
+    fn forgetting_a_source_removes_its_cached_copy() {
+        let base = std::env::temp_dir().join(format!("recompdeck-forget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let url = "https://example.com/list.json";
+        save(&base, url, &list()).unwrap();
+        assert!(on_disk(&base, url).is_some());
+        forget(&base, url);
+        assert!(on_disk(&base, url).is_none());
+        // A copy that was never there is not an error.
+        forget(&base, url);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn debrid_is_saved_apart_and_cleared_with_no_service() {
         let base = std::env::temp_dir().join(format!("recompdeck-debrid-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -3715,6 +3995,111 @@ mod tests {
     }
 
     #[test]
+    fn ingesting_a_pasted_list_saves_it_and_lists_the_source_once() {
+        let base = std::env::temp_dir().join(format!("recompdeck-ingest-ok-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let url = "https://example.com/pasted.json";
+        let pack = json!({"name": "Some Pack", "downloads": [
+            {"title": "Game One", "fileSize": "1 GB", "uris": ["https://example.com/a"]},
+            {"title": "Game Two", "uris": ["https://example.com/b"]},
+        ]});
+        let text = pack.to_string();
+        let mut ui = json!({});
+        for _ in 0..2 {
+            // Twice: a second paste replaces the copy, never lists the source twice.
+            assert_eq!(ingest_json(&base, url, &text).unwrap(), 2);
+            mark_user_provided(&mut ui, url);
+            ensure_listed(&mut ui, url);
+        }
+        assert_eq!(urls(&ui), vec![url]);
+        assert!(user_provided(&ui, url));
+        let (data, _) = on_disk(&base, url).unwrap();
+        assert_eq!(data, pack);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ingesting_text_that_isnt_json_persists_nothing() {
+        let base = std::env::temp_dir().join(format!("recompdeck-ingest-notjson-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let url = "https://example.com/pasted.json";
+        let err = ingest_json(&base, url, "<html><head><title>Just a moment...</title></head></html>").unwrap_err();
+        assert_eq!(err.to_string(), SOURCE_INGEST_NOT_JSON);
+        assert!(on_disk(&base, url).is_none());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ingesting_a_list_without_a_game_persists_nothing() {
+        let base = std::env::temp_dir().join(format!("recompdeck-ingest-nogames-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let url = "https://example.com/pasted.json";
+        let text = json!({"name": "No Links", "downloads": [{"title": "No Links", "uris": []}]}).to_string();
+        let err = ingest_json(&base, url, &text).unwrap_err();
+        assert_eq!(err.to_string(), SOURCE_NO_GAMES);
+        assert!(on_disk(&base, url).is_none());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ingesting_more_than_the_bound_is_refused_before_reading() {
+        let base = std::env::temp_dir().join(format!("recompdeck-ingest-toolarge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let url = "https://example.com/pasted.json";
+        let text = "x".repeat(SOURCE_INGEST_MAX_BYTES + 1);
+        let err = ingest_json(&base, url, &text).unwrap_err();
+        assert_eq!(err.to_string(), SOURCE_INGEST_TOO_LARGE);
+        assert!(on_disk(&base, url).is_none());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_pasted_source_answers_from_disk_at_any_age_until_a_refresh() {
+        let data = list();
+        let stale = Some((data.clone(), FRESH + 1000));
+        // Pasted by the player: its copy answers however old it is, with no network look.
+        assert_eq!(cached_answer(true, false, stale.as_ref()), Some(data.clone()));
+        // Refresh is the player's own press: it asks again, however the copy reads.
+        assert_eq!(cached_answer(true, true, stale.as_ref()), None);
+        // The marker alone, with nothing on disk, never answers: fetch falls through.
+        assert_eq!(cached_answer(true, false, None), None);
+    }
+
+    #[test]
+    fn a_source_never_marked_keeps_the_usual_freshness_rule() {
+        let data = list();
+        assert_eq!(cached_answer(false, false, Some(&(data.clone(), 0))), Some(data.clone()));
+        assert_eq!(cached_answer(false, false, Some(&(data.clone(), FRESH))), None);
+        assert_eq!(cached_answer(false, true, Some(&(data.clone(), 0))), None);
+    }
+
+    #[test]
+    fn a_corrupt_pasted_copy_falls_back_to_the_normal_path() {
+        let base = std::env::temp_dir().join(format!("recompdeck-ingest-corrupt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(dir(&base)).unwrap();
+        let url = "https://example.com/pasted.json";
+        std::fs::write(cache_file(&base, url), "not a saved list").unwrap();
+        assert!(on_disk(&base, url).is_none());
+        assert_eq!(cached_answer(true, false, on_disk(&base, url).as_ref()), None);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_pasted_mark_defaults_to_false_in_older_settings() {
+        let url = "https://example.com/pasted.json";
+        let older: Value = serde_json::from_str(&json!({"sources_meta": {url: {"name": "Mine"}}}).to_string()).unwrap();
+        assert!(!user_provided(&older, url));
+        assert!(!user_provided(&older, "https://example.com/never-marked.json"));
+        let mut ui = older.clone();
+        mark_user_provided(&mut ui, url);
+        let round_tripped: Value = serde_json::from_str(&ui.to_string()).unwrap();
+        assert!(user_provided(&round_tripped, url));
+        // Marking keeps what the player had already set for the source.
+        assert_eq!(meta(&round_tripped, url)["name"], "Mine");
+    }
+
+    #[test]
     fn a_refresh_token_is_kept_and_an_old_file_reads_as_none() {
         let base = std::env::temp_dir().join(format!("recompdeck-debrid-refresh-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -4026,14 +4411,98 @@ mod tests {
         };
         let magnet = dl("m", "", "", &["magnet:?xt=urn:btih:da39a3ee5e6b4b0d3255bfef95601890afd80709"]);
         // A magnet-only game no longer says needsDebrid: the launcher downloads it itself.
-        assert_eq!(entry(&game(vec![magnet.clone()]))["needsDebrid"], json!(false));
+        let none = json!({});
+        assert_eq!(entry(&game(vec![magnet.clone()]), &none)["needsDebrid"], json!(false));
         let mega = dl("mega", "", "", &["https://mega.nz/file/a"]);
-        assert_eq!(entry(&game(vec![mega]))["needsDebrid"], json!(true));
+        assert_eq!(entry(&game(vec![mega]), &none)["needsDebrid"], json!(true));
         let native = dl("n", "", "", &["https://pixeldrain.com/u/abc"]);
-        assert_eq!(entry(&game(vec![magnet, native]))["needsDebrid"], json!(false));
+        assert_eq!(entry(&game(vec![magnet, native]), &none)["needsDebrid"], json!(false));
         let mixed = dl("x", "", "", &["https://mega.nz/file/a", "https://pixeldrain.com/u/abc"]);
-        assert_eq!(entry(&game(vec![mixed]))["needsDebrid"], json!(false));
-        assert_eq!(entry(&game(vec![]))["needsDebrid"], json!(false));
+        assert_eq!(entry(&game(vec![mixed]), &none)["needsDebrid"], json!(false));
+        assert_eq!(entry(&game(vec![]), &none)["needsDebrid"], json!(false));
+    }
+
+    #[test]
+    fn an_entry_carries_its_source_kind() {
+        let url = "https://example.com/list.json";
+        let game = Game { id: "src-x".into(), name: "Some Game".into(), source: "Example".into(), color: String::new(), source_url: url.into(), downloads: vec![] };
+        let ui = json!({"sources_meta": {url: {"kindAuto": "repack"}}});
+        assert_eq!(entry(&game, &ui)["source_kind"], json!("repack"));
+        // A source with no kind at all: unclassified, null.
+        assert_eq!(entry(&game, &json!({}))["source_kind"], json!(null));
+    }
+
+    #[test]
+    fn detect_kind_maps_the_words_a_list_declares() {
+        let url = "https://example.com/list.json";
+        // One declaration in any of the five fields names one kind, however it's spelled.
+        assert_eq!(detect_kind(&json!({"type": "repack"}), url).as_deref(), Some("repack"));
+        assert_eq!(detect_kind(&json!({"kind": "Pre-Installed"}), url).as_deref(), Some("preinstalled"));
+        assert_eq!(detect_kind(&json!({"category": "scene"}), url).as_deref(), Some("scene"));
+        assert_eq!(detect_kind(&json!({"format": "DRM Free"}), url).as_deref(), Some("drm-free"));
+        assert_eq!(detect_kind(&json!({"contentType": "ROMs"}), url).as_deref(), Some("rom"));
+        assert_eq!(detect_kind(&json!({"type": "mods"}), url).as_deref(), Some("mods"));
+        assert_eq!(detect_kind(&json!({"type": "info-only"}), url).as_deref(), Some("catalog"));
+        assert_eq!(detect_kind(&json!({"type": "Mixed"}), url).as_deref(), Some("mixed"));
+    }
+
+    #[test]
+    fn detect_kind_leaves_an_unknown_or_absent_declaration_unclassified() {
+        let url = "https://example.com/list.json";
+        // Outside the vocabulary a word names no kind: guessing is the player's job.
+        assert_eq!(detect_kind(&json!({"type": "whatever"}), url), None);
+        assert_eq!(detect_kind(&json!({"type": "scene release"}), url), None);
+        // A name that sounds like a kind is not a declaration: only the five fields say.
+        assert_eq!(detect_kind(&json!({"name": "Repack Game", "downloads": []}), url), None);
+        // No declaration at all.
+        assert_eq!(detect_kind(&list(), url), None);
+        assert_eq!(detect_kind(&json!({}), url), None);
+        // A declaration that isn't a string says nothing.
+        assert_eq!(detect_kind(&json!({"type": 42}), url), None);
+    }
+
+    #[test]
+    fn detect_kind_reads_a_plainly_named_boolean_flag() {
+        let url = "https://example.com/list.json";
+        assert_eq!(detect_kind(&json!({"repack": true}), url).as_deref(), Some("repack"));
+        assert_eq!(detect_kind(&json!({"preinstalled": true}), url).as_deref(), Some("preinstalled"));
+        assert_eq!(detect_kind(&json!({"DRM-Free": true}), url).as_deref(), Some("drm-free"));
+        // A flag set to false declares nothing, and an unknown flag says nothing.
+        assert_eq!(detect_kind(&json!({"repack": false}), url), None);
+        assert_eq!(detect_kind(&json!({"something": true}), url), None);
+        // A declared field still comes first over a flag.
+        assert_eq!(detect_kind(&json!({"type": "scene", "repack": true}), url).as_deref(), Some("scene"));
+    }
+
+    #[test]
+    fn a_manual_kind_wins_over_the_detected_one() {
+        let url = "https://example.com/list.json";
+        let ui = json!({"sources_meta": {url: {"kind": "mods", "kindAuto": "repack"}}});
+        assert_eq!(source_kind(&ui, url).as_deref(), Some("mods"));
+        assert_eq!(kind_source(&ui, url), Some("manual"));
+    }
+
+    #[test]
+    fn clearing_the_manual_kind_falls_back_to_the_detected_one() {
+        let url = "https://example.com/list.json";
+        let mut ui = json!({"sources_meta": {url: {"kind": "mods", "kindAuto": "repack"}}});
+        // Clearing in source_meta_set removes the manual key, so the detected kind shows.
+        ui["sources_meta"][url].as_object_mut().unwrap().remove("kind");
+        assert_eq!(source_kind(&ui, url).as_deref(), Some("repack"));
+        assert_eq!(kind_source(&ui, url), Some("auto"));
+        // Nothing declared either: the source has no kind.
+        ui["sources_meta"][url].as_object_mut().unwrap().remove("kindAuto");
+        assert_eq!(source_kind(&ui, url), None);
+        assert_eq!(kind_source(&ui, url), None);
+    }
+
+    #[test]
+    fn a_kind_the_launcher_doesnt_know_reads_as_none() {
+        let url = "https://example.com/list.json";
+        // Settings from a newer version, or hand-edited: an unknown kind is not shown.
+        let ui = json!({"sources_meta": {url: {"kind": "something-new", "kindAuto": "also-new"}}});
+        assert_eq!(source_kind(&ui, url), None);
+        assert_eq!(kind_source(&ui, url), None);
     }
 
     #[test]

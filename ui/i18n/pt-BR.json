@@ -4082,5 +4082,20 @@
  "Capabilities unavailable right now.": "Capabilities unavailable right now.",
  "Available": "Available",
  "Unavailable": "Unavailable",
- "No Original in Your Sources": "No Original in Your Sources"
+ "No Original in Your Sources": "No Original in Your Sources",
+ "Repack": "Repack",
+ "Pre-installed": "Pre-installed",
+ "Scene Release": "Scene Release",
+ "DRM-Free": "DRM-Free",
+ "ROM / Emulation": "ROM / Emulation",
+ "Mods & Updates": "Mods & Updates",
+ "Catalog Only": "Catalog Only",
+ "Mixed": "Mixed",
+ "Classify as…": "Classify as…",
+ "Ready to play.": "Ready to play.",
+ "Fetch in browser": "Fetch in browser",
+ "Paste the JSON the page shows, then validate.": "Paste the JSON the page shows, then validate.",
+ "Open the source in your browser, solve its challenge, then paste the JSON here.": "Open the source in your browser, solve its challenge, then paste the JSON here.",
+ "Validate": "Validate",
+ "The source's host only answers browsers, so the launcher can't read it. Open that source in your browser and add it from there, or pick another one.": "The source's host only answers browsers, so the launcher can't read it. Open that source in your browser and add it from there, or pick another one."
 }

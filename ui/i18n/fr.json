@@ -4116,5 +4116,20 @@
  "{n} games added from the source.": "{n} jeux ajoutés depuis la source.",
  "{n} h ago": "il y a {n} h",
  "{n} min ago": "il y a {n} min",
- "{n} sites": "{n} sites"
+ "{n} sites": "{n} sites",
+ "Repack": "Repack",
+ "Pre-installed": "Pré-installé",
+ "Scene Release": "Release Scene",
+ "DRM-Free": "Sans DRM",
+ "ROM / Emulation": "ROM / Émulation",
+ "Mods & Updates": "Mods & Mises à jour",
+ "Catalog Only": "Catalogue uniquement",
+ "Mixed": "Mixte",
+ "Classify as…": "Classer comme…",
+ "Ready to play.": "Prêt à jouer.",
+ "Fetch in browser": "Récupérer dans le navigateur",
+ "Paste the JSON the page shows, then validate.": "Colle le JSON affiché par la page, puis valide.",
+ "Open the source in your browser, solve its challenge, then paste the JSON here.": "Ouvre la source dans ton navigateur, résous le challenge, puis colle le JSON ici.",
+ "Validate": "Valider",
+ "The source's host only answers browsers, so the launcher can't read it. Open that source in your browser and add it from there, or pick another one.": "L'hôte de la source ne répond qu'aux navigateurs, le lanceur ne peut donc pas la lire. Ouvre cette source dans ton navigateur et ajoute-la depuis là, ou choisis-en une autre."
 }

@@ -45,6 +45,48 @@ The core ranks a game's copies and marks one of them Recommended. You can also p
 yourself; a copy you pick explicitly is always tried first (see
 [Copy Ranking and the Recommended Copy](#copy-ranking-and-the-recommended-copy)).
 
+## Source Kinds
+
+Each source has a kind: what its games are. The launcher labels eight kinds, and a source has
+one of them — or none until it's told.
+
+| Kind | Label |
+|---|---|
+| `repack` | Repack |
+| `preinstalled` | Pre-installed |
+| `scene` | Scene Release |
+| `drm-free` | DRM-Free |
+| `rom` | ROM / Emulation |
+| `mods` | Mods & Updates |
+| `catalog` | Catalog Only |
+| `mixed` | Mixed |
+
+The kind a source shows is the one you chose, if you chose one; else the one its own list
+declares; else none.
+
+**Detection.** When a source is added by link or file, refreshed, or a list is pasted in, the
+launcher reads the list's own JSON for a kind it plainly declares: a top-level `type`, `kind`,
+`category`, `format` or `contentType` field, or a plainly-named boolean (`"repack": true`). The
+word is matched case, dash, space and underscore-insensitively against a closed vocabulary:
+repack; pre-install / pre-installed / preinstalled; scene; drm-free / drm free / no-drm /
+drmfree; rom / roms / emulation / emulators; mod / mods / update / updates / dlc / dlcs;
+catalog / metadata / info / info-only; mixed. Anything outside those words is left unclassified:
+the launcher never guesses a kind a list didn't declare, and a list with no declaration stays
+kind-less until you say what it is. Detection reads the fetched list itself, never a cached
+copy of its games.
+
+**Manual override.** The kind you set in Settings → Download sources always wins over the
+detected one, and detection never writes over your choice. Clearing your choice falls the
+source back to whatever its list declares.
+
+**Persistence.** A kind — detected or chosen — is saved in the launcher's own settings, next to
+the source's name, colour and place; it is never written into the source's JSON. It survives
+saving and syncing settings, and it goes away with the source when you remove it.
+
+**Export caveat.** Export writes the source links only, and import reads links only: kinds are
+not carried between machines. On a new machine, each imported source picks its declared kind
+back when its list is fetched or refreshed; a kind you chose by hand you choose again.
+
 ## Groups
 
 Links are grouped before anything is tried:
