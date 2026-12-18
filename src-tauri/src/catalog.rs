@@ -640,12 +640,16 @@ fn list_ok(v: &Value) -> bool {
 /// The list from `primary`, or, on Android, from the public `fallback` instead when the
 /// primary ask fails with nothing usable on disk and the primary is the tester list keeping
 /// itself for testers or the default catalog address (`list_url_for` with no address of one's
-/// own) — read as the Android list either way, and kept in `primary`'s own keyed cache file as
-/// before, so the disk paths serve it too. Signed out must never mean an empty catalog in this
-/// fork: the window filters the public list down to the Android versions itself (hasAndroid in
-/// app.js). An address of one's own is asked as chosen: its failure is the caller's to retry,
-/// not ours to answer with another catalog. `cached_as` only errors when no copy on disk could
-/// be served, so an error here is exactly "failed without a cache".
+/// own) — read as the Android list either way, but NEVER kept in `primary`'s own keyed cache
+/// file: the fallback is a different catalog (the website's PC list), and writing it under the
+/// primary's key poisoned that cache — served as "the catalog" for a whole TTL, every entry
+/// only the real catalog carries stayed invisible on the phone. The fallback keeps its own
+/// keyed cache (via `cached_as` on `fallback`), so a bad network still leaves a usable list on
+/// disk; the primary is simply asked again next launch. Signed out must never mean an empty
+/// catalog in this fork: the window filters the public list down to the Android versions itself
+/// (hasAndroid in app.js). An address of one's own is asked as chosen: its failure is the
+/// caller's to retry, not ours to answer with another catalog. `cached_as` only errors when no
+/// copy on disk could be served, so an error here is exactly "failed without a cache".
 async fn catalog_list_from(http: &reqwest::Client, dir: &Path, fresh: u64, wait: Duration, player: bool, primary: &str, fallback: &str, token: Option<&str>) -> Result<Fetched, Error> {
     let file = list_file_for(dir, primary);
     match cached_as(http, primary, file.clone(), fresh, wait, player, list_ok, token).await {
@@ -653,7 +657,6 @@ async fn catalog_list_from(http: &reqwest::Client, dir: &Path, fresh: u64, wait:
             migrate_legacy_cache(dir, fallback);
             let mut f = cached_as(http, fallback, list_file_for(dir, fallback), fresh, wait, player, list_ok, None).await?;
             f.data = android_view(f.data);
-            save(&file, &f.data);
             Ok(f)
         }
         other => other,
@@ -2825,8 +2828,15 @@ mod tests {
         let got = rt.block_on(catalog_list_from(&http, &dir, 0, Duration::from_secs(5), true, &primary, &fallback, None)).unwrap();
         assert_eq!(got.data["apps"][0]["assets"]["android"], "a.apk");
         assert_eq!(got.data["apps"][0]["tag"], "v1.9-android");
-        let on_disk = load(&list_file_for(&dir, &primary)).unwrap();
-        assert_eq!(on_disk["apps"][0]["tag"], "v1.9-android");
+        // The fallback is served, but never written under the primary's key:
+        // it is a different catalog, and poisoning the primary's cache with it
+        // hid every entry only the real catalog carries, for a whole TTL.
+        // The fallback's own keyed file keeps the raw public list instead, so
+        // the next launch still has a usable list on a bad network — and asks
+        // the primary again.
+        assert!(load(&list_file_for(&dir, &primary)).is_none());
+        let fallback_on_disk = load(&list_file_for(&dir, &fallback)).unwrap();
+        assert_eq!(fallback_on_disk["apps"][0]["tag"], "v2.0");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
