@@ -89,4 +89,9 @@ r = subprocess.run([makensis, '-V2', '-INPUTCHARSET', 'UTF8', out], cwd=nsis, ca
 print(r.stdout[-3000:], r.stderr[-3000:])
 if r.returncode:
     sys.exit('brand-installer: makensis failed')
+# Tauri's own installer (named from the product name) sits next to the branded
+# rebuild: keep only the branded one, or the release check sees two installers.
+for other in glob.glob(os.path.join(os.path.dirname(exe), '*-setup.exe')):
+    if os.path.abspath(other) != exe:
+        os.remove(other)
 print('brand-installer:', exe, os.path.getsize(exe))
