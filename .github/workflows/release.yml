@@ -81,6 +81,11 @@ jobs:
   build:
     needs: tag
     if: needs.tag.outputs.go == 'true'
+    # A leg that never starts (macOS runner capacity) must not sink the whole
+    # release: the draft job's file checks remain the gatekeeper (exactly one
+    # Android APK here). Missing-dmg releases are already anticipated by the
+    # patch notes ("macOS dmg when the Mac job passes").
+    continue-on-error: true
     env:
       TAG: ${{ needs.tag.outputs.tag }}
     name: Build (${{ matrix.name }})
@@ -288,6 +293,9 @@ jobs:
   draft:
     name: Put the files in a draft
     needs: [tag, build, arch, android]
+    # The build job is continue-on-error (a Mac leg that never starts must not
+    # sink the release); the file checks below still refuse an incomplete set.
+    if: ${{ !cancelled() && needs.tag.result == 'success' && needs.arch.result == 'success' && needs.android.result == 'success' }}
     env:
       TAG: ${{ needs.tag.outputs.tag }}
     runs-on: ubuntu-24.04
