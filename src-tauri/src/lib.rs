@@ -23,6 +23,7 @@ mod matching;
 mod sources;
 pub mod cloud;
 pub mod devtools;
+pub mod companion;
 pub mod display;
 pub mod door;
 pub mod dllcheck;
@@ -6698,6 +6699,77 @@ async fn source_import(st: State<'_, App>, path: String) -> Res<Value> {
     }
     let list = sources::urls(&st.lib.lock().unwrap().settings.ui);
     Ok(json!({"added": added, "failed": failed, "sources": list}))
+}
+
+// ---------- phone companion (the PC's LAN server) ----------
+
+/// Pair with the PC whose QR/link the player pasted: check the link, ask that PC it's there, keep
+/// it. The error codes ("companion-…") are for the window to translate.
+#[tauri::command]
+async fn companion_pair(st: State<'_, App>, link: String) -> Res<Value> {
+    let saved = companion::parse_link(&link).map_err(Error::Msg)?;
+    let client = companion::Client::new(saved.clone());
+    client.ping().await.map_err(Error::Msg)?;
+    companion::save(&st.dir, &saved).map_err(Error::Io)?;
+    Ok(json!({ "paired": true, "host": saved.host, "port": saved.port, "name": saved.name }))
+}
+
+/// The paired PC, when there is one.
+#[tauri::command]
+async fn companion_state(st: State<'_, App>) -> Res<Value> {
+    Ok(match companion::load(&st.dir) {
+        Some(s) => json!({ "paired": true, "host": s.host, "port": s.port, "name": s.name }),
+        None => json!({ "paired": false, "host": "", "port": 0, "name": "" }),
+    })
+}
+
+/// Forget the paired PC: its link and token go with it.
+#[tauri::command]
+async fn companion_forget(st: State<'_, App>) -> Res<bool> {
+    companion::forget(&st.dir);
+    Ok(true)
+}
+
+/// The saved PC's companion client, or the error for the window to translate.
+fn companion_client(st: &App) -> Result<companion::Client, Error> {
+    let saved = companion::load(&st.dir).ok_or_else(|| Error::Msg("companion-unpaired".to_string()))?;
+    Ok(companion::Client::new(saved))
+}
+
+/// The PC's own state: name, version, how many games and jobs it has.
+#[tauri::command]
+async fn companion_status(st: State<'_, App>) -> Res<Value> {
+    companion_client(st.inner())?.status().await.map_err(Error::Msg)
+}
+
+/// The PC's Library: its installed games and what each still needs.
+#[tauri::command]
+async fn companion_library(st: State<'_, App>) -> Res<Value> {
+    companion_client(st.inner())?.library().await.map_err(Error::Msg)
+}
+
+/// What the PC is downloading or installing right now.
+#[tauri::command]
+async fn companion_jobs(st: State<'_, App>) -> Res<Value> {
+    companion_client(st.inner())?.jobs().await.map_err(Error::Msg)
+}
+
+/// Games the PC has a newer release for.
+#[tauri::command]
+async fn companion_updates(st: State<'_, App>) -> Res<Value> {
+    companion_client(st.inner())?.updates().await.map_err(Error::Msg)
+}
+
+/// Ask the PC to install or update one game (its own queue decides when).
+#[tauri::command]
+async fn companion_queue(st: State<'_, App>, id: String) -> Res<Value> {
+    companion_client(st.inner())?.queue(&id).await.map_err(Error::Msg)
+}
+
+/// Send the PC a download source to add: its link, fetched by the PC itself.
+#[tauri::command]
+async fn companion_send_source(st: State<'_, App>, url: String) -> Res<Value> {
+    companion_client(st.inner())?.send_source(&url).await.map_err(Error::Msg)
 }
 
 fn set_source_urls(st: &App, change: impl FnOnce(&mut Vec<String>)) -> Res<()> {
@@ -14577,6 +14649,7 @@ pub fn run() {
             add_github,
             source_list, source_add, source_ingest_json, source_add_file, source_remove, source_refresh, source_options, install_source, source_candidates, source_twins, source_match, source_copy_for, source_copy_ready, verify_source_copy, source_setup, debrid_state, debrid_set, debrid_device_start, debrid_device_poll,
             source_meta_set, source_games, source_check, source_export, source_import, source_browser_fetch, source_browser_cancel,
+            companion_pair, companion_state, companion_forget, companion_status, companion_library, companion_jobs, companion_updates, companion_queue, companion_send_source,
             github_lookup,
             github_art,
             update_mine,
