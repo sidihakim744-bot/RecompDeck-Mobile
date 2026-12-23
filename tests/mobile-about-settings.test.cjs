@@ -71,6 +71,8 @@ function phoneCtx() {
   const c = vm.createContext({
     S, OUR_REPO, GPL_CREDIT,
     t: (s) => s,
+    // The page's own tables register their words with N_ (the i18n tool only collects literals).
+    N_: (s) => s,
     tc: (s) => s,
     tf: (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => v[k]),
     tn: (n, one, many) => (n === 1 ? one : many.replace('{n}', n)),
@@ -127,6 +129,10 @@ function phoneCtx() {
   vm.runInContext(span(phone, '  function sourcesWant() {', '  function viewSettings() {'), c);
   vm.runInContext(span(phone, '  function viewSettings() {', '  // Achievements as a tab of its own'), c);
   vm.runInContext(span(phone, '  async function act(b) {', '  // A switch flips at once'), c);
+  // The Settings page reads the PC Companion's pairing once, for its row's line. These tests are
+  // about the sources and the game accounts, so the pairing is answered here and the read never
+  // happens under them (the companion page's own tests script that read).
+  vm.runInContext('COMP.asked = true;', c);
   return { c, S, calls, inputs, setNext: (n) => { next = n; } };
 }
 

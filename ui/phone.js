@@ -1092,6 +1092,316 @@
     const html = typeof steamAchievementsHtml === 'function' ? steamAchievementsHtml(o.r, o.q || '') : `<p>${esc(t('No Achievements Listed.'))}</p>`;
     return `<h2 class="ph-disp">${esc(o.name || t('Achievements'))}</h2>` + html.replaceAll('data-x="no"', 'data-close="1"');
   }
+
+  // ---------- PC Companion ----------
+  // The phone as the small screen next to the computer: it shows what RecompDeck on the PC knows
+  // (its library, its jobs, its updates) and sends it two things — "install this game over there"
+  // and "read this source". The pairing is a link the PC shows (recompdeck://companion?host=…);
+  // the core keeps it and answers every command below, with stable codes for the refusals
+  // ("companion-offline", "busy", …) that compErrText turns into words here. Nothing is kept on
+  // this page but the last answers (COMP), and every section carries a data-key, so the poll's
+  // redraws patch in place: a half-typed link or source survives a tick.
+  // pair: undefined until the core has answered (the page shows Loading), then the pairing or
+  // null (none). The two are different states, as S.sources keeps reading and read.
+  const COMP = { asked: false, pair: undefined, status: null, library: null, jobs: null, updates: null, timer: 0, busy: false };
+  // The core's codes, in the player's words. Registered with N_() because the i18n tooling only
+  // collects literals (as CAP_WORDS does); compErrText picks one at the moment of showing. A code
+  // that isn't here reads as the plain failure below — never as the raw code.
+  const COMP_ERRS = {
+    'companion-offline': N_("Can't reach your PC. Check that RecompDeck is open on it and both are on the same network."),
+    'companion-unauthorized': N_("Your PC no longer accepts this phone's key. Pair it again with a new link."),
+    unauthorized: N_("Your PC no longer accepts this phone's key. Pair it again with a new link."),
+    'companion-unpaired': N_("This phone isn't paired with your PC any more. Pair it again with a link from your PC."),
+    'companion-failed': N_("Your PC couldn't do that. Try again in a bit."),
+    failed: N_("Your PC couldn't do that. Try again in a bit."),
+    'companion-bad-link': N_("That isn't a RecompDeck pairing link. Copy the whole link from your PC."),
+    'companion-bad-token': N_("The link's key isn't right. Copy the link again from your PC."),
+    unknown_game: N_("Your PC doesn't know that game. Refresh the list."),
+    busy: N_("That game is busy on your PC right now."),
+    bad_url: N_("That isn't a link your PC can read. Use the project's full page link."),
+    source_failed: N_("Your PC couldn't read that source. Check the link there."),
+  };
+  // A job's phase, in the words the phone's own downloads already use; a phase this doesn't know
+  // is the PC's own word for it, shown as it came (like a file name).
+  const COMP_PHASES = {
+    prepare: N_('Getting ready'), queued: N_('Queued'), paused: N_('Paused'), download: N_('Downloading'),
+    verify: N_('Checking the download'), unpack: N_('Unpacking'), install: N_('Installing'), installing: N_('Installing'),
+    setup: N_('Setting up'), update: N_('Updating'), copy: N_('Copying your game'), build: N_('Building'),
+    backup: N_('Backing up your saves'), done: N_('Done'), error: N_('Failed'),
+  };
+  // The PC's library states, in the player's words, with the badge's colour. The set is closed by
+  // the protocol; a state outside it shows no badge rather than a raw code.
+  const COMP_STATES = {
+    ready: [N_('Ready'), 'ok'],
+    needs_setup: [N_('Needs Setup'), 'warn'],
+    needs_copy: [N_('Needs Original Files'), 'warn'],
+    not_ready: [N_('Not Ready'), ''],
+    installing: [N_('Installing'), ''],
+  };
+  const compErrText = (e) => {
+    const raw = String((e && e.message) || e || '').trim();
+    return t(COMP_ERRS[raw] || 'Your PC couldn\'t do that. Try again in a bit.');
+  };
+  const compFail = (e) => toast(compErrText(e), true);
+  const compPhase = (p) => t(COMP_PHASES[p] || p || '');
+  const compReset = () => { COMP.status = COMP.library = COMP.jobs = COMP.updates = null; };
+  const compLoadRow = (top) => `<div class="ph-row ph-padx" style="gap:12px;padding-top:${top || 26}"><span class="ph-spin"></span><span class="ph-mut">${esc(t('Loading…'))}</span></div>`;
+  // Settings' row line: whether a PC is paired, and its name. Not asked for yet, it's loading;
+  // paired without a name in the link, the row says "Your PC" rather than nothing.
+  const compLine = () => (COMP.pair === undefined ? t('Loading…') : COMP.pair ? (COMP.pair.name || t('Your PC')) : t('Not paired yet'));
+
+  // ---------- the pairing and the answers ----------
+  // The pairing, read once per visit (companion_state answers with it or says there is none):
+  // Settings' row and the page share it, and pairing again or unpairing reads it once more
+  // (asked goes back to false first). A state that can't be read reads as no pairing: the form
+  // is there either way, and pairing again is the way out.
+  function compReadState() {
+    if (COMP.asked) return Promise.resolve();
+    COMP.asked = true;
+    return invoke('companion_state').then(
+      (s) => { COMP.pair = s && s.paired ? { host: s.host, port: s.port, name: s.name } : null; },
+      () => { COMP.pair = null; },
+    );
+  }
+  // One ask of the PC, kept in COMP until it answers. It never throws: a failure lands in the same
+  // slot as an answer, as {error: code}, and the page shows it. Polling stays quiet about errors;
+  // presses toast (compFail).
+  function compGet(cmd, slot) {
+    return invoke(cmd).then(
+      (r) => { COMP[slot] = r && typeof r === 'object' ? r : {}; },
+      (e) => { COMP[slot] = { error: String((e && e.message) || e || 'companion-failed').trim() || 'companion-failed' }; },
+    );
+  }
+  // Everything the page shows, asked for together: one redraw when all four answer. The busy flag
+  // keeps a slow PC from stacking asks on top of each other (the poll, a press and a redraw all
+  // want the same four answers).
+  function compLoadAll() {
+    if (!COMP.pair || COMP.busy) return Promise.resolve();
+    COMP.busy = true;
+    return Promise.all([
+      compGet('companion_status', 'status'),
+      compGet('companion_library', 'library'),
+      compGet('companion_jobs', 'jobs'),
+      compGet('companion_updates', 'updates'),
+    ]).then(() => {
+      COMP.busy = false;
+      // The pairing went away under the page (its file cleared, say): the form is the truth now.
+      if (COMP.status && COMP.status.error === 'companion-unpaired') COMP.pair = null;
+      soon();
+    });
+  }
+  // The page: the pairing first, then the PC's answers, then a poll that keeps them fresh while
+  // the page is the one showing (jobs move on the PC, not on this phone). Drawing the page again —
+  // a poll's own redraw, any refresh() — must not start another ask: that's compTick's and the
+  // presses' job, or the page would ask in a circle.
+  function compWant() {
+    compStartPoll();
+    if (COMP.asked) return;
+    compReadState().then(() => { soon(); if (COMP.pair) compLoadAll(); });
+  }
+  // Settings' row only needs to know whether a PC is paired: read it once, say it, no poll.
+  function compLineWant() { if (!COMP.asked) compReadState().then(soon); }
+  // Opening the page (Settings' row): read the pairing and the PC's answers again, so the page
+  // shows the PC as it is now, not as it was when it was last looked at.
+  function compEnter() {
+    COMP.asked = false;
+    COMP.pair = undefined;
+    compReset();
+    compWant();
+  }
+  function compStartPoll() {
+    if (COMP.timer) return;
+    COMP.timer = setInterval(compTick, 5000);
+  }
+  function compTick() {
+    // Big Picture covers the phone, and the app may be in the background: the poll rests until
+    // the page is the one showing again. (Clearing the timer here would lean on the close
+    // redrawing this page to start it again.)
+    if (bp || document.hidden) return;
+    const s = P.subs[P.subs.length - 1];
+    const here = COMP.pair && s && s.t === 'companion';
+    if (!here) { clearInterval(COMP.timer); COMP.timer = 0; return; }
+    compLoadAll();
+  }
+
+  // ---------- the page ----------
+  function companionHTML() {
+    compWant();
+    const head = subHead(t('PC Companion'), compLine());
+    if (COMP.pair === undefined) return head + `<div class="ph-in" data-key="compage">${compLoadRow()}</div>`;
+    if (!COMP.pair) return head + `<div class="ph-in" data-key="compage" style="padding-bottom:40px"><div class="ph-padx">${compHow()}${compPairForm()}</div></div>`;
+    return head + compPairedHTML();
+  }
+  function compHow() {
+    return `<div class="ph-panel ph-note"><span class="ib">${ic('pc', 's')}</span><span class="ph-col ph-grow"><b>${esc(t('How It Works'))}</b><small>${esc(t('Open RecompDeck on your PC with Phone Companion turned on, then copy its pairing link and paste it here. Your phone and your PC talk directly over your network — the same Wi-Fi or LAN — and the key stays on both.'))}</small></span></div>`;
+  }
+  // The pairing field, shared by the form and by the "the PC doesn't know this phone any more"
+  // panel: a new link is the way back in, and it's the same field either way. The note under it
+  // says plainly why the link is pasted and not scanned: the phone has no camera permission.
+  function compPairForm() {
+    return `<div class="ph-srow ph-devname" data-key="complink-h"><div class="t"><b>${esc(t('Pair Your PC'))}</b></div></div>
+      <div class="ph-devin" data-key="complink-in"><input id="ph-comp-link" type="text" placeholder="recompdeck://companion?host=..." spellcheck="false" autocomplete="off" autocapitalize="off" enterkeyhint="done" aria-label="${esc(t('Pair Your PC'))}"><button type="button" class="ph-btn pri ph-press" data-act="comp-pair">${esc(t('Pair'))}</button></div>
+      <p class="ph-mut" data-key="complink-qr" style="font-size:12.5px;line-height:1.5;margin:2px 0 0">${esc(t('The phone can\'t scan QR codes yet — it has no camera permission. The QR code on your PC holds this same pairing link.'))}</p>`;
+  }
+  function compPairedHTML() {
+    const s = COMP.status;
+    // One story when the PC itself can't be reached: the status panel's words, not four of them.
+    if (s && s.error) return `<div class="ph-in" data-key="compage" style="padding-bottom:40px">${compStatusHTML()}</div>`;
+    return `<div class="ph-in" data-key="compage" style="padding-bottom:40px">
+      ${compStatusHTML()}
+      ${compJobsHTML()}
+      ${compUpdatesHTML()}
+      ${compLibraryHTML()}
+      ${compSourceHTML()}
+      <div class="ph-padx" style="margin-top:16px"><button type="button" class="ph-btn sec wide red ph-press" data-act="comp-forget">${esc(t('Unpair This PC'))}</button></div></div>`;
+  }
+  function compStatusHTML() {
+    const s = COMP.status;
+    if (!s) return compLoadRow(16);
+    if (s.error) {
+      const un = s.error === 'companion-unauthorized' || s.error === 'unauthorized';
+      const again = un ? `<div class="ph-panel ph-set" data-key="comprepair">${compPairForm()}</div>` : '';
+      return compErrorHTML(s.error, 'comperr-status') + again;
+    }
+    const name = s.name || (COMP.pair || {}).name || t('Your PC');
+    const sub = s.version ? tf('RecompDeck {v}', { v: s.version }) : t('Connected');
+    const chip = (n, k) => `<div><b>${esc(fmtNum(n))}</b><span>${esc(k)}</span></div>`;
+    return `<div class="ph-panel ph-set" data-key="compstat">
+      <div class="ph-srow"><span class="ph-compcov">${ic('pc', 's')}</span><div class="t"><b dir="auto">${esc(name)}</b><span>${esc(sub)}</span></div><button type="button" class="ph-ibtn ph-press ph-mut" data-act="comp-refresh" aria-label="${esc(t('Refresh'))}">${ic('refresh', 's')}</button></div>
+      <div class="ph-stats">${chip(Number(s.games) || 0, t('Games'))}${chip(Number(s.jobs) || 0, t('Jobs'))}${chip(Number(s.updates) || 0, t('Updates'))}</div></div>`;
+  }
+  // A refused or unreachable ask, on the page: the words and Try Again. The sections that failed
+  // with it stay out (compPairedHTML keeps one story when the PC itself is unreachable).
+  function compErrorHTML(code, key) {
+    return `<div class="ph-panel ph-note" data-key="${esc(key)}"><span class="ib">${ic('warn', 's')}</span><span class="ph-col ph-grow"><small>${esc(compErrText(code))}</small>
+      <span class="ph-row" style="gap:8px;margin-top:10px"><button type="button" class="ph-btn sec sm ph-press" data-act="comp-refresh">${esc(t('Try Again'))}</button></span></span></div>`;
+  }
+  function compJobsHTML() {
+    const j = COMP.jobs;
+    if (!j || j.error) return '';
+    const list = j.jobs || [];
+    if (!list.length) return '';
+    const row = (x) => {
+      const p = Math.max(0, Math.min(100, Number(x.pct) || 0));
+      return `<div class="ph-panel ph-set" data-key="cjob:${esc(x.id)}">
+        <div class="ph-srow"><div class="t"><b dir="auto">${esc(x.name)}</b><span>${esc(compPhase(x.phase))}</span></div><span class="ph-mut" style="font-weight:800;font-size:15px">${p}%</span></div>
+        <div class="ph-space" style="padding:2px 0 12px"><div class="ph-bar"><i style="width:${p}%"></i></div></div></div>`;
+    };
+    return `<section class="ph-sec" data-key="compjobsec">${secHead(t('Jobs'))}${list.map(row).join('')}</section>`;
+  }
+  function compUpdatesHTML() {
+    const u = COMP.updates;
+    if (!u || u.error) return '';
+    const list = u.updates || [];
+    if (!list.length) return '';
+    const row = (x) => `<div class="ph-panel ph-set" data-key="cupd:${esc(x.id)}"><div class="ph-srow"><div class="t"><b dir="auto">${esc(x.name)}</b><span>${esc(tf('{from} → {to}', { from: x.installed_tag || '', to: x.latest_tag || '' }))}</span></div><button type="button" class="ph-btn sec sm ph-press" data-act="comp-queue" data-id="${esc(x.id)}">${esc(t('Update on PC'))}</button></div></div>`;
+    return `<section class="ph-sec" data-key="compupdsec">${secHead(t('Updates'))}${list.map(row).join('')}</section>`;
+  }
+  function compLibraryHTML() {
+    const l = COMP.library;
+    if (!l) return '';
+    if (l.error) return compErrorHTML(l.error, 'comperr-lib');
+    const list = l.games || [];
+    const head = secHead(t('Library'), list.length ? esc(tn(list.length, '1 game', '{n} games')) : '');
+    if (!list.length) return `<section class="ph-sec" data-key="complbsec">${head}${empty('pc', esc(t('No games on your PC yet.')))}</section>`;
+    return `<section class="ph-sec" data-key="complbsec">${head}${list.map(compLibRow).join('')}</section>`;
+  }
+  function compLibRow(x) {
+    const a = appOf(x.id);
+    const art = a ? coverBox(a) : `<span class="ph-clcov">${ic('pc')}</span>`;
+    const st = COMP_STATES[x.state];
+    const badge = st ? `<span class="ph-svb${st[1] ? ' ' + st[1] : ''}">${esc(t(st[0]))}</span>` : '';
+    const sub = [x.tag, x.version].filter(Boolean).join(' · ');
+    // The PC decides what queueing does — the install, or the setup the game still needs. A game
+    // that's ready, or already installing (its job is above), has nothing to send.
+    const queue = x.state !== 'ready' && x.state !== 'installing'
+      ? `<button type="button" class="ph-btn sec sm ph-press" data-act="comp-queue" data-id="${esc(x.id)}">${esc(t('Install on PC'))}</button>` : '';
+    return `<div class="ph-panel ph-set" data-key="clib:${esc(x.id)}"><div class="ph-srow">${art}<div class="t"><b dir="auto">${esc(x.name)}</b>${badge}${sub ? `<span>${esc(sub)}</span>` : ''}</div>${queue}</div></div>`;
+  }
+  function compSourceHTML() {
+    return `<div class="ph-panel ph-set" data-key="compsrc">
+      <div class="ph-srow ph-devname" data-key="compsrc-h"><div class="t"><b>${esc(t('Send a Source'))}</b><span>${esc(t('Your PC adds this link as a download source and reads its games, the way Download sources works on the computer.'))}</span></div></div>
+      <div class="ph-devin" data-key="compsrc-in"><input id="ph-comp-src" type="url" placeholder="https://..." spellcheck="false" autocomplete="off" maxlength="300" aria-label="${esc(t('Send a Source'))}"><button type="button" class="ph-btn sec ph-press" data-act="comp-source">${esc(t('Send'))}</button></div></div>`;
+  }
+
+  // ---------- the presses ----------
+  // Pairing: the core reads the link (its codes say what's wrong with it), pings the PC, keeps the
+  // pairing, and answers with it — so the page has the PC's name from the answer, with no second
+  // ask. A link that was typed wrong leaves the field as it was.
+  async function compPairAct(b) {
+    const link = (((root.querySelector('#ph-comp-link') || {}).value) || '').trim();
+    if (!link) return;
+    b.disabled = true;
+    try {
+      const r = await invoke('companion_pair', { link });
+      COMP.pair = r && r.paired ? { host: r.host, port: r.port, name: r.name } : null;
+      if (!COMP.pair) throw new Error('companion-failed');
+      COMP.asked = true;
+      compReset();
+      buzz('ok');
+      toast(COMP.pair.name ? tf('Paired with {name}.', { name: COMP.pair.name }) : t('Paired with your PC.'));
+      await compLoadAll();
+      compStartPoll();
+    } catch (e) {
+      b.disabled = false;
+      return compFail(e);
+    }
+    return refresh();
+  }
+  async function compRefreshAct(b) {
+    buzz();
+    b.disabled = true;
+    await compLoadAll();
+    return refresh();
+  }
+  // "Install on PC" and "Update on PC" are one command: the PC decides what the game needs. A
+  // refusal (busy, unknown) leaves the button ready for another press.
+  async function compQueueAct(b) {
+    buzz();
+    b.disabled = true;
+    try {
+      await invoke('companion_queue', { id: b.dataset.id });
+      toast(t('Queued on your PC.'));
+      await compLoadAll();
+    } catch (e) {
+      b.disabled = false;
+      return compFail(e);
+    }
+    return refresh();
+  }
+  async function compSourceAct(b) {
+    const url = (((root.querySelector('#ph-comp-src') || {}).value) || '').trim();
+    if (!url) return;
+    b.disabled = true;
+    try {
+      const r = await invoke('companion_send_source', { url });
+      const f = root.querySelector('#ph-comp-src');
+      if (f) f.value = '';
+      buzz('ok');
+      toast(tf('{n} games added on your PC.', { n: Number(r && r.games) || 0 }));
+    } catch (e) {
+      b.disabled = false;
+      return compFail(e);
+    }
+    return refresh();
+  }
+  // Unpairing is only stopped by the PC's own side (the key dies there or not); this phone just
+  // forgets it. Asked first: it's one press away from a page that stops working.
+  function compForgetSheet() {
+    sheet(`<h2 class="ph-disp ph-svh">${esc(t('Unpair this PC?'))}</h2><p class="ph-mut ph-svp">${esc(t('This phone stops talking to your PC. Games already on it stay installed, and you can pair again with a new link.'))}</p>
+      <button type="button" class="ph-btn wide red ph-press" data-act="comp-forget-go" style="margin-top:16px">${esc(t('Unpair'))}</button><button type="button" class="ph-btn sec wide ph-press" data-close="1" style="margin-top:10px">${esc(t('Cancel'))}</button>`);
+  }
+  async function compForgetGo() {
+    closeSheet();
+    try { await invoke('companion_forget'); } catch (e) { return compFail(e); }
+    COMP.asked = false;
+    COMP.pair = null;
+    compReset();
+    buzz('off');
+    toast(t('Unpaired.'));
+    return refresh();
+  }
+
   function viewSettings() {
     if (!S.libs && typeof loadLibs === 'function') loadLibs();
     const acc = S.account || {}, user = acc.signedIn && acc.user ? acc.user : null;
@@ -1105,6 +1415,7 @@
     const catDef = typeof DEFAULT_CATALOG_URL === 'string' ? DEFAULT_CATALOG_URL : '';
     const catTtl = typeof catalogTtlFromUi === 'function' ? catalogTtlFromUi(ui()) : 6;
     sourcesWant();
+    compLineWant();
     const srow = (title, sub, right) => `<div class="ph-srow"><div class="t"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div>${right || ''}</div>`;
     const link = (icon, title, sub, attr) => `<button type="button" class="ph-srow ph-press" ${attr}>${ic(icon, 's')}<div class="t"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div><span class="ph-mut">${ic('chev', 's')}</span></button>`;
     const tabs = pref.tabs();
@@ -1145,6 +1456,8 @@
         <div class="ph-devin"><input id="ph-cat-url" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(catDef)}" value="${esc(ui().catalog_url || '')}" aria-label="${esc(t('Catalog Address'))}"><input id="ph-cat-ttl" style="flex:none;width:76px" type="number" min="1" max="168" step="1" value="${esc(catTtl)}" aria-label="${esc(t('Catalog Refresh (hours)'))}"><button type="button" class="ph-btn sec ph-press" data-act="ph-cat-save">${esc(t('Save'))}</button></div>
         <div class="ph-srow ph-devname"><div class="t"><b>${esc(t('Download Limit (KB/s)'))}</b><span>${esc(t('Keeps downloads under this many kilobytes a second. 0 means no limit. The core reads it when downloads start.'))}</span></div></div>
         <div class="ph-devin"><input id="ph-dl-limit" type="number" min="0" step="1" inputmode="numeric" placeholder="0" value="${esc(Number(ui().dl_limit_kbps) || 0)}" aria-label="${esc(t('Download Limit (KB/s)'))}"><button type="button" class="ph-btn sec ph-press" data-act="ph-dl-save">${esc(t('Save'))}</button></div></div>
+      <div class="ph-panel ph-set" data-key="comp"><h3>${esc(t('Your PC'))}</h3>
+        ${link('pc', t('PC Companion'), compLine(), 'data-sub="companion"')}</div>
       <div class="ph-panel ph-set" data-key="srcs"><h3>${esc(t('Download sources'))}</h3>
         ${link('layers', t('Download sources'), sourcesLine(), 'data-sub="sources"')}
         ${srow(t('Download the game too'), t('When you install a recomp for the first time, RecompDeck offers the original game from your sources too — you confirm which copy.'), sw('srcdl', ui().auto_game_dl !== false))}</div>
@@ -1537,6 +1850,7 @@
     if (s.t === 'account') return accountHTML();
     if (s.t === 'copies') return copiesHTML();
     if (s.t === 'sources') return sourcesHTML();
+    if (s.t === 'companion') return companionHTML();
     if (s.t === 'caps') return subHead(t('Capabilities'), '') + `<div class="ph-in">${capsHTML(P.caps)}</div>`;
     if (s.t === 'ach') return subHead(t('Achievements'), '') + `<div class="ph-in">${achHTML()}</div>`;
     if (s.t === 'player') return playerHTML(s.k);
@@ -3240,6 +3554,13 @@
         try { const c = await invoke('saves_backup', { id }); toast(c ? t('Backed up.') : t('Nothing changed since the last copy.')); } catch (err) { fail(err); }
         S.savesAll = null;
         return refresh();
+      // PC Companion (Settings → PC Companion): the pairing, the PC's answers, and the two sends.
+      case 'comp-pair': return compPairAct(b);
+      case 'comp-refresh': return compRefreshAct(b);
+      case 'comp-queue': return compQueueAct(b);
+      case 'comp-source': return compSourceAct(b);
+      case 'comp-forget': buzz(); return compForgetSheet();
+      case 'comp-forget-go': return compForgetGo();
     }
   }
   // A switch flips at once under the finger; what it changes follows.
@@ -3364,6 +3685,7 @@
       if (P.stack.length) closeGame(true);
       if (d.sub === 'copies') copyWant();
       if (d.sub === 'caps') capsWant();
+      if (d.sub === 'companion') compEnter();
       return openSub(d.k ? { t: d.sub, k: d.k } : { t: d.sub });
     }
     if (d.con) { closeSearch(); return openSub({ t: 'con', k: d.con }); }

@@ -640,6 +640,9 @@ body.no-art #phone .ph-cover img,body.no-art #phone .ph-hero img,body.no-art #ph
 .ph-svrow .ph-gsub{font-size:11.5px}
 .ph-clcov{width:46px;aspect-ratio:2/3;border-radius:10px;flex:none;display:grid;place-items:center;background:var(--p3);color:var(--mut)}
 .ph-clcov.sm{width:100%;height:100%;border-radius:0}
+/* The PC Companion's tile: the PC's own mark where a cover would be (a game the phone's catalog
+   doesn't know has no cover to show). */
+.ph-compcov{width:40px;height:40px;border-radius:12px;flex:none;display:grid;place-items:center;background:var(--p3);color:var(--acc)}
 .ph-cltags{gap:6px;flex-wrap:wrap}
 .ph-clload{gap:12px;padding-top:6px;padding-bottom:6px}
 .ph-cltags .ph-svb .ph-ic{width:12px;height:12px}

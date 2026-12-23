@@ -361,6 +361,8 @@ function phoneCtx() {
   };
   const c = vm.createContext({
     S, t, tf, esc,
+    // The page's own tables register their words with N_ (the i18n tool only collects literals).
+    N_: (s) => s,
     ic: (k) => (k === 'check' ? '[check]' : '[ic]'),
     sheet: (html) => { calls.sheet = html; },
     closeSheet: () => { calls.closed++; },
