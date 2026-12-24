@@ -23,8 +23,40 @@ pub const THUMBS: &str = "https://recompstore.com/api/thumb.php";
 /// The website people open in their browser (download page, links). Not used for requests.
 pub const SITE: &str = "https://recomplauncher.com";
 
-/// The server to ask: `API_BASE`, or RL_API for testing against a local copy of the site.
+/// RecompDeck is a fork and has no server of its own yet. Every feature that would talk to the
+/// original project's servers — accounts, cloud saves, usage and diagnostics, achievements,
+/// profiles, push, the inbox — is off until a fork server exists. Point `FORK_SERVER` at the
+/// fork's own API to turn them back on; until then nothing leaves for infrastructure RecompDeck
+/// doesn't run. The catalog (the fork's own GitHub Pages) and the recomps' own GitHub are not
+/// gated: those keep working, and they are how the launcher gets games and their list.
+pub const FORK_SERVER: Option<&str> = None;
+
+/// True when there is a server to talk to. False now: the launcher works from this PC, the
+/// catalog and the recomps' own GitHub, and never phones home to the original project.
+pub fn server_on() -> bool {
+    FORK_SERVER.is_some()
+}
+
+/// The original project's servers. A request bound for one of these hosts is refused while the
+/// fork has no server of its own, so no player data — an account, a save, a log, a stat, an
+/// achievement — leaves for infrastructure RecompDeck doesn't run.
+fn origin_host(url: &str) -> bool {
+    let host = reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_lowercase));
+    matches!(host.as_deref(), Some("recomplauncher.com") | Some("www.recomplauncher.com") | Some("recompstore.com") | Some("www.recompstore.com"))
+}
+
+/// The answer a refused server request gives: a stable code the UI turns into words, and no
+/// network attempt behind it.
+pub fn unavailable() -> crate::Error {
+    crate::Error::Msg("server-unavailable".into())
+}
+
+/// The server to ask: the fork's own when it has one (`FORK_SERVER`), else `API_BASE`, or RL_API
+/// for testing against a local copy of the site.
 pub fn base() -> String {
+    if let Some(fork) = FORK_SERVER {
+        return fork.trim_end_matches('/').to_string();
+    }
     std::env::var("RL_API").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| API_BASE.into()).trim_end_matches('/').to_string()
 }
 
@@ -341,6 +373,12 @@ pub async fn send_with_spare(rb: reqwest::RequestBuilder, spare: reqwest::Reques
 }
 
 async fn send_checked(rb: reqwest::RequestBuilder, spare: Option<reqwest::RequestBuilder>, url: &str, player: bool, normal: &[u16]) -> Result<reqwest::Response, crate::Error> {
+    // The fork has no server of its own yet: a request for the original project's servers is
+    // refused here, before any network, so no player data leaves for infrastructure RecompDeck
+    // doesn't run. The catalog and the recomps' own GitHub are not origin hosts and carry on.
+    if !server_on() && origin_host(url) {
+        return Err(unavailable());
+    }
     if !forced() && resting(url, player) {
         if busy() && is_api(&key(url)) {
             return Err(crate::Error::Net(format!("{} is busy, retrying in {}s. Using what's saved on this PC.", host(url), wait_left(url).max(1))));
@@ -388,6 +426,11 @@ fn picture_went_well(url: &str) {
 }
 
 pub async fn send_picture(rb: reqwest::RequestBuilder, url: &str) -> Option<reqwest::Response> {
+    // A picture from the original project's servers is not fetched while the fork has no server of
+    // its own: the cover simply doesn't load, and the page shows its placeholder.
+    if !server_on() && origin_host(url) {
+        return None;
+    }
     if resting(url, false) {
         return None;
     }

@@ -97,7 +97,7 @@ fn swap_in(dmg: &Path, bundle: &Path, version: &str, work: &Path, old: &Path) ->
     // The release is signed ad hoc and the copy keeps that signature. One that doesn't verify was
     // changed after it was built, so it's refused, not signed again (that would let anything in).
     if !signed(&new_app) {
-        return Err(Failed::Msg("The new version's signature doesn't check out, so it wasn't put in place. Download it from recomplauncher.com instead.".into()));
+        return Err(Failed::Msg("The new version's signature doesn't check out, so it wasn't put in place. Download it from RecompDeck's releases page instead.".into()));
     }
     if crate::macos::bundle_executable(&new_app, crate::assets::arch_now()).is_none() {
         return Err(Failed::Msg("The new version has no program for this Mac in it, so it wasn't put in place.".into()));

@@ -167,7 +167,7 @@ impl From<reqwest::Error> for Error {
                 None => Error::Net("Couldn't reach the internet. Check your connection and try again.".into()),
             }
         } else if e.is_decode() {
-            Error::Net("recomplauncher.com sent something unexpected.".into())
+            Error::Net("The server sent something unexpected.".into())
         } else {
             Error::Net(format!("The download stopped: {e}"))
         }
@@ -344,7 +344,7 @@ async fn getting_ready<T>(f: impl std::future::Future<Output = Result<T, Error>>
                 }
                 if start.elapsed() > std::time::Duration::from_secs(60) {
                     trail::note("Getting ready: gave up after 60 s");
-                    return Err(Error::Msg("recomplauncher.com or GitHub didn't answer in time. Try again in a moment.".into()));
+                    return Err(Error::Msg("The site didn't answer in time. Try again in a moment.".into()));
                 }
             }
         }
@@ -12457,7 +12457,7 @@ async fn update_launcher_inner(app: &AppHandle, st: &App, _big_picture: Option<b
     // The same candidate the offer was made from (site manifest or this repository's releases,
     // whichever is newer): downloading from the manifest alone would miss our own releases.
     let v = newer_launcher(st, 600, true).await.ok_or_else(|| Error::Net("Can't check for updates right now. Try again in a bit.".into()))?;
-    let page = format!("{}/download", net::SITE);
+    let page = "https://github.com/sidihakim744-bot/RecompDeck/releases/latest".to_string();
     // On Linux an AppImage replaces itself; anything else (a .deb) opens the download page.
     #[cfg(target_os = "linux")]
     if let Some(target) = std::env::var_os("APPIMAGE") {
@@ -12674,6 +12674,9 @@ fn state_of(st: &App) -> Value {
         "version": env!("CARGO_PKG_VERSION"),
         "site": catalog::base(),
         "thumbs": net::THUMBS,
+        // RecompDeck runs no server of its own yet: the window hides accounts, cloud saves, usage
+        // sharing, achievements and profiles while this is false (see net.rs).
+        "server": net::server_on(),
         "library": l.installed,
         "removedPlayHistory": l.removed_play_history,
         "arts": l.arts,

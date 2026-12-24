@@ -147,6 +147,12 @@ pub fn start(app: AppHandle) {
                 tokio::time::sleep(Duration::from_secs(300)).await;
                 continue;
             }
+            // RecompDeck runs no server of its own yet: there is no push channel to listen on, and
+            // the original project's is not connected to (see net.rs). Push stays off.
+            if !crate::net::server_on() {
+                tokio::time::sleep(Duration::from_secs(3600)).await;
+                continue;
+            }
             let Some(url) = channel(&app).await else {
                 tokio::time::sleep(Duration::from_secs(1800)).await;
                 continue;

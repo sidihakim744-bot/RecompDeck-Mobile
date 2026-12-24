@@ -137,6 +137,11 @@ pub async fn check_status(app: &AppHandle) -> Option<Value> {
 /// One call to ach.php with the account's token. The status comes back with the answer, so a
 /// caller can tell "not a test account" (403) and "no list" (404) from a failure.
 async fn call(app: &AppHandle, method: &str, a: &str, query: &[(&str, &str)], body: Option<Value>) -> Res<(u16, Value)> {
+    // RecompDeck has no server of its own yet: achievements stay on this PC and nothing is asked
+    // of recompstore.com (see net.rs). The UI hides the feature; this is the belt behind it.
+    if !crate::net::server_on() {
+        return Err(crate::net::unavailable());
+    }
     let st = app.state::<App>();
     let token = crate::cloud::token(&st.dir).ok_or_else(|| Error::Msg("Not signed in.".into()))?;
     let mut q: Vec<(&str, &str)> = vec![("a", a)];
@@ -2620,6 +2625,9 @@ pub async fn ach_profile(app: AppHandle) -> Res<Value> {
 /// asked with the account's token when there is one, and without when there isn't.
 #[tauri::command]
 pub async fn ach_games(app: AppHandle) -> Res<Value> {
+    if !crate::net::server_on() {
+        return Err(crate::net::unavailable());
+    }
     let st = app.state::<App>();
     let mut req = st.http.get(API).query(&[("a", "games")]).timeout(Duration::from_secs(15));
     if let Some(t) = crate::cloud::token(&st.dir) {
@@ -2654,6 +2662,9 @@ pub async fn ach_board(app: AppHandle, game: Option<String>, by: Option<String>)
 /// A game's public page data (a=game): its leaderboards with their top 10.
 #[tauri::command]
 pub async fn ach_game_web(app: AppHandle, game: String) -> Res<Value> {
+    if !crate::net::server_on() {
+        return Err(crate::net::unavailable());
+    }
     let safe: String = game.chars().filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).collect();
     if safe.is_empty() {
         return Ok(Value::Null);

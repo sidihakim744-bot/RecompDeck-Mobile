@@ -68,6 +68,11 @@ fn settle(dir: &Path, name: &str, answer: Answer) -> Value {
 /// Asks the website's open profile pages (no account needed): the answer's code and what it said,
 /// or None when it couldn't be reached at all.
 async fn ask(app: &AppHandle, query: &[(&str, &str)]) -> Option<(u16, Value)> {
+    // RecompDeck has no server of its own yet: profiles stay on this PC and nothing is asked of
+    // recompstore.com (see net.rs). The UI hides the feature; this is the belt behind it.
+    if !crate::net::server_on() {
+        return None;
+    }
     let st = app.state::<App>();
     let req = st.http.get(API).query(query).timeout(Duration::from_secs(15));
     // recompstore.com, with its name hidden when the network blocks it by name (ech.rs).
@@ -192,6 +197,10 @@ fn said(got: Option<(u16, Value)>, ours: &str) -> Res<Value> {
 
 /// A call as the signed-in player (this PC's sign-in goes with it): a read, or a change with its body.
 async fn ask_mine(app: &AppHandle, a: &str, body: Option<Value>) -> Res<Option<(u16, Value)>> {
+    // RecompDeck has no server of its own yet: nothing is asked of recompstore.com (see net.rs).
+    if !crate::net::server_on() {
+        return Ok(None);
+    }
     let st = app.state::<App>();
     let token = crate::cloud::token(&st.dir).ok_or_else(|| Error::Msg("Sign in first.".into()))?;
     let req = match body {
@@ -249,6 +258,10 @@ pub async fn prof_report(app: AppHandle, name: String, why: String, note: String
 /// website answers with where its copy of it now is.
 #[tauri::command]
 pub async fn prof_picture(app: AppHandle, data: String) -> Res<Value> {
+    // RecompDeck has no server of its own yet: nothing is asked of recompstore.com (see net.rs).
+    if !crate::net::server_on() {
+        return Err(crate::net::unavailable());
+    }
     use base64::Engine;
     // Base64 is a third longer than what it holds: anything past that is over the limit already.
     if data.len() > PICTURE_MAX / 3 * 4 + 8 {

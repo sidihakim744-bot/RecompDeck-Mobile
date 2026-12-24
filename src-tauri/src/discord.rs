@@ -15,9 +15,10 @@ use std::sync::{Mutex, OnceLock};
 /// RecompDeck's application on discord.com/developers (empty until it's made). The catalog's
 /// top-level `"discord"` overrides it.
 pub const APP_ID: &str = "1565871388504367154";
-/// The launcher's logo, shown small in the corner of the game's cover.
+/// The launcher's logo, shown small in the corner of the game's cover: RecompDeck's own, from its
+/// repository (the fork runs no site of its own to serve it from).
 #[cfg(desktop)]
-const LOGO: &str = "https://recomplauncher.com/assets/logo-512.png";
+const LOGO: &str = "https://raw.githubusercontent.com/sidihakim744-bot/RecompDeck/main/src-tauri/icons/128x128.png";
 
 pub enum Msg {
     Playing { app_id: String, game: String, recomp: String, cover: String, start: u64 },
@@ -77,7 +78,7 @@ fn put(client: &mut Option<(String, DiscordIpcClient)>, app_id: &str, show: Show
                 .state(if line.is_empty() { "via RecompDeck" } else { line })
                 .timestamps(activity::Timestamps::new().start(*start as i64 * 1000))
                 .assets(assets)
-                .buttons(vec![activity::Button::new("Get RecompDeck", "https://recomplauncher.com")])
+                .buttons(vec![activity::Button::new("Get RecompDeck", "https://github.com/sidihakim744-bot/RecompDeck")])
         }
         // The launcher open, no game: "Playing RecompDeck" with its logo.
         Show::Launcher { start } => activity::Activity::new()
@@ -85,7 +86,7 @@ fn put(client: &mut Option<(String, DiscordIpcClient)>, app_id: &str, show: Show
             .details("In the launcher")
             .timestamps(activity::Timestamps::new().start(*start as i64 * 1000))
             .assets(activity::Assets::new().large_image(LOGO).large_text("RecompDeck"))
-            .buttons(vec![activity::Button::new("Get RecompDeck", "https://recomplauncher.com")]),
+            .buttons(vec![activity::Button::new("Get RecompDeck", "https://github.com/sidihakim744-bot/RecompDeck")]),
     };
     if c.set_activity(make()).is_err() {
         // Discord was closed and opened again: one more try.
