@@ -90,7 +90,11 @@ function whatsNewCard(v, from) {
 }
 
 // ---------- Get it on my PC ----------
+// Games sent from the website's inbox, and the inbox needs the server RecompDeck doesn't run yet
+// (see S.server in app.js): nothing arrives, and nothing is offered for it, until the core says
+// there is one. The listener stays — it works again when server turns true.
 T.event.listen('inbox', async ({ payload }) => {
+  if (S.server !== true) return;
   for (const it of (payload && payload.items) || []) {
     const id = it.game, a = byId(id) || { name: it.name || id };
     let result = 'installing';
@@ -234,6 +238,10 @@ const setReviewAsk = (on) => saveUi({ review_ask: !!on }, true);
 const reviewedAlready = (id) => ((S.myReports && S.myReports.list) || []).some((x) => x.app === id);
 Object.assign(window, { reviewAskOn, setReviewAsk, VERDICT, VERDICT_SUB, needSignIn, deleteReview });
 async function askRun(id, secs, asked_for) {
+  // A review is sent to the server (a game's page there), and RecompDeck runs none of its own yet:
+  // no review is asked for, and no button offers one, until the core says there is one (see
+  // S.server in app.js). Nothing here is deleted — asking comes back when server turns true.
+  if (S.server !== true) return;
   const g = S.library[id];
   if (!g || g.local) return;
   // Asked after a long session until the game has a review: after the first long session of each
@@ -488,31 +496,36 @@ document.addEventListener('visibilitychange', droidBack);
 setTimeout(droidBack, 6000);
 
 // ---------- usage ----------
+// Usage and diagnostics go to the server, and RecompDeck runs none of its own yet (see S.server in
+// app.js): the sharing rows are hidden in Settings, and nothing is sent while that's so. The calls
+// stay — they run again when server turns true.
 // Installs and updates that finished or failed (the version once the Library has caught up).
 onInstall(({ payload: p }) => {
   if (!['done', 'error'].includes(p.phase)) return;
   const had = S.library[p.id] ? S.library[p.id].tag : '', msg = p.phase === 'error' ? String(p.msg || '').replace(/^BLOCKED\|[^|]*\|/, '') : null;
   setTimeout(() => {
+    if (S.server !== true) return;
     const now = S.library[p.id] ? S.library[p.id].tag : had;
     invoke('usage_event', { kind: p.phase === 'error' ? 'error' : had ? 'update' : 'install', game: p.id, version: now || null, detail: msg }).catch(() => {});
   }, 2500);
 });
-window.usageUninstall = (id) => invoke('usage_event', { kind: 'uninstall', game: id, version: null, detail: null }).catch(() => {});
+window.usageUninstall = (id) => { if (S.server === true) invoke('usage_event', { kind: 'uninstall', game: id, version: null, detail: null }).catch(() => {}); };
 // Big Picture mode was used (for how many play on a TV).
 let statsMode = '';
 new MutationObserver(() => {
   if (tvOn() && !(S.settings.ui || {}).bp_used) saveUi({ bp_used: true });
   const m = tvOn() ? 'tv' : 'desk';
-  if (m !== statsMode) { statsMode = m; invoke('usage_mode', { mode: m }).catch(() => {}); }
+  if (m !== statsMode) { statsMode = m; if (S.server === true) invoke('usage_mode', { mode: m }).catch(() => {}); }
 }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
 // ---------- start ----------
 setTimeout(async () => {
+  if (S.server !== true) return;
   const lang = (S.settings.ui || {}).lang;
   const screenSize = `${Math.round(screen.width * (devicePixelRatio || 1))}x${Math.round(screen.height * (devicePixelRatio || 1))}`;
   invoke('usage_hello', { lang: !lang || lang === 'auto' ? navigator.language : lang, screen: screenSize }).catch(() => {});
 }, 15000);
-setTimeout(() => { statsMode = tvOn() ? 'tv' : 'desk'; invoke('usage_open', { mode: statsMode }).catch(() => {}); }, 2500);
+setTimeout(() => { statsMode = tvOn() ? 'tv' : 'desk'; if (S.server === true) invoke('usage_open', { mode: statsMode }).catch(() => {}); }, 2500);
 setTimeout(whatsNew, 3000);
 // Betas: when the launcher opens and when the account changes.
 setTimeout(loadBetas, 4000);

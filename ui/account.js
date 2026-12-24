@@ -16,6 +16,10 @@ const avatar = (u, size = 28) => (u && u.avatar ? `<img class="acc-pic" src="${e
 const inTV = () => document.body.classList.contains('tv-on');
 
 async function loadAccount(fresh) {
+  // RecompDeck runs no server of its own yet: there is no account to load, and no sign-in to be
+  // signed in from (see S.server in app.js). Nothing here is deleted — the whole file works again
+  // when the core's get_state says server is true.
+  if (S.server !== true) { S.account = { signedIn: false }; return; }
   const was = !!(S.account && S.account.signedIn);
   const sponsWas = typeof sponsAccountOff === 'function' && sponsAccountOff();
   try { S.account = await invoke('account_state', { fresh: !!fresh }); } catch (e) { S.account = S.account || { signedIn: false }; }
@@ -69,8 +73,9 @@ function renderAccountBits() {
   if (b) {
     const a = S.account || {};
     // No account is offered to a player who isn't signed in: the button only shows a session
-    // that already exists (and opens Settings, as before).
-    b.hidden = !a.signedIn;
+    // that already exists (and opens Settings, as before). And none while RecompDeck runs no
+    // server of its own (see S.server in app.js), signed in or not.
+    b.hidden = !a.signedIn || S.server !== true;
     // With a gamer profile: their picture in their ring, and their level beside their name.
     const card = a.signedIn ? myCard() : null;
     const face = card ? pfAvatar(card.user, card.ring, card.level, 26) : avatar(a.user, 22);
@@ -104,6 +109,9 @@ function stopSignIn() {
 // Desktop: the browser opens on the page that says yes, and the code is shown in case it's needed
 // on another device. Big Picture mode: the code and a QR code for a phone.
 async function signIn() {
+  // Sign-in needs the server, and RecompDeck runs none of its own yet: no entry point offers it
+  // until the core says there is one (see S.server in app.js).
+  if (S.server !== true) return;
   let s;
   // Sign-in only: the launcher offers no account creation (there is no site behind it to join).
   try { s = await invoke('account_start', { create: false }); } catch (e) { return fail(e); }
@@ -645,6 +653,9 @@ function saveIdOf(id) {
 }
 
 async function loadSaveStatus(sid) {
+  // Only the cloud badge and status card read this, and both stay hidden while RecompDeck runs no
+  // server of its own (see S.server in app.js): nothing to ask for, on this PC or the website.
+  if (S.server !== true) return;
   if (statLoading.has(sid)) return;
   statLoading.add(sid);
   try { S.saveStat[sid] = await invoke('saves_status', { id: sid }); } catch (e) { S.saveStat[sid] = null; }
@@ -770,6 +781,9 @@ const badgeTip = (b) => [b.head, b.text, ...b.rows.map(([k, v]) => `${k}: ${v}`)
 
 // The status for a game page id, or null while it's not known (or not installed).
 function saveBadgeFor(id) {
+  // The badge is the cloud sync's status line, and the cloud needs the server RecompDeck doesn't
+  // run yet (see S.server in app.js): no badge, on any page, until the core says there is one.
+  if (S.server !== true) return null;
   if (!S.library[parentId(id)]) return null;
   const sid = saveIdOf(id);
   const st = S.saveStat[sid];
@@ -799,6 +813,9 @@ function badgeInner(pageId) {
 
 // The status on a game page, above Play. It says changes out loud to a screen reader.
 function saveBadge(a) {
+  // The cloud sync's line, and the cloud needs the server RecompDeck doesn't run yet (see
+  // S.server in app.js): nothing above Play until the core says there is one.
+  if (S.server !== true) return '';
   if (!S.library[parentId(a.id)]) return '';
   const sid = saveIdOf(a.id);
   return `<div class="sbadge" role="status" aria-label="${esc(t('Cloud saves'))}" data-save-badge="${esc(sid)}" data-page="${esc(a.id)}">${badgeInner(a.id)}</div>`;
@@ -879,14 +896,16 @@ function pageSaves() {
   const pcCard = `<div class="mc"><div class="mc-top"><span class="mc-ico">${CARD_ICON}</span><div><b>${esc(t('On this PC'))}</b><span>${esc(tn(withSaves.length, '1 game with saves', '{n} games with saves'))}</span></div><strong>${esc(fmtB(size) || '0 KB')}</strong></div>
       ${blocks(withSaves.length ? withSaves.length / Math.max(games.length, 1) : 0)}
       <p>${esc(tn(copies, '1 copy kept', '{n} copies kept'))} · ${esc(t('The newest ten of each game'))}</p></div>`;
-  const cloudCard = acc.signedIn
+  // The cloud card needs the server RecompDeck doesn't run yet (see S.server in app.js): the
+  // Saves page is this PC's copies only until the core says there is one, sign-in or not.
+  const cloudCard = S.server !== true ? '' : acc.signedIn
     ? `<div class="mc cloud"><div class="mc-top"><span class="mc-ico">${CLOUD_ICON}</span><div><b>${esc(t('Cloud saves'))}</b><span>${esc(tn(cloudGames, '1 game backs up to your account', '{n} games back up to your account'))}</span></div><strong>${esc(fmtB(used) || '0 KB')}</strong></div>
       ${blocks(used / quota)}
       <p>${esc(tf('{used} of {quota} used', { used: fmtB(used) || '0 KB', quota: fmtB(quota) }))}</p></div>`
     : `<div class="mc cloud off"><div class="mc-top"><span class="mc-ico">${CLOUD_ICON}</span><div><b>${esc(t('Cloud saves'))}</b><span>${esc(t('Sign in to keep your saves on any PC.'))}</span></div></div></div>`;
   const slot = (x, i) => {
     const a = x.a || { id: x.id, name: x.g.name }, n = x.newest;
-    const cloud = x.cloudOn === true ? (x.pending ? `<span class="tag wait">${esc(t('Going up'))}</span>` : `<span class="tag on">${esc(t('In the cloud'))}</span>`) : `<span class="tag">${esc(t('This PC'))}</span>`;
+    const cloud = x.cloudOn === true && S.server === true ? (x.pending ? `<span class="tag wait">${esc(t('Going up'))}</span>` : `<span class="tag on">${esc(t('In the cloud'))}</span>`) : `<span class="tag">${esc(t('This PC'))}</span>`;
     return `<div class="slot" style="--i:${i}"><button type="button" class="slot-main" data-act="saves-game" data-id="${esc(x.id)}"><span class="slot-art">${a.cover ? pic(a.cover) : ''}</span>
         <span class="slot-txt"><b>${esc(a.name)}</b><span title="${esc(whenText(n.when))}">${esc(tf('Last saved {when}', { when: ago(n.when) }))}${n.device ? ' · ' + esc(n.device) : ''}</span></span>
         <span class="slot-meta">${cloud}<span class="slot-n">${esc(tn(x.copies, '1 copy', '{n} copies'))}<small>${esc(fmtB(x.size))}</small></span></span></button>
@@ -897,7 +916,7 @@ function pageSaves() {
     : '';
   return `<div class="page saves-page"><div class="head"><div><h1>${esc(t('Saves'))}</h1><p>${esc(t('After every session the launcher keeps a copy of each game\'s saves. Pick a game to restore an older one.'))}</p></div></div>
     ${o.error ? `<div class="card"><p style="margin:0">${esc(t(o.error))}</p></div>` : ''}
-    <div class="mcs">${pcCard}${cloudCard}</div>
+    ${cloudCard ? `<div class="mcs">${pcCard}${cloudCard}</div>` : pcCard}
     ${rootCard(o)}
     ${withSaves.length ? `<section class="shelf"><div class="shelf-h"><h2>${esc(t('Games'))}</h2></div><div class="slots">${withSaves.map(slot).join('')}</div></section>` : ''}
     ${none.length ? `<section class="shelf"><div class="shelf-h"><h2>${esc(t('No saves yet'))}</h2><span class="muted">${esc(t('Play them once and their saves show up here.'))}</span></div><div class="slots dim">${none.map((x) => { const a = x.a || { id: x.id, name: x.g.name }; return `<button type="button" class="slot-main mini" data-act="saves-game" data-id="${esc(x.id)}"><span class="slot-art">${a.cover ? pic(a.cover) : ''}</span><span class="slot-txt"><b>${esc(a.name)}</b><span>${esc(noSavesLine(x))}</span></span></button>`; }).join('')}</div></section>` : ''}
@@ -971,6 +990,9 @@ async function pickCloudAll() {
 }
 
 async function askCloudAll() {
+  // Cloud saves need the server RecompDeck doesn't run yet (see S.server in app.js): nothing to
+  // ask about until the core says there is one.
+  if (S.server !== true) return;
   const ui = S.settings.ui || {};
   if (cloudAsked || ui.cloud_all != null || !S.settings.setup_done) return;
   // A phone's games are Android apps: their saves are their own, out of the launcher's reach.
@@ -1046,6 +1068,9 @@ async function beforePlay(id) {
 // whether a game's saves go up was picked once for every game (askCloudAll), or in its Manage tab.
 async function beforeCloudPlay(id) {
   const g = S.library[id];
+  // The cloud check needs the server RecompDeck doesn't run yet (see S.server in app.js): Play
+  // goes straight ahead, on this PC's own saves, until the core says there is one.
+  if (S.server !== true) return true;
   if (!g || !(S.account && S.account.signedIn)) return true;
   if (!cloudOn(g)) return true;
   let r;

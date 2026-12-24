@@ -119,7 +119,9 @@ test('Settings > About always has the banner, and it opens the same window', asy
     const { api } = load(settings);
     let opened = 0;
     const c = vm.createContext({ sponsAccountOff: () => false,
-      S: { os: 'windows', arch: 'x64', version: '1.0.0', settings, libs: [], library: {}, owned: {}, roms: [], ids: {}, setTab: 'about', view: 'settings' },
+      // server: the Community group the banner is checked against only draws while the core says
+      // there is a server (app.js pageSettings reads S.server); RecompDeck runs none of its own yet.
+      S: { server: true, os: 'windows', arch: 'x64', version: '1.0.0', settings, libs: [], library: {}, owned: {}, roms: [], ids: {}, setTab: 'about', view: 'settings' },
       t: (s) => s, N_: (s) => s, tc: (s) => s, esc: String,
       tf: (s, values) => s.replace(/\{(\w+)\}/g, (_, k) => values[k]),
       tn: (n, one, many) => (n === 1 ? one : many.replace('{n}', n)),

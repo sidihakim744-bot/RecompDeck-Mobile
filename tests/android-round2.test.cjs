@@ -42,8 +42,10 @@ test('the phone\'s Big Picture has every section of the big-screen one', () => {
   for (const k of ['home', 'library', 'catalog', 'downloads', 'ach', 'settings']) assert.match(tabs, new RegExp(`'${k}'`));
   const html = slice(phone, '  function bpHTML()', '  // The focused game\'s art fades in');
   for (const f of ['bpHome()', 'bpDownloads()', 'bpAch()', 'bpSettings()', 'bpGridHTML()', 'bpGameHTML(']) assert.ok(html.includes(f), f);
-  // LB and RB go round all six.
-  assert.match(phone, /bpTab\(\(bp\.tab \+ \(b === 'rb' \? 1 : BP_TABS\.length - 1\)\) % BP_TABS\.length\)/);
+  // LB and RB go round all six. They go round bpTabs(), which leaves the Achievements tab out
+  // while RecompDeck runs no server of its own (phone.js reads S.server); no-server-surfaces.test.cjs
+  // checks that.
+  assert.match(phone, /bpTab\(\(bp\.tab \+ \(b === 'rb' \? 1 : bpTabs\(\)\.length - 1\)\) % bpTabs\(\)\.length\)/);
 });
 
 test('a game\'s page in Big Picture has reviews, what it is, its README, notes, updates and more like it', () => {

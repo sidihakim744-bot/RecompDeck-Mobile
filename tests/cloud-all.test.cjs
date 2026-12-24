@@ -19,7 +19,10 @@ function cloudOn(ui) {
 
 function asker({ ui = {}, signedIn = true, setupDone = true, firstRun = false, answer = true } = {}) {
   const calls = [];
-  const S = { settings: { ui, setup_done: setupDone }, account: { signedIn }, view: 'home' };
+  // The question is only asked while the core says there is a server (account.js askCloudAll):
+  // these test the asking mechanics, so the fixture has one. The hidden state without one is in
+  // no-server-surfaces.test.cjs.
+  const S = { server: true, settings: { ui, setup_done: setupDone }, account: { signedIn }, view: 'home' };
   const ask = runInNewContext(askSrc + '\naskCloudAll', {
     S,
     cloudAsked: false,
@@ -91,7 +94,9 @@ test('picking for every game makes every game follow it again', async () => {
 
 test('Play asks nothing about cloud saves for a game never switched', async () => {
   const invoked = [];
-  const S = { library: { g: { name: 'Game', cloud: null } }, account: { signedIn: true }, settings: { ui: {} } };
+  // The cloud check only runs while the core says there is a server (account.js beforeCloudPlay):
+  // these test the checking mechanics, so the fixture has one.
+  const S = { server: true, library: { g: { name: 'Game', cloud: null } }, account: { signedIn: true }, settings: { ui: {} } };
   const context = { S, invoke: async (c) => { invoked.push(c); return { action: 'play' }; }, toast() {}, savesChanged() {}, fail: assert.fail, t: String, tf: String };
   context.cloudOn = runInNewContext(cloudOnSrc + '\ncloudOn', context);
   const play = runInNewContext(playSrc + '\nbeforeCloudPlay', context);

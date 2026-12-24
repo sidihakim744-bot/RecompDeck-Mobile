@@ -6,7 +6,11 @@
   const STEPS = ['lang', 'welcome', 'play', 'games', 'library', 'choices', 'data', 'account', 'cloud', 'done'];
   // Cloud saves for every game is only a question once they're signed in, and no account (hence no
   // sign-in) is offered to a player who isn't: both steps are for a session that already exists.
-  const steps = () => STEPS.filter((k) => !['account', 'cloud'].includes(k) || (S.account && S.account.signedIn));
+  // RecompDeck runs no server of its own yet (see S.server in app.js): accounts, cloud saves and
+  // usage sharing are all off until the core says there is one, so the data step (the sharing rows
+  // and the "What's sent" link to the website) is left out too. Nothing here is deleted — the steps
+  // come back when server turns true.
+  const steps = () => STEPS.filter((k) => (k === 'data' ? S.server === true : !['account', 'cloud'].includes(k) || (S.server === true && S.account && S.account.signedIn)));
   const O = { el: null, step: 0, scanning: false, scanned: false, dir: 1 };
   const LOGO = '<svg viewBox="0 0 256 256" aria-hidden="true"><defs><linearGradient id="oobg" x1="0" y1="0" x2="0" y2="256" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#3FE0C5"/><stop offset="1" stop-color="#17A98B"/></linearGradient></defs><g stroke-linecap="round" stroke-linejoin="round"><path d="M223.8 93.1A102 102 0 1 1 162.9 32.2" fill="none" stroke="url(#oobg)" stroke-width="16"/><path fill="url(#oobg)" d="M191.1 42.4 161.9 11.6 148.9 47.3Z"/><path d="M84 96V160M53 128H115" fill="none" stroke="url(#oobg)" stroke-width="20"/></g><g fill="url(#oobg)"><circle cx="171" cy="101" r="11"/><circle cx="196" cy="128" r="11"/><circle cx="171" cy="155" r="11"/><circle cx="146" cy="128" r="11"/></g></svg>';
   const ICON = {
@@ -266,7 +270,9 @@
   async function finish() {
     if (O.finishing) return;
     O.finishing = true;
-    await save({ setup_done: true, asked_location: true, data_asked: true });
+    // data_asked only when there was a question to ask: with no server (see S.server in app.js)
+    // the sharing step is left out, and the question comes back with the step when there is one.
+    await save({ setup_done: true, asked_location: true, data_asked: S.server === true });
     if (!O.el) return;
     document.body.classList.remove('first-run');
     O.el.classList.add('out');

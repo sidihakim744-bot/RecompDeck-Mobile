@@ -65,7 +65,10 @@ test('signed out, the sidebar account button is hidden', () => {
 });
 
 test('signed in, the sidebar account button shows the player', () => {
-  const b = accountBits({ account: { signedIn: true, user: { username: 'sam' } }, view: 'home' });
+  // The button needs the server too (account.js renderAccountBits reads S.server): RecompDeck runs
+  // none of its own yet, so this is the session that exists once a fork server does. The hidden
+  // state without one is in no-server-surfaces.test.cjs.
+  const b = accountBits({ server: true, account: { signedIn: true, user: { username: 'sam' } }, view: 'home' });
   assert.equal(b.hidden, false);
   assert.match(b.innerHTML, /sam/);
 });
@@ -78,13 +81,16 @@ function firstSteps(S) {
 }
 
 test('signed out, first run has no account or cloud step and goes data to done', () => {
-  const steps = firstSteps({ account: { signedIn: false } })();
+  // The data step (the sharing rows) needs the server too (firstrun.js steps reads S.server);
+  // RecompDeck runs none of its own yet. Without one the step is left out as well, which
+  // no-server-surfaces.test.cjs checks.
+  const steps = firstSteps({ server: true, account: { signedIn: false } })();
   assert.doesNotMatch(steps.join(','), /account|cloud/);
   assert.equal(steps[steps.indexOf('data') + 1], 'done');
 });
 
 test('signed in, first run keeps the account step before cloud', () => {
-  const steps = firstSteps({ account: { signedIn: true } })();
+  const steps = firstSteps({ server: true, account: { signedIn: true } })();
   assert.equal(steps[steps.indexOf('account') + 1], 'cloud');
 });
 
@@ -139,7 +145,9 @@ test('the phone Android gate is gone, so no sign-in is offered', () => {
 });
 
 test('the phone first-time setup has no account step', () => {
-  const steps = phone.match(/const FTS = \[([^\]]+)\]/)[1];
+  // The full list is FTS_ALL; the share step is left out while RecompDeck runs no server (phone.js
+  // ftsSteps reads S.server), which no-server-surfaces.test.cjs checks.
+  const steps = phone.match(/const FTS_ALL = \[([^\]]+)\]/)[1];
   assert.doesNotMatch(steps, /account/);
   assert.match(steps, /'share', 'done'/);
 });

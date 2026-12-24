@@ -35,13 +35,21 @@ const S = {
   os: 'windows', arch: 'x64', version: '', site: 'https://recomplauncher.com',
   // settingsMissing: the settings haven't come in from the core yet, so they're changed here but never
   // written back (a half-empty copy would be refused, or lose the real ones).
-  library: {}, arts: {}, settings: {}, settingsMissing: true, running: new Set(), uninstalling: new Set(), setupJobs: {}, jobs: {}, recent: [], roms: [], owned: {}, steam: false, pc: null, libs: [], shots: {},
+  library: {}, arts: {}, settings: {}, settingsMissing: true, running: new Set(), uninstalling: new Set(), setupJobs: {}, jobs: {}, recent: [], roms: [], owned: {}, steam: false, server: false, pc: null, libs: [], shots: {},
   cat: null, offline: false, twinsMap: null, updates: {}, rels: {}, builds: {}, reports: {}, runCounts: {}, info: {}, mods: {}, modList: {}, news: null, modQ: '', setup: {}, looks: {}, gb: {}, modSrc: {}, easy: new Set(), easyAll: new Set(), sup: {}, shelf: {}, slide: 0, lq: '',
   view: 'home', arg: null, back: [], q: '', dev: {}, setTab: 'general', endedOpen: false,
   find: { genre: '', origin: '', source: '', sort: 'popular', mine: true, great: false, easy: false, hideEnded: false },
   lib: { sel: null, filter: 'all', sort: 'played' },
   tab: 'overview',
 };
+
+// RecompDeck is a fork and runs no server of its own yet (src-tauri/src/net.rs): accounts, cloud
+// saves, achievements, profiles, usage sharing and the inbox all need one, and the core refuses
+// every request bound for the original project's servers until a fork server exists. The core says
+// whether there is one in get_state's "server" (refreshState keeps it in S.server); until then
+// every surface that needs it stays hidden, so no player is offered a feature that can only fail.
+// The surfaces come back on their own when server turns true — nothing here is deleted. Every
+// surface reads the flag the same way (S.server === true), as it reads S.account.signedIn.
 
 // ---------- little helpers ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -3255,6 +3263,9 @@ const RUN_WORD = { runs: N_('Plays great'), issues: N_('Has problems'), broken: 
 // hour (the core keeps it on disk for an hour too).
 const COUNTS = { at: 0 };
 function wantCounts() {
+  // The counts (what players say, how many want it, Great on Deck) are the site's, and RecompDeck
+  // runs no server of its own yet: nothing to ask for (see S.server).
+  if (S.server !== true) return;
   if (Date.now() - COUNTS.at < 3600e3) return;
   COUNTS.at = Date.now();
   setTimeout(() => loadCounts(), 0);
@@ -3389,6 +3400,9 @@ async function loadWant(id) {
 }
 // The number to show for a game, 0 when it's under 10 or not known yet (it's asked for then).
 function wantCount(id) {
+  // The count is the site's (how many saved it or wait for its email), and RecompDeck runs no
+  // server of its own yet: no tag on the buttons until the core says there is one (see S.server).
+  if (S.server !== true) return 0;
   const w = WANT[id];
   if (!w || Date.now() - w.at > WANT_KEEP) loadWant(id);
   const n = w ? w.n : 0;
@@ -3504,6 +3518,10 @@ function runsSummary(rep, pickV, only) {
   return `<div class="rv-sum"><div class="rv-score"><b class="runs-pct ${scoreTone(p)}">${esc(tf('{pct}%', { pct: p }))}</b><span>${esc(scoreOfWhat(sc))}</span>${sub ? `<p class="runs-sub">${esc(sub)}</p>` : ''}</div>${runRows(r, pickV)}</div>${pxLine}`;
 }
 function runsCard(a) {
+  // Reviews live on the server (a game's page there), and RecompDeck runs none of its own yet:
+  // the card, its Write a Review button and its links stay out until the core says there is one
+  // (see S.server).
+  if (S.server !== true) return '';
   if (a.soon || (S.library[a.id] && S.library[a.id].local)) return '';
   const rep = S.reports[a.id];
   if (rep === undefined) loadReports(a.id);
@@ -3800,8 +3818,9 @@ function manageStartRows(id, inst) {
 function manageFileRows(id, inst) {
   const rows = [`<div class="set-row"><div class="k"><b>${esc(t('Folder'))}</b><span>${esc(inst.path)}</span></div><div class="acts"><button type="button" class="btn" data-act="folder" data-id="${esc(id)}">${esc(t('Open'))}</button>${inst.local ? '' : `<button type="button" class="btn" data-act="move" data-id="${esc(id)}">${esc(t('Move'))}</button>`}</div></div>`];
   if (!inst.local) rows.push(`<div class="set-row"><div class="k"><b>${esc(t('Backups of your saves'))}</b><span>${esc(t('Taken before every update: the saves in its folder.'))}</span></div><button type="button" class="btn" data-act="backups" data-id="${esc(id)}">${esc(t('Backups'))}</button></div>`);
-  // Cloud saves is switched here only; the Saves tab just offers to turn it on.
-  if (S.account && S.account.signedIn) {
+  // Cloud saves is switched here only; the Saves tab just offers to turn it on. It needs an account
+  // and the server behind it, and RecompDeck runs none of its own yet (see S.server).
+  if (S.server === true && S.account && S.account.signedIn) {
     const on = cloudOn(inst);
     rows.push(`<div class="set-row"><div class="k"><b>${esc(t('Cloud saves'))}</b><span>${esc(on ? t('On. Saves for this game are synced to the cloud.') : t('Off. Saves for this game are not synced to the cloud.'))}</span></div><button type="button" class="switch" role="switch" aria-checked="${on}" aria-label="${esc(t('Cloud saves'))}" data-act="saves-cloud" data-id="${esc(id)}"></button></div>`);
   }
@@ -6301,7 +6320,9 @@ function pageSettings() {
   const keptFolder = keptIn(libDir);
   const keptOpen = `<button type="button" class="btn sm" data-act="folder" data-path="${esc(keptFolder)}">${esc(t('Open'))}</button>`;
   const keepCtl = st.keep_downloads && libDir ? `<span class="set-ctl2">${keptOpen}${keepToggle}</span>` : keepToggle;
-  const shown = (k) => (k !== 'pc' || S.pc) && (k !== 'dev' || devAllowed());
+  // Account and Reviews live on the server (accounts, reviews of a game's page): with no server of
+  // RecompDeck's own yet, their sections stay out of Settings (see S.server above).
+  const shown = (k) => (k !== 'pc' || S.pc) && (k !== 'dev' || devAllowed()) && ((k !== 'account' && k !== 'reviews') || S.server === true);
   const sec = SET_SECTIONS.some(([k]) => k === S.setTab && shown(k)) ? S.setTab : 'general';
   let body = '';
   switch (sec) {
@@ -6317,8 +6338,11 @@ function pageSettings() {
         + group(t('Notifications and sharing'), row(t('Notifications'), t('RecompDeck updates, new versions from developers you follow, and games you saved from Coming Soon.'), sw('notify', st.notify, t('Notifications')))
           + row(t('New Recomps for Your Games'), S.os === 'windows' ? t('A Windows notification when a new recomp comes out for a game you own.') : t('A notification when a new recomp comes out for a game you own.'), sw('notify_owned', st.notify_owned, t('New Recomps for Your Games'), 'toggle', !st.notify))
           + row(t('Discord status'), t('Shows the game you\'re playing on your Discord profile, with its cover and play time.'), sw('discord', st.discord !== false, t('Discord status')))
-          + row(t('Share usage and diagnostics'), t('Your PC\'s parts, which games you play and for how long, and what went wrong when one crashes or won\'t install. It helps fix problems faster. No names, no files.'), `<span class="set-ctl2"><a href="#" data-act="url" data-url="https://recompstore.com/privacy#launcher">${esc(t('What\'s sent'))}</a>${sw('share_usage', st.data_asked && st.share_usage, t('Share usage and diagnostics'))}</span>`)
-          + row(t('Share anonymous usage stats'), t('When the launcher is open and which recomps are being played, under a random ID that isn\'t linked to you or your account.'), sw('share_stats', st.data_asked && st.share_stats, t('Share anonymous usage stats')))
+          // Sharing goes to the server, and RecompDeck runs none of its own yet: the two rows stay
+          // out of Settings until the core says there is one (see S.server). Nothing is sent either
+          // way, so the rows would only offer a switch that does nothing.
+          + (S.server === true ? row(t('Share usage and diagnostics'), t('Your PC\'s parts, which games you play and for how long, and what went wrong when one crashes or won\'t install. It helps fix problems faster. No names, no files.'), `<span class="set-ctl2"><a href="#" data-act="url" data-url="https://recompstore.com/privacy#launcher">${esc(t('What\'s sent'))}</a>${sw('share_usage', st.data_asked && st.share_usage, t('Share usage and diagnostics'))}</span>`)
+            + row(t('Share anonymous usage stats'), t('When the launcher is open and which recomps are being played, under a random ID that isn\'t linked to you or your account.'), sw('share_stats', st.data_asked && st.share_stats, t('Share anonymous usage stats'))) : '')
           + row(t('Your IDs'), S.ids ? tf('Diagnostics {a} · Stats {b}. Quote them to have what was sent removed. A reset starts new ones.', { a: S.ids.usage.slice(0, 8), b: S.ids.stats.slice(0, 8) }) : t('Quote them to have what was sent removed. A reset starts new ones.'), `<span class="set-ctl2"><button type="button" class="btn" data-act="copy-ids">${esc(t('Copy'))}</button><button type="button" class="btn" data-act="reset-ids">${esc(t('Reset'))}</button></span>`))
         + (S.canStartAtLogin ? group(t('Starting up'), row(t('Start with your PC'), startAtLoginNote(), sw('start_at_login', st.start_at_login, t('Start with your PC')))) : '')
         + group(t('When you close the window'), row(t('Close to tray'), t('Keep RecompDeck running when you close the window. Turn off to exit on close. Quit always exits.'), sw('close_to_tray', st.close_to_tray, t('Close to tray'))))
@@ -6533,8 +6557,10 @@ function pageSettings() {
         <p class="muted" style="margin:0">${esc(t('RecompDeck has no game files and never downloads any. Every recomp comes from its developer\'s own GitHub, and you set it up with your own copy of the game.'))}</p>
         <p class="muted" style="margin:8px 0 0">${esc(t('Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0'))}</p>`, `<button type="button" class="btn sm" data-act="about">${esc(t('More about it'))}</button>`)
         + starBanner()
-        // Making achievements is on the website; the launcher only has the way there.
-        + group(t('Community'), row(t('Make Achievements'), t('Pick a game, team up with other makers and build its achievements together.'), `<button type="button" class="btn" data-act="url" data-url="${SITE}/achievements/make">${esc(t('On recomplauncher.com'))}</button>`))
+        // Making achievements is on the website; the launcher only has the way there. With no server
+        // of RecompDeck's own yet (see S.server), achievements are not offered, so the way there
+        // stays out of Settings too.
+        + (S.server === true ? group(t('Community'), row(t('Make Achievements'), t('Pick a game, team up with other makers and build its achievements together.'), `<button type="button" class="btn" data-act="url" data-url="${SITE}/achievements/make">${esc(t('On recomplauncher.com'))}</button>`)) : '')
         + group(t('Troubleshoot'), row(t('Export Logs'), t('Saves the launcher\'s and your games\' logs in one zip on your desktop, to attach wherever you ask for help.'), `<button type="button" class="btn" data-act="export-logs">${esc(t('Export Logs'))}</button>`))
         + group(t('Start over'), row(t('Reset settings'), t('Every setting goes back to how it started. Your games, saves, library folders and pinned games stay.'), `<button type="button" class="btn" data-act="reset" data-k="settings">${esc(t('Reset settings'))}</button>`)
           + row(t('First-time setup'), t('Go through first-time setup again. Nothing is deleted.'), `<button type="button" class="btn" data-act="reset" data-k="setup">${esc(t('Run it again'))}</button>`));
@@ -6726,10 +6752,14 @@ function applySide() {
   const ui = S.settings.ui || {}, hide = new Set(ui.side_hide || []);
   const nav = $('#side .navs'), list = sideSections();
   if (list.some((b, i) => nav.children[i] !== b)) list.forEach((b) => nav.appendChild(b));
-  for (const b of list) b.hidden = hide.has(b.dataset.go) && !SIDE_KEEP.includes(b.dataset.go);
+  // Achievements live on the server (profiles, leaderboards), and RecompDeck runs none of its own
+  // yet: the nav entry stays hidden until the core says there is one (see S.server).
+  for (const b of list) b.hidden = (hide.has(b.dataset.go) || (b.dataset.go === 'achievements' && S.server !== true)) && !SIDE_KEEP.includes(b.dataset.go);
 }
 function sideRows() {
-  const hide = new Set((S.settings.ui || {}).side_hide || []), list = sideSections();
+  const hide = new Set((S.settings.ui || {}).side_hide || []);
+  // No achievements entry to order or hide while there is no server (see applySide and S.server).
+  const list = sideSections().filter((b) => b.dataset.go !== 'achievements' || S.server === true);
   return list.map((b, i) => {
     const k = b.dataset.go, name = $('.lbl', b).textContent, keep = SIDE_KEEP.includes(k);
     const icon = ($('svg, img', b) || {}).outerHTML || '';
@@ -7230,7 +7260,7 @@ async function refreshState() {
   const st = await invoke('get_state');
   S.removedPlayHistory = st.removedPlayHistory || {};
   if (st.settings) S.settingsMissing = false;
-  Object.assign(S, { os: st.os, arch: st.arch, flatpak: !!st.flatpak, version: st.version, site: st.site, thumbs: st.thumbs || '', library: st.library || {}, arts: st.arts || {}, settings: st.settings || S.settings, roms: st.roms || [], steam: !!st.steam, deck: !!st.deck, bigArg: !!st.bigArg, desktopArg: !!st.desktopArg, canStartAtLogin: !!st.canStartAtLogin, noSound: !!st.noSound });
+  Object.assign(S, { os: st.os, arch: st.arch, flatpak: !!st.flatpak, version: st.version, site: st.site, thumbs: st.thumbs || '', server: st.server === true, library: st.library || {}, arts: st.arts || {}, settings: st.settings || S.settings, roms: st.roms || [], steam: !!st.steam, deck: !!st.deck, bigArg: !!st.bigArg, desktopArg: !!st.desktopArg, canStartAtLogin: !!st.canStartAtLogin, noSound: !!st.noSound });
   setClock((S.settings.ui || {}).clock);
   // Each game's mode came with it (a setup that worked hands it back to Easy Setup).
   applyEasySkip();
@@ -7435,7 +7465,8 @@ let warmT = 0;
 function warmGame(el) {
   const id = el.dataset.id, a = id && byId(id);
   if (!a || S.view === 'game') return;
-  if (S.reports[id] === undefined && !a.soon && !(S.library[id] && S.library[id].local)) loadReports(id);
+  // The reports are the server's (see S.server): nothing to warm while RecompDeck runs none.
+  if (S.server === true && S.reports[id] === undefined && !a.soon && !(S.library[id] && S.library[id].local)) loadReports(id);
   if (a.repo && !S.rels[a.repo]) loadRels(a.repo);
 }
 for (const ev of ['pointerover', 'focusin']) {
@@ -9319,6 +9350,9 @@ window.missingModal = missingModal;
 // Players who had RecompDeck before sharing was asked about: asked once, both off unless they
 // say yes. Big Picture mode asks with a sheet of its own (tv.js).
 function askData() {
+  // Usage sharing goes to the server, and RecompDeck runs none of its own yet: nothing to ask
+  // about until the core says there is one (see S.server). The rows in Settings stay hidden too.
+  if (S.server !== true) return;
   if (S.settings.data_asked || !S.settings.setup_done) return;
   if (document.body.classList.contains('tv-on') && window.tvAskData) return window.tvAskData();
   const pick = { share_usage: false, share_stats: false };
@@ -10026,12 +10060,14 @@ const CAL_CLOCK = '<path d="M11.8 21H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h12a2 2 0 0 
 function pageSoon() {
   if (!S.cat) return `<div class="loading">${esc(t('Loading…'))}</div>`;
   const list = soonList();
-  const req = `<button type="button" class="btn main" data-act="recomp-req">${PLUS}${esc(t('Request a Recomp'))}</button>`;
+  // A request goes to the server for a look, and RecompDeck runs none of its own yet: the button
+  // stays out until the core says there is one (see S.server), and so does the line that names it.
+  const req = S.server === true ? `<button type="button" class="btn main" data-act="recomp-req">${PLUS}${esc(t('Request a Recomp'))}</button>` : '';
   // The count sits beside the title, small, where Discover puts its own above the grid.
   const count = list.length ? `<span class="count-line soon-n">${esc(tn(list.length, '1 recomp on the way', '{n} recomps on the way'))}</span>` : '';
   return `<div class="page">${offlineNote()}<div class="head"><div><div class="soon-title"><h1>${esc(t('Coming Soon'))}</h1>${count}</div><p>${esc(t('Recomps on the way. Save one and we\'ll let you know the day it comes out.'))}</p></div>${req}</div>
     ${list.length ? `<div class="grid" data-n="${list.length}">${list.map((a) => tile(a)).join('')}</div>`
-      : `<div class="empty"><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${CAL_CLOCK}</svg><h2>${esc(t('Nothing announced right now'))}</h2><p>${esc(t('Know of a recomp the launcher should have? Press Request a Recomp to ask for it.'))}</p></div>`}
+      : `<div class="empty"><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${CAL_CLOCK}</svg><h2>${esc(t('Nothing announced right now'))}</h2>${S.server === true ? `<p>${esc(t('Know of a recomp the launcher should have? Press Request a Recomp to ask for it.'))}</p>` : ''}</div>`}
   </div>`;
 }
 
@@ -12176,7 +12212,7 @@ async function act(el, e) {
       if (Date.now() - (S.refreshedAt || 0) < 60e3) { toast(t('The Catalog is up to date.')); return; }
       S.refreshedAt = Date.now();
       toast(t('Getting the newest list…')); await loadCatalog(true); await loadOwned(); loadEasy(); S.rels = {};
-      toast(offNow() ? t('Can\'t reach recomplauncher.com right now, so this is the list saved on your PC.') : t('The Catalog is up to date.'));
+      toast(offNow() ? t('Can\'t reach the catalog right now, so this is the list saved on your PC.') : t('The Catalog is up to date.'));
       return render(true);
     }
     case 'tvsize': return saveSettings({ tv_size: el.dataset.k });
@@ -12226,7 +12262,7 @@ async function act(el, e) {
       if (fresh) S.updCheckedAt = Date.now();
       const ok = await checkUpdates(fresh);
       el.disabled = false;
-      if (ok === true && !Object.keys(S.updates || {}).length) toast(offNow() ? t('Can\'t reach recomplauncher.com right now. Try again in a bit.') : t('Everything is up to date.'));
+      if (ok === true && !Object.keys(S.updates || {}).length) toast(offNow() ? t('Can\'t reach the site right now. Try again in a bit.') : t('Everything is up to date.'));
       return render(true);
     }
     case 'lib-remove': {

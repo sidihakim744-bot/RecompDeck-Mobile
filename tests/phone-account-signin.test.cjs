@@ -30,8 +30,12 @@ function loader(S, states) {
   return { loadAccount, catalogCalls };
 }
 
+// loadAccount only runs while the core says there is a server (account.js reads S.server):
+// RecompDeck runs none of its own yet. These test the session-change refreshes, so the fixture
+// has a server; the hidden state without one is in no-server-surfaces.test.cjs.
 const androidState = (over = {}) => Object.assign({
   os: 'android',
+  server: true,
   account: { signedIn: false },
   cat: { apps: [], origins: [] },
   settings: { ui: {} },

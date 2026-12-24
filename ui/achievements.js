@@ -26,6 +26,10 @@ function achConsole(c) {
   };
 
   async function access(fresh) {
+    // Achievements are the server's (the tester gate, the profiles, the boards), and RecompDeck
+    // runs none of its own yet: nobody is let in until the core says there is one (see S.server
+    // in app.js). Nothing here is deleted — it all works again when server turns true.
+    if (S.server !== true) { A.allowed = false; return; }
     try { A.allowed = !!(await invoke('ach_access', { fresh: !!fresh })).allowed; } catch (e) { A.allowed = false; }
     if (S.view === 'game') refreshGame();
   }
@@ -42,7 +46,9 @@ function achConsole(c) {
     if (box && onTab(id)) { const end = box.scrollTop + box.clientHeight >= box.scrollHeight - 8; box.innerHTML = logLines(id); if (end) box.scrollTop = box.scrollHeight; }
   }
 
-  window.achTabs = (id) => (A.allowed && (byId(id) || S.library[id]) ? [['ach', t('Achievements'), '']] : []);
+  // The game page's Achievements tab needs the server (the lists and the tester gate), and
+  // RecompDeck runs none of its own yet: no tab until the core says there is one (see access()).
+  window.achTabs = (id) => (S.server === true && A.allowed && (byId(id) || S.library[id]) ? [['ach', t('Achievements'), '']] : []);
 
   const WEB_A = 'https://recomplauncher.com/achievements';
   const TYPES = { win: N_('Win'), progression: N_('Progression'), missable: N_('Missable') };
@@ -393,6 +399,9 @@ Your account's Terms and Privacy still apply.`;
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
   async function loadStatus(fresh) {
+    // The status is the website's (ach_status), and RecompDeck runs no server of its own yet:
+    // nothing to ask (see S.server in app.js, and access() above).
+    if (S.server !== true) return;
     try {
       const s = await invoke('ach_status', { fresh: !!fresh });
       const changed = !same(s, A.status);
@@ -991,6 +1000,10 @@ Your account's Terms and Privacy still apply.`;
   }
 
   window.achPage = () => {
+    // The page is the server's (profiles, boards, the tester sign-up), and RecompDeck runs none of
+    // its own yet: its nav entry is hidden until the core says there is one (see S.server in app.js,
+    // and access()). Nothing here is deleted — the page draws again when server turns true.
+    if (S.server !== true) return '';
     if (!A.onPage) { A.onPage = true; loadStatus(true); }
     if (!A.status && !(S.account && S.account.signedIn)) A.status = { signed_in: false };
     if (A.status && A.status.tester && A.allowed) return pageTester();

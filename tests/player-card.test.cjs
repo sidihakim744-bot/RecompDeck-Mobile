@@ -22,7 +22,9 @@ const CARD = {
 // answers: what the core says for prof_card, in the order it's asked.
 function launcher(answers = []) {
   const window = {}, drawn = [], asked = [], heard = {};
-  const S = { account: { signedIn: true, user: { username: 'Ruben' } } };
+  // The card is the server's (player-card.js loadMyCard): these test the card mechanics, so the
+  // fixture has a server. The hidden state without one is in no-server-surfaces.test.cjs.
+  const S = { server: true, account: { signedIn: true, user: { username: 'Ruben' } } };
   const ctx = vm.createContext({
     window, S, navigator: { languages: ['en-US'] }, document: { documentElement: {} }, Intl, fetch: () => Promise.reject(new Error('none')),
     esc: (x) => String(x == null ? '' : x).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),

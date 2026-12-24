@@ -6,12 +6,13 @@ const app = fs.readFileSync(path.join(__dirname, '../ui/app.js'), 'utf8');
 const fn = (src, name) => src.match(new RegExp(`^(?:async )?function ${name}\\([^]*?^}`, 'm'))[0];
 const same = (x) => x;
 
-// The rows of the Manage tab's Files and Saves card, for a signed-in player or not.
-// The switch reads cloudOn: the game's own setting, or what was picked for every game.
+// The rows of the Manage tab's Files and Saves card, for a signed-in player or not, with a server
+// or not (the switch needs both: app.js manageFileRows reads S.server). The switch reads cloudOn:
+// the game's own setting, or what was picked for every game.
 const cloudOnSrc = app.match(/^const cloudOn = .*$/m)[0];
-const fileRows = (inst, signedIn, ui = {}) => {
+const fileRows = (inst, signedIn, ui = {}, server = true) => {
   const run = new Function('S', 't', 'esc', `${cloudOnSrc}; ${fn(app, 'manageFileRows')}; return manageFileRows;`);
-  return run({ account: { signedIn }, settings: { ui } }, same, same)('g', inst).join('');
+  return run({ server, account: { signedIn }, settings: { ui } }, same, same)('g', inst).join('');
 };
 // The rows of the Updates card, with the game's updates paused or not (and Settings → Update All
 // Games Automatically off).
@@ -186,7 +187,10 @@ test('Manage groups its rows in cards, with Uninstall last', () => {
   assert.match(tab, /card\(t\('Updates'\), [^\n]*card\(t\('Starting the Game'\), [^\n]*card\(t\('Files and Saves'\), [^\n]*\$\{shotsCard\}<div class="card">\$\{leave\}<\/div>/);
 });
 
-test('Cloud saves shows in Manage only when signed in', () => {
+test('Cloud saves shows in Manage only when signed in and the core says there is a server', () => {
+  // RecompDeck runs no server of its own yet: with server false the switch stays out even for a
+  // signed-in player, and comes back when get_state says server is true.
+  assert.doesNotMatch(fileRows(GAME, true, {}, false), /saves-cloud/);
   assert.doesNotMatch(fileRows(GAME, false), /saves-cloud/);
   assert.match(fileRows(GAME, true), /aria-checked="false"[^>]*data-act="saves-cloud"/);
 });

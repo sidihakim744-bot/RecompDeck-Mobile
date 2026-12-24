@@ -12,7 +12,10 @@ const same = (x) => x;
 function want(answer) {
   const part = app.match(/^const WANT = \{\};[^]*?^const wantTag = [^\n]*/m)[0];
   const asked = [];
-  const S = { view: 'discover' };
+  // The count is only asked while the core says there is a server (app.js wantCount): these test
+  // the counting mechanics, so the fixture has one. The hidden state without one is in
+  // no-server-surfaces.test.cjs.
+  const S = { view: 'discover', server: true };
   const invoke = async (cmd, args) => { asked.push([cmd, args.id]); return answer(args.id); };
   const run = new Function('invoke', 'S', 'refreshGame', 'window', 'document', 'esc', 'tf', 'fmtNum', `${part}; return { WANT, wantCount, wantTag, loadWant };`);
   const tf = (s, v) => s.replace('{n}', v.n);

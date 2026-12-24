@@ -107,6 +107,10 @@
   // Signed out, or an account with no name yet: there is no card.
   let asking = 0;
   async function loadMyCard() {
+    // The card is the server's (prof_card), and RecompDeck runs none of its own yet: no card, no
+    // ring, no level until the core says there is one (see S.server in app.js). The account is
+    // never loaded while that's so, so there is no name to ask for anyway.
+    if (S.server !== true) return;
     const u = S.account && S.account.signedIn && S.account.user;
     const name = u && u.username ? String(u.username) : '';
     const turn = ++asking;

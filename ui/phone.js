@@ -45,7 +45,10 @@
   const THEMES = ['dark', 'oled', 'light'];
   const ui = () => (S.settings && S.settings.ui) || {};
   const pref = {
-    tabs: () => { const t0 = (ui().phone_tabs || []).filter((k) => TABS[k]); return t0.length >= 3 ? Object.keys(TABS).filter((k) => t0.includes(k)) : TABS_FIRST; },
+    // Achievements are the server's (profiles, leaderboards, the tester gate), and RecompDeck runs
+    // none of its own yet (see S.server in app.js): the tab stays off the menu until the core says
+    // there is one. Saves stays — those copies are this phone's own.
+    tabs: () => { const t0 = (ui().phone_tabs || []).filter((k) => TABS[k] && (k !== 'ach' || S.server === true)); return t0.length >= 3 ? Object.keys(TABS).filter((k) => t0.includes(k)) : TABS_FIRST; },
     labels: () => ui().phone_labels !== false,
     haptics: () => ui().phone_haptics !== false,
     size: () => sizeKey(ui().phone_size),
@@ -430,6 +433,9 @@
     return uniq([...lead, ...wide, ...[...all].sort(byDl)].map((a) => a.id)).map(byId).slice(0, 6);
   }
   function avatarBtn() {
+    // The account needs the server RecompDeck doesn't run yet (see S.server in app.js): no avatar,
+    // and no way into the account, until the core says there is one.
+    if (S.server !== true) return '';
     const u = S.account && S.account.signedIn ? S.account.user : null;
     if (!u) return '';
     // With a gamer profile: their picture in their ring (player-card.js).
@@ -501,7 +507,7 @@
   function viewHome() {
     const all = pool();
     if (!all.length) {
-      const why = empty('home', esc(S.offline ? t("Can't reach recomplauncher.com right now.") : t('Loading…')));
+      const why = empty('home', esc(S.offline ? t("Can't reach the catalog right now.") : t('Loading…')));
       return `<header class="ph-vhd" data-key="hd"><h1 class="ph-disp ph-vt">RecompDeck</h1></header>${why}${continueRow()}`;
     }
     const feats = featured(), top = ranked(), genres = homeGenres();
@@ -531,7 +537,7 @@
     // With PC Discovery on: the phone's games or the PC's.
     const sys = pcOn() ? `<div class="ph-padx ph-catsys" data-key="sys"><div class="ph-pick">${seg('catsys', [`${ic('phone', 's')}${esc(t('Phone'))}`, `${ic('tv', 's')}PC`], pc ? 1 : 0, true)}</div></div>` : '';
     if (!all.length) {
-      const why = pc ? empty('tv', esc(PCX.failed ? t("Can't reach recomplauncher.com right now.") : t('Loading…'))) : empty('catalog', esc(S.offline ? t("Can't reach recomplauncher.com right now.") : t('No games yet')));
+      const why = pc ? empty('tv', esc(PCX.failed ? t("Can't reach the catalog right now.") : t('Loading…'))) : empty('catalog', esc(S.offline ? t("Can't reach the catalog right now.") : t('No games yet')));
       return head + sys + why;
     }
     const az = sortList(all);
@@ -773,9 +779,11 @@
     if (now && CP.access === false) { CP.access = null; CP.asked = true; cpLoad(true); }
   }
   function svBadge(x) {
-    if (x.state === 'conflict') return `<span class="ph-svb warn">${esc(t('Sync Now'))}</span>`;
-    if (x.cloudOn === true && x.pending && (S.account || {}).signedIn) return `<span class="ph-svb">${esc(t('Going up'))}</span>`;
-    if (x.cloudOn === true && (S.account || {}).signedIn) return `<span class="ph-svb ok">${ic('cloud', 'xs')}${esc(t('In the Cloud'))}</span>`;
+    // The cloud marks need the server RecompDeck doesn't run yet (see S.server in app.js): until
+    // the core says there is one, these are this phone's copies, whatever an older setting says.
+    if (S.server === true && x.state === 'conflict') return `<span class="ph-svb warn">${esc(t('Sync Now'))}</span>`;
+    if (S.server === true && x.cloudOn === true && x.pending && (S.account || {}).signedIn) return `<span class="ph-svb">${esc(t('Going up'))}</span>`;
+    if (S.server === true && x.cloudOn === true && (S.account || {}).signedIn) return `<span class="ph-svb ok">${ic('cloud', 'xs')}${esc(t('In the Cloud'))}</span>`;
     return `<span class="ph-svb">${esc(t('Only on This Phone'))}</span>`;
   }
   // A game in Saves with no copies yet. "Not played yet" only when it really hasn't been played: a game that
@@ -803,10 +811,12 @@
     const access = known.length && P.files === false
       ? `<div class="ph-panel ph-svacc" data-key="acc"><span class="ph-svi">${ic('key', 's')}</span><div class="ph-col ph-grow"><b>${esc(t('Allow All Files Access'))}</b><span class="ph-mut">${esc(t('Android asks first. Allow it once and the launcher can copy your games\' saves.'))}</span><button type="button" class="ph-btn pri sm ph-press" data-act="files">${esc(t('Open Settings'))}</button></div></div>` : '';
     const phoneCard = `<div class="ph-panel ph-svc"><div class="ph-row" style="gap:10px"><span class="ph-svi">${ic('phone', 's')}</span><div class="ph-col"><b>${esc(t('On This Phone'))}</b><small>${esc(tn(withSaves.length, '1 game with saves', '{n} games with saves'))}</small></div></div>${meter(known.length ? withSaves.length / known.length : 0, 'a')}<div class="ph-row ph-svn"><b>${esc(fmtB(size) || '0 KB')}</b><small>${esc(tn(copies, '1 copy kept', '{n} copies kept'))}</small></div></div>`;
-    const cloudCard = acc.signedIn
+    // The cloud card, its switch and its list need the server RecompDeck doesn't run yet (see
+    // S.server in app.js): the Saves page is this phone's copies until the core says there is one.
+    const cloudCard = S.server !== true ? '' : acc.signedIn
       ? `<div class="ph-panel ph-svc"><div class="ph-row" style="gap:10px"><span class="ph-svi">${ic('cloud', 's')}</span><div class="ph-col"><b>${esc(t('Cloud Saves'))}</b><small>${esc(tn(inCloud, '1 game on this phone backs up', '{n} games on this phone back up'))}</small></div></div>${meter(used / quota, 'b')}<div class="ph-row ph-svn"><b class="ph-svq">${esc(tf('{used} of {quota} used', { used: fmtB(used) || '0 KB', quota: fmtB(quota) }))}</b></div></div>`
       : `<div class="ph-panel ph-svc"><div class="ph-row" style="gap:10px"><span class="ph-svi">${ic('cloud', 's')}</span><div class="ph-col"><b>${esc(t('Cloud Saves'))}</b><small>${esc(t('Sign in to keep your saves in the cloud.'))}</small></div></div></div>`;
-    const auto = acc.signedIn ? `<div class="ph-panel ph-set" data-key="auto"><div class="ph-srow"><div class="t"><b>${esc(t('Back Up to the Cloud'))}</b><span>${esc(t('After you play, a copy goes to your account'))}</span></div>${sw('cloudall', ui().cloud_all === true)}</div></div>` : '';
+    const auto = S.server === true && acc.signedIn ? `<div class="ph-panel ph-set" data-key="auto"><div class="ph-srow"><div class="t"><b>${esc(t('Back Up to the Cloud'))}</b><span>${esc(t('After you play, a copy goes to your account'))}</span></div>${sw('cloudall', ui().cloud_all === true)}</div></div>` : '';
     const row = (x) => { const n = x.newest || {}; return `<div class="ph-panel ph-svrow" data-key="sv:${esc(x.id)}"><button type="button" class="ph-press" data-act="copies" data-id="${esc(x.id)}">${coverBox(x.a)}<span class="ph-col ph-grow" style="gap:4px;min-width:0"><span class="ph-gname">${esc(x.a.name)}</span><span class="ph-gsub">${esc(tf('Last saved {when}', { when: ago(n.when) }))}</span>${svBadge(x)}</span><span class="ph-col ph-svm"><b>${esc(tn(x.copies, '1 copy', '{n} copies'))}</b><small>${esc(fmtB(x.size))}</small></span></button><button type="button" class="ph-ibtn solid ph-press" data-act="backup" data-id="${esc(x.id)}" aria-label="${esc(t('Back Up Now'))}"${S.running && S.running.has && S.running.has(x.id) ? ' disabled' : ''}>${ic('up', 's')}</button></div>`; };
     const quiet = (x) => `<div class="ph-lrow" data-key="sq:${esc(x.id)}"><button type="button" class="ph-lmain ph-press" data-open="${esc(x.id)}">${coverBox(x.a)}<span class="ph-col ph-grow"><span class="ph-gname">${esc(x.a.name)}</span><span class="ph-gsub">${esc(noSavesLine(x))}</span></span></button></div>`;
     const list = withSaves.length ? `<section class="ph-sec ph-svsec" data-key="svh">${secHead(t('Games'))}${withSaves.map(row).join('')}</section>` : '';
@@ -815,7 +825,7 @@
     // Which ones, a tap away: the count alone left the player guessing.
     const awayNames = games.filter((x) => x.known === false).map((x) => x.a.name).sort((x, y) => x.localeCompare(y));
     const away = out ? `<details class="ph-mut ph-padx ph-svout" data-key="out"><summary>${esc(tn(out, '1 game keeps its saves where Android doesn\'t let the launcher in.', '{n} games keep their saves where Android doesn\'t let the launcher in.'))}</summary><p>${esc(awayNames.join(', '))}</p></details>` : '';
-    const cloud = acc.signedIn ? cloudSection() : '';
+    const cloud = S.server === true && acc.signedIn ? cloudSection() : '';
     return head + access + `<div class="ph-svcards ph-padx" data-key="cards">${phoneCard}${cloudCard}</div>` + auto + list + (known.length ? cloud + later : none + cloud) + away;
   }
   // ---------- Saves: what's in the cloud ----------
@@ -891,7 +901,9 @@
     try { info = await invoke('saves_info', { id }); } catch (e) { closeSheet(); return fail(e); }
     if (P.copies !== id || !P.sheet) return;
     const line = (c, cloud) => `<button type="button" class="ph-step ph-press" data-act="restore" data-id="${esc(id)}" ${cloud ? `data-v="${esc(c.v)}"` : `data-name="${esc(c.name)}"`}>${ic(cloud ? 'cloud' : 'saves', 's')}<span class="ph-col ph-grow" style="gap:2px"><b>${esc(agoCap(cloud ? c.made : c.when))}</b><small class="ph-mut">${esc([c.device, fmtB(c.size)].filter(Boolean).join(' · '))}</small></span><span class="ph-mut" style="font-size:12.5px">${esc(t('Restore'))}</span></button>`;
-    const local = info.local || [], cloud = (info.cloud || []).filter(() => (S.account || {}).signedIn);
+    // The cloud copies need the server RecompDeck doesn't run yet (see S.server in app.js): this
+    // sheet lists this phone's copies until the core says there is one.
+    const local = info.local || [], cloud = S.server === true ? (info.cloud || []).filter(() => (S.account || {}).signedIn) : [];
     const body = (local.length ? `<p class="ph-eyebrow">${esc(t('On This Phone'))}</p>${local.map((c) => line(c, false)).join('')}` : '')
       + (cloud.length ? `<p class="ph-eyebrow" style="margin-top:14px">${esc(t('Cloud Saves'))}</p>${cloud.map((c) => line(c, true)).join('')}` : '')
       + (!local.length && !cloud.length ? `<p class="ph-mut">${esc(t('No copies yet. One is made after you play.'))}</p>` : '');
@@ -1403,6 +1415,9 @@
   }
 
   function viewSettings() {
+    // The account row, the Reviews panel and the two sharing rows need the server RecompDeck runs
+    // none of its own yet (see S.server in app.js): they stay out of Settings until the core says
+    // there is one. Everything else here is this phone's own.
     if (!S.libs && typeof loadLibs === 'function') loadLibs();
     const acc = S.account || {}, user = acc.signedIn && acc.user ? acc.user : null;
     const face = user && user.avatar ? img(user.avatar) : user ? esc((user.username || '?').slice(0, 1).toUpperCase()) : ic('user');
@@ -1422,7 +1437,7 @@
     const tabRow = (k) => `<div class="ph-srow">${ic(k, 's')}<div class="t"><b>${esc(t(TABS[k]))}</b></div>${sw('tab:' + k, tabs.includes(k), TABS_FIXED.includes(k))}</div>`;
     const stor = (a, i) => `<div class="ph-srow" data-key="st:${esc(a.id)}"><span class="thumb">${img(coverUrl(a, 60))}</span><div class="t"><b>${esc(a.name)}</b><span>${esc(sizeOf(a))}</span></div><button type="button" class="ph-ibtn ph-press ph-mut" data-act="uninstall" data-id="${esc(a.id)}" aria-label="${esc(tf('Uninstall {name}', { name: a.name }))}">${ic('trash', 's')}</button></div>`;
     return `<header class="ph-vhd" data-key="hd"><h1 class="ph-disp ph-vt">${esc(t('Settings'))}</h1></header>
-      ${user ? `<button type="button" class="ph-panel ph-set link ph-press" data-sub="account" data-key="acc"><span class="ph-ibtn ph-avatar big">${face}</span><span class="ph-col ph-grow"><b>${esc(user.username)}</b><small>${esc(t('Signed in. Your saved games follow you.'))}</small></span><span class="ph-mut">${ic('chev', 's')}</span></button>` : ''}
+      ${S.server === true && user ? `<button type="button" class="ph-panel ph-set link ph-press" data-sub="account" data-key="acc"><span class="ph-ibtn ph-avatar big">${face}</span><span class="ph-col ph-grow"><b>${esc(user.username)}</b><small>${esc(t('Signed in. Your saved games follow you.'))}</small></span><span class="ph-mut">${ic('chev', 's')}</span></button>` : ''}
       <div class="ph-setcols" data-key="cols">
       <div class="ph-panel ph-set" data-key="look"><h3>${esc(t('Appearance'))}</h3>
         ${srow(t('Theme'), t('OLED is pure black to save battery'), `<div class="ph-pick" style="width:188px">${seg('theme', [esc(t('Dark')), 'OLED', esc(tc('Light|theme'))], THEMES.indexOf(pref.theme()))}</div>`)}
@@ -1437,7 +1452,7 @@
         ${srow(t('Data Saver'), t('Cover and banner pictures are hidden, so Home and Library stay light. The pictures still load in the background, as before.'), sw('datasaver', !!ui().no_art))}</div>
       <div class="ph-panel ph-set" data-key="menu"><h3>${esc(t('Menu Bar'))}</h3>
         <div class="ph-srow" style="min-height:0;padding:8px 0 4px"><span class="ph-mut" style="font-size:12.5px">${esc(tf('Pick 3 to 5 tabs. {n} chosen.', { n: tabs.length }))}</span></div>
-        ${Object.keys(TABS).map(tabRow).join('')}</div>
+        ${Object.keys(TABS).filter((k) => k !== 'ach' || S.server === true).map(tabRow).join('')}</div>
       <div class="ph-panel ph-set" data-key="bp"><h3>${esc(t('Big Picture Mode'))}</h3>
         ${srow(t('Big Picture Style'), t('Phone is made for this screen. Full is the big-screen one tablets and PCs have.'), `<div class="ph-pick" style="width:150px">${seg('bpstyle', [esc(t('Phone')), esc(t('Full'))], pref.bpStyle() === 'full' ? 1 : 0)}</div>`)}
         ${pref.bpStyle() === 'phone' ? srow(t('Big Picture Size'), t('Bigger or smaller text, buttons and covers in Big Picture'), `<div class="ph-pick" style="width:204px">${seg('bpsize', SIZE_LABELS, SIZE_KEYS.indexOf(pref.bpSize()))}</div>`) : ''}
@@ -1463,9 +1478,9 @@
         ${srow(t('Download the game too'), t('When you install a recomp for the first time, RecompDeck offers the original game from your sources too — you confirm which copy.'), sw('srcdl', ui().auto_game_dl !== false))}</div>
       <div class="ph-panel ph-set" data-key="gacc"><h3>${esc(t('Game accounts (optional)'))}</h3>
         ${steamPanelHTML()}</div>
-      <div class="ph-panel ph-set" data-key="rev"><h3>${esc(t('Reviews'))}</h3>
+      ${S.server === true ? `<div class="ph-panel ph-set" data-key="rev"><h3>${esc(t('Reviews'))}</h3>
         ${srow(t('Ask After Playing'), t('After you play a game for a while, the launcher asks how it ran. Never again for a game you\'ve reviewed.'), sw('revask', window.reviewAskOn ? window.reviewAskOn() : true))}
-        ${link('star', t('Your Reviews'), t('Every review you wrote, with any answer from its developer'), 'data-act="my-revs"')}</div>
+        ${link('star', t('Your Reviews'), t('Every review you wrote, with any answer from its developer'), 'data-act="my-revs"')}</div>` : ''}
       ${S.os === 'android' ? `<div class="ph-panel ph-set" data-key="ezs"><h3>${esc(t('Easy Setup'))}</h3>
         ${link('file', t('Your Game Copies'), copiesLine(), 'data-sub="copies"')}</div>` : ''}
       ${mine.length ? `<div class="ph-panel ph-set" data-key="stor"><h3>${esc(t('Storage'))}</h3>${freeTxt ? `<div class="ph-mut" style="font-size:12.5px">${esc(freeTxt)}</div>` : ''}<div class="ph-storh"><b>${esc(total ? fmtB(total) : '')}</b><span>${esc(tn(mine.length, '1 game', '{n} games'))}</span></div>
@@ -1479,8 +1494,8 @@
       <div class="ph-panel ph-set" data-key="help"><h3>${esc(t('Help and Privacy'))}</h3>
         ${link('bug', t('Report a Problem'), t('Something broke, an idea, or what you think so far. It goes straight to the developer.'), 'data-act="report"')}
         ${link('notes', t('Copy Logs'), t('What the launcher did lately, to paste for the developer when something goes wrong'), 'data-act="copy-logs"')}
-        ${srow(t('Share Usage and Diagnostics'), t('Your phone\'s model, which games you play and for how long, and what went wrong when one won\'t install. No names, no files.'), sw('usage', !!S.settings.share_usage))}
-        ${srow(t('Share Anonymous Usage Stats'), t('When the launcher is open and which recomps are being played, under a random ID that isn\'t linked to you or your account.'), sw('stats', !!S.settings.share_stats))}</div>
+        ${S.server === true ? srow(t('Share Usage and Diagnostics'), t('Your phone\'s model, which games you play and for how long, and what went wrong when one won\'t install. No names, no files.'), sw('usage', !!S.settings.share_usage)) : ''}
+        ${S.server === true ? srow(t('Share Anonymous Usage Stats'), t('When the launcher is open and which recomps are being played, under a random ID that isn\'t linked to you or your account.'), sw('stats', !!S.settings.share_stats)) : ''}</div>
       <div class="ph-panel ph-set" data-key="over"><h3>${esc(t('Start Over'))}</h3>
         ${link('undo', t('Reset Settings'), t('Every setting goes back to how it started. Your games and saves stay.'), 'data-act="reset-set"')}
         ${link('spark', t('Run First-Time Setup Again'), t('Nothing is deleted.'), 'data-act="reset-setup"')}</div>
@@ -2210,6 +2225,10 @@
   }
   const achWin = (p) => (p.mastered || p.beaten ? `<div class="ph-achwin${p.mastered ? ' gold' : ''}">${ic('trophy', 's')}<span class="ph-col"><b>${esc(p.mastered ? t('Mastered') : t('Beaten'))}</b><small>${esc(p.mastered ? t('Every achievement in this game is yours.') : t('You\'ve beaten this game. Mastered is every achievement.'))}</small></span></div>` : '');
   function achBox(a) {
+    // The box is achievements' front door (its lists, the tester gate, the profile), and RecompDeck
+    // runs none of the server they need yet (see S.server in app.js): no box until the core says
+    // there is one. Nothing here is deleted — it draws again when server turns true.
+    if (S.server !== true) return '';
     const AT = achAT();
     if (!AT || !a || a.pc_only || a.soon) return '';
     const set = achSet(a.id), d = achData(a.id), id = esc(a.id);
@@ -2270,6 +2289,10 @@
     return `<button type="button" class="ph-btn sec ph-press" data-act="rev-say" data-id="${esc(a.id)}" data-key="rsay:${esc(a.id)}">${ic('pen', 's')}${esc(mine ? t('Edit Your Review') : t('Write a Review'))}</button>`;
   }
   function revSection(a) {
+    // Reviews live on the server (a game's page there), and RecompDeck runs none of its own yet
+    // (see S.server in app.js): no section, and no Write a Review button, until the core says there
+    // is one. Nothing here is deleted — it draws again when server turns true.
+    if (S.server !== true) return '';
     if (!reviewable(a)) return '';
     const rep = S.reports[a.id];
     revLoad(a);
@@ -2466,7 +2489,10 @@
   // No language (the phone's own) and no "how will you play" (fingers here, a controller opens Big
   // Picture): installing games, saves, recomps already on the phone, what's shared. No account
   // step, and no sign-in offered to a player who isn't signed in.
-  const FTS = ['hello', 'installs', 'saves', 'found', 'share', 'done'];
+  // The share step goes to the server, and RecompDeck runs none of its own yet (see S.server in
+  // app.js): it's left out until the core says there is one, and then it's back.
+  const FTS_ALL = ['hello', 'installs', 'saves', 'found', 'share', 'done'];
+  const ftsSteps = () => FTS_ALL.filter((k) => k !== 'share' || S.server === true);
   function ftsOpen() {
     if (P.fts != null || bp) return;
     const box = document.createElement('div');
@@ -2486,14 +2512,14 @@
   async function ftsDraw() {
     const box = el.fts;
     if (!box || P.fts == null) return;
-    const k = FTS[P.fts], info = P.ftsInfo;
+    const steps = ftsSteps(), k = steps[P.fts], info = P.ftsInfo;
     if (k === 'installs' || k === 'saves') await ftsLook();
     if (k === 'found' && info.found == null) {
       const before = new Set(Object.keys(S.library));
       info.found = -1;
-      androidSync().then(() => { info.found = Object.keys(S.library).filter((x) => !before.has(x)).length + before.size; if (FTS[P.fts] === 'found') ftsDraw(); });
+      androidSync().then(() => { info.found = Object.keys(S.library).filter((x) => !before.has(x)).length + before.size; if (steps[P.fts] === 'found') ftsDraw(); });
     }
-    if (el.fts !== box || FTS[P.fts] !== k) return;
+    if (el.fts !== box || steps[P.fts] !== k) return;
     const ok = (on, yes, no) => `<p class="ph-ftsok${on ? ' on' : ''}">${ic(on ? 'check' : 'warn', 's')}${esc(on ? yes : no)}</p>`;
     const nav = (main, mainAct, skip) => `<div class="ph-ftsacts">${main ? `<button type="button" class="ph-btn pri wide ph-press" data-act="${mainAct}">${esc(main)}</button>` : ''}${skip ? `<button type="button" class="ph-btn sec wide ph-press" data-act="fts-next">${esc(skip)}</button>` : ''}</div>`;
     const swr = (key, title, sub, on) => `<div class="ph-srow"><div class="t"><b>${esc(title)}</b><span>${esc(sub)}</span></div>${sw(key, on)}</div>`;
@@ -2505,12 +2531,14 @@
     else if (k === 'share') body = `<span class="ph-ei">${ic('bug')}</span><h1 class="ph-disp">${esc(t('Help improve RecompDeck?'))}</h1><p>${esc(t('Both are off unless you turn them on, and you can change this any time in Settings.'))}</p>
       <div class="ph-panel ph-set">${swr('usage', t('Share Usage and Diagnostics'), t('Your phone\'s model, which games you play and for how long, and what went wrong when one won\'t install. No names, no files.'), !!S.settings.share_usage)}${swr('stats', t('Share Anonymous Usage Stats'), t('When the launcher is open and which recomps are being played, under a random ID that isn\'t linked to you or your account.'), !!S.settings.share_stats)}</div>${nav(t('Continue'), 'fts-next')}`;
     else body = `<span class="ph-ei">${ic('check')}</span><h1 class="ph-disp">${esc(t('You\'re all set'))}</h1><p>${esc(t('Everything here can be changed in Settings, and first-time setup can run again from there.'))}</p>${nav(t('Start Playing'), 'fts-done')}`;
-    const dots = FTS.map((_, n) => `<i class="${n === P.fts ? 'on' : n < P.fts ? 'done' : ''}"></i>`).join('');
+    const dots = steps.map((_, n) => `<i class="${n === P.fts ? 'on' : n < P.fts ? 'done' : ''}"></i>`).join('');
     box.innerHTML = `<div class="ph-ftstop">${P.fts ? `<button type="button" class="ph-ibtn ph-press" data-act="fts-back" aria-label="${esc(t('Back'))}">${ic('back')}</button>` : '<span></span>'}<div class="ph-ftsdots">${dots}</div><span></span></div><div class="ph-ftsbody" data-step="${k}">${body}</div>`;
   }
   async function ftsDone() {
     buzz('ok');
-    await saveSettings({ setup_done: true, data_asked: true }, true);
+    // data_asked only when there was a question to ask: with no server (see S.server in app.js)
+    // the share step is left out, and the question comes back with the step when there is one.
+    await saveSettings({ setup_done: true, data_asked: S.server === true }, true);
     const box = el.fts;
     P.fts = null;
     el.fts = null;
@@ -2626,6 +2654,9 @@
   }
   // Your Reviews: every review the account wrote, newest answers first, each opening its game.
   function myRevsSheet() {
+    // The reviews are the server's (see S.server in app.js): no sheet, and no sign-in asked for it,
+    // until the core says there is one. The rows that open it are hidden too.
+    if (S.server !== true) return;
     const acc = S.account || {};
     if (!acc.signedIn) return phoneSignInAsk(t('Sign in to your RecompDeck account to see your reviews.'));
     const m = S.myReports;
@@ -3476,7 +3507,7 @@
         if (k === 'bp') return toTV();
         return padNav('start');
       }
-      case 'fts-next': buzz(); P.fts = Math.min(FTS.length - 1, P.fts + 1); return ftsDraw();
+      case 'fts-next': buzz(); P.fts = Math.min(ftsSteps().length - 1, P.fts + 1); return ftsDraw();
       case 'fts-back': buzz(); P.fts = Math.max(0, P.fts - 1); return ftsDraw();
       case 'fts-done': return ftsDone();
       case 'self-upd': return selfUpd();
@@ -3522,7 +3553,7 @@
         if (pcOn()) pcLoad(true);
         if (typeof androidSync === 'function') await androidSync();
         S.rels = {};
-        toast(offNow() ? t('Can\'t reach recomplauncher.com right now. Try again in a bit.') : t('The Catalog is up to date.'));
+        toast(offNow() ? t('Can\'t reach the catalog right now. Try again in a bit.') : t('The Catalog is up to date.'));
         return refresh();
       }
       case 'check-upd': {
@@ -3534,7 +3565,7 @@
         const ok = await checkUpdates(fresh);
         b.disabled = false;
         const n = updatesList().length;
-        toast(n ? tn(n, '1 update ready', '{n} updates ready') : ok === true && offNow() ? t('Can\'t reach recomplauncher.com right now. Try again in a bit.') : t('Everything is up to date.'));
+        toast(n ? tn(n, '1 update ready', '{n} updates ready') : ok === true && offNow() ? t('Can\'t reach the site right now. Try again in a bit.') : t('Everything is up to date.'));
         return refresh();
       }
       case 'tv': return toTV();
@@ -3993,11 +4024,15 @@
   // Settings, a game's full page (reviews, what it is, its README, notes and updates) and its menu.
   // Drawn over the phone layout, which waits underneath as it was.
   const BP_TABS = [['home', N_('Home')], ['library', N_('Library')], ['catalog', N_('Catalog')], ['downloads', N_('Downloads')], ['saves', N_('Saves')], ['ach', N_('Achievements')], ['settings', N_('Settings')]];
+  // Achievements are the server's (profiles, leaderboards, the tester gate), and RecompDeck runs
+  // none of its own yet (see S.server in app.js): the tab stays out of Big Picture's bar until the
+  // core says there is one. Saves stays — those copies are this phone's own.
+  const bpTabs = () => BP_TABS.filter(([k]) => k !== 'ach' || S.server === true);
   const BP_ICON = { home: 'home', library: 'library', catalog: 'catalog', downloads: 'downloads', saves: 'saves', ach: 'trophy', settings: 'settings' };
   const BP_STEP = 36;
   const GLYPHS = [['', N_('Automatic')], ['xbox', 'Xbox'], ['ps', 'PlayStation'], ['nintendo', 'Nintendo'], ['steam', 'Steam']];
-  const bpTabKey = () => BP_TABS[bp.tab][0];
-  const bpTabOf = (k) => BP_TABS.findIndex(([x]) => x === k);
+  const bpTabKey = () => bpTabs()[bp.tab][0];
+  const bpTabOf = (k) => bpTabs().findIndex(([x]) => x === k);
   const dlIds = () => uniq([...Object.keys(S.jobs), ...Object.keys(S.paused || {})]);
   // Home's shelf: the player's own games first, then the week's top 10.
   function bpShelf() {
@@ -4056,7 +4091,7 @@
   }
   function bpHome() {
     const sh = bpShelf();
-    if (!sh.length) return `<div class="ph-bpnone" data-key="none"><span class="ph-spin"></span><span>${esc(S.offline ? t("Can't reach recomplauncher.com right now.") : t('Loading…'))}</span></div>`;
+    if (!sh.length) return `<div class="ph-bpnone" data-key="none"><span class="ph-spin"></span><span>${esc(S.offline ? t("Can't reach the catalog right now.") : t('Loading…'))}</span></div>`;
     if (!sh.some((a) => a.id === bp.focus)) bp.focus = sh[0].id;
     const shelf = sh.map((a) => `<button type="button" class="ph-press${a.id === bp.focus ? ' f' : ''}" data-bp="focus" data-id="${esc(a.id)}" data-key="s:${esc(a.id)}" aria-label="${esc(a.name + twinsAriaSuffix(a))}"><span class="ph-cwrap">${coverBox(a, '', '', 180)}${twinsBadgeHtml(a)}</span></button>`).join('');
     return `<div class="ph-bpscroll home" data-key="home"><section class="ph-bphero" data-key="hero">${bpInfo(appOf(bp.focus))}<div class="ph-bpshelf" data-key="shelf">${shelf}</div></section><div class="ph-bprows" data-key="rows">${bpRows()}</div></div>`;
@@ -4158,7 +4193,9 @@
     const rest = known.filter((x) => !x.copies);
     const used = acc.used || 0, quota = acc.quota || 150 * 1024 * 1024;
     const access = known.length && P.files === false ? `<button type="button" class="ph-bprow ph-press" data-act="files" data-key="sv-acc">${ic('key', 's')}<span class="ph-col ph-grow"><span>${esc(t('Allow All Files Access'))}</span><small>${esc(t('Android asks first. Allow it once and the launcher can copy your games\' saves.'))}</small></span></button>` : '';
-    const cloud = acc.signedIn
+    // The cloud row and its list need the server RecompDeck doesn't run yet (see S.server in
+    // app.js): these are this phone's copies until the core says there is one.
+    const cloud = S.server === true && acc.signedIn
       ? `<div class="ph-bprow set"><span class="ph-col ph-grow"><span>${esc(t('Back Up to the Cloud'))}</span><small>${esc(tf('{used} of {quota} used', { used: fmtB(used) || '0 KB', quota: fmtB(quota) }))}</small></span>${sw('cloudall', ui().cloud_all === true)}</div>`
       : '';
     const busy = (id) => !!(S.running && S.running.has && S.running.has(id));
@@ -4170,7 +4207,7 @@
     const list = withSaves.length ? `<div class="ph-bphead" data-key="svg"><h2>${esc(t('Games'))}</h2><span class="ph-mut">${esc(tn(withSaves.length, '1 game with saves', '{n} games with saves'))}</span></div>${withSaves.map(row).join('')}` : '';
     const later = rest.length ? `<div class="ph-bphead" data-key="svq"><h2>${esc(t('No saves yet'))}</h2></div>${rest.map(quiet).join('')}` : '';
     const none = !known.length ? `<div class="ph-bpempty" data-f data-key="svnone">${ic('saves')}<span>${esc(t('Games that keep their saves in the phone\'s shared storage show up here once you install one.'))}</span></div>` : '';
-    const inCloud = acc.signedIn ? bpCloud() : '';
+    const inCloud = S.server === true && acc.signedIn ? bpCloud() : '';
     // In the same order as the phone layout's Saves (viewSaves).
     return `<div class="ph-bpscroll" data-key="sv"><div class="ph-bplist">${head}${access}${cloud}${list}${known.length ? inCloud + later : none + inCloud}</div></div>`;
   }
@@ -4191,6 +4228,9 @@
     return head + list.map(row).join('');
   }
   function bpAch() {
+    // Achievements are the server's (see S.server in app.js and bpTabs() above): the tab is gone
+    // from Big Picture's bar until the core says there is one, and this is its page.
+    if (S.server !== true) return '';
     const AT = window.achTV, pg = AT ? AT.page() : { tester: false };
     const signed = !!(S.account && S.account.signedIn);
     const star = ic('star');
@@ -4256,6 +4296,9 @@
   }
   // A game's achievements, on its page: how far the player is and the list (testers only).
   function bpAchGame(a) {
+    // The block is achievements' (the server's), and RecompDeck runs none of it yet (see
+    // S.server in app.js): no block on the game page until the core says there is one.
+    if (S.server !== true) return '';
     const AT = window.achTV, d = AT && achData(a.id);
     const list = d && d.allowed !== false && d.list && Array.isArray(d.list.achievements) ? d.list.achievements.filter((x) => !AT.isBonus(x)) : [];
     if (!list.length) return '';
@@ -4303,8 +4346,10 @@
     const g = GLYPHS.find(([k]) => k === (ui().tv_glyphs || '')) || GLYPHS[0];
     const lang = (LANGS.find((l) => l[0] === ui().lang) || [])[1] || t('Same as Your Phone');
     const ups = updatesList().length;
+    // The Account row, the Reviews head and the two sharing rows need the server RecompDeck runs
+    // none of its own yet (see S.server in app.js): they stay out until the core says there is one.
     return `<div class="ph-bpscroll" data-key="set"><div class="ph-bpset">
-      ${user ? `${head('acc', t('Account'))}${go('user', tf('Signed in as {name}', { name: user.username }), t('Your saved games and reviews follow you.'), 'data-act="account-site" data-key="s-acc"')}` : ''}
+      ${S.server === true && user ? `${head('acc', t('Account'))}${go('user', tf('Signed in as {name}', { name: user.username }), t('Your saved games and reviews follow you.'), 'data-act="account-site" data-key="s-acc"')}` : ''}
       ${head('bp', t('Big Picture Mode'))}
       ${go('tv', t('Big Picture Style'), t('Phone is made for this screen. Full is the big-screen one tablets and PCs have.'), 'data-act="bpstyle-roll" data-key="s-style"', pref.bpStyle() === 'full' ? t('Full') : t('Phone'))}
       ${go('text', t('Big Picture Size'), t('Bigger or smaller text, buttons and covers in Big Picture'), 'data-act="bpsize-roll" data-key="s-size"', SIZE_LABELS[SIZE_KEYS.indexOf(pref.bpSize())])}
@@ -4326,9 +4371,9 @@
       ${go('downloads', t('Check for Game Updates'), ups ? tn(ups, '1 update ready', '{n} updates ready') : t('Looks for new releases of your games now'), 'data-act="check-upd" data-key="s-upd"')}
       ${go('phone', t('Check for Launcher Updates'), tf('You have {v}', { v: S.version || '' }), 'data-act="self-upd" data-key="s-self"')}
       ${go('box', t('Bring Your Own Recomps'), t('Adds recomps and other games on this phone to your Library'), 'data-act="find-recomps" data-key="s-find"')}
-      ${head('rev', t('Reviews'))}
+      ${S.server === true ? `${head('rev', t('Reviews'))}
       ${row(t('Ask After Playing'), t('After you play a game for a while, the launcher asks how it ran. Never again for a game you\'ve reviewed.'), 'revask', window.reviewAskOn ? window.reviewAskOn() : true)}
-      ${go('star', t('Your Reviews'), t('Every review you wrote, with any answer from its developer'), 'data-act="my-revs" data-key="s-myrev"')}
+      ${go('star', t('Your Reviews'), t('Every review you wrote, with any answer from its developer'), 'data-act="my-revs" data-key="s-myrev"')}` : ''}
       ${head('ease', t('Accessibility'))}
       ${row(t('Bold Text'), t('Heavier letters everywhere, easier to read'), 'bold', pref.bold())}
       ${row(t('High Contrast'), t('Stronger text and edges'), 'contrast', pref.contrast())}
@@ -4337,8 +4382,8 @@
       ${row(t('Optimization Mode'), liteLine(), 'lite', pref.lite())}
       ${head('help', t('Help and Privacy'))}
       ${go('bug', t('Report a Problem'), t('Something broke, an idea, or what you think so far. It goes straight to the developer.'), 'data-act="report" data-key="s-rep"')}
-      ${row(t('Share Usage and Diagnostics'), t('Your phone\'s model, which games you play and for how long, and what went wrong when one won\'t install. No names, no files.'), 'usage', !!S.settings.share_usage)}
-      ${row(t('Share Anonymous Usage Stats'), t('When the launcher is open and which recomps are being played, under a random ID that isn\'t linked to you or your account.'), 'stats', !!S.settings.share_stats)}
+      ${S.server === true ? row(t('Share Usage and Diagnostics'), t('Your phone\'s model, which games you play and for how long, and what went wrong when one won\'t install. No names, no files.'), 'usage', !!S.settings.share_usage) : ''}
+      ${S.server === true ? row(t('Share Anonymous Usage Stats'), t('When the launcher is open and which recomps are being played, under a random ID that isn\'t linked to you or your account.'), 'stats', !!S.settings.share_stats) : ''}
       ${head('over', t('Start Over'))}
       ${go('undo', t('Reset Settings'), t('Every setting goes back to how it started. Your games and saves stay.'), 'data-act="reset-set" data-key="s-reset"')}
       ${go('spark', t('Run First-Time Setup Again'), t('Nothing is deleted.'), 'data-act="reset-setup" data-key="s-setup"')}
@@ -4353,7 +4398,7 @@
     const pad = bp.pad, k = bpTabKey();
     const back = `<button type="button" class="ph-btn sec sm ph-press ph-bpback" data-bp="back" data-key="back">${pad ? glyph('b') : ic('back', 's')}${esc(t('Back'))}</button>`;
     const n = dlIds().length;
-    const tabs = `<div class="ph-bptabs" data-key="tabs">${pad ? glyph('lb') : ''}<div class="in"><span class="th"></span>${BP_TABS.map(([key, name], i) => `<button type="button" class="${i === bp.tab ? 'on' : ''}" data-bp="tab" data-i="${i}" data-key="t:${i}" aria-label="${esc(t(name))}">${ic(BP_ICON[key], 's')}<span>${esc(t(name))}</span>${key === 'downloads' && n ? `<em>${n}</em>` : ''}</button>`).join('')}</div>${pad ? glyph('rb') : ''}</div>`;
+    const tabs = `<div class="ph-bptabs" data-key="tabs">${pad ? glyph('lb') : ''}<div class="in"><span class="th"></span>${bpTabs().map(([key, name], i) => `<button type="button" class="${i === bp.tab ? 'on' : ''}" data-bp="tab" data-i="${i}" data-key="t:${i}" aria-label="${esc(t(name))}">${ic(BP_ICON[key], 's')}<span>${esc(t(name))}</span>${key === 'downloads' && n ? `<em>${n}</em>` : ''}</button>`).join('')}</div>${pad ? glyph('rb') : ''}</div>`;
     const hints = pad ? `<div class="ph-bphints" data-key="hints">${[['a', t('Select')], ['b', t('Back')], ['y', t('Options')]].map(([g, l]) => `<span>${glyph(g)}${esc(l)}</span>`).join('')}</div>` : '';
     const top = `<div class="ph-bpshade" data-key="shade"></div><div class="ph-bptop" data-key="top">${bp.menu || bp.game || bp.player ? back : tabs}<span class="ph-grow"></span>${hints}<button type="button" class="ph-ibtn glass ph-press" data-bp="exit" data-key="exit" aria-label="${esc(t('Leave Big Picture Mode'))}">${ic('x', 's')}</button></div>`;
     let body;
@@ -4650,7 +4695,7 @@
         if (bp.menu) bpBack(); else if (id) bpMenu(id);
         break;
       }
-      case 'lb': case 'rb': if (!bp.game && !bp.menu && !P.sheet) bpTab((bp.tab + (b === 'rb' ? 1 : BP_TABS.length - 1)) % BP_TABS.length); break;
+      case 'lb': case 'rb': if (!bp.game && !bp.menu && !P.sheet) bpTab((bp.tab + (b === 'rb' ? 1 : bpTabs().length - 1)) % bpTabs().length); break;
       case 'menu': if (P.sheet) closeSheet(); bpTab(bpTabOf('settings')); break;
     }
     return true;

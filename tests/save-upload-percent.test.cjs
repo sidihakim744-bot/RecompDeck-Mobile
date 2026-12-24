@@ -38,7 +38,10 @@ test('a game with nothing going up shows none', () => {
 const badgeSrc = between(account, 'const PROBLEM_BADGE = {', 'function badgeInner(');
 function badgeFor({ phase, pct, ms }) {
   const now = 10000;
-  const S = { library: { g: {} }, saveStat: { g: { state: 'up-to-date', known: true, syncedAt: 1 } }, savePhase: { g: phase }, saveNext: {}, running: new Set() };
+  // The badge is the cloud sync's line (account.js saveBadgeFor reads S.server): RecompDeck runs no
+  // server of its own yet. These test the badge's mechanics, so the fixture has one; the hidden
+  // state without one is in no-server-surfaces.test.cjs.
+  const S = { server: true, library: { g: {} }, saveStat: { g: { state: 'up-to-date', known: true, syncedAt: 1 } }, savePhase: { g: phase }, saveNext: {}, running: new Set() };
   const saveBadgeFor = runInNewContext(badgeSrc + '\nsaveBadgeFor', {
     S,
     upProgress: phase === 'up' ? { g: { at: now - ms, pct } } : {},

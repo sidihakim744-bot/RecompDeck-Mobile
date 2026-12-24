@@ -10,7 +10,10 @@ const bpSaves = phone.match(/^ {2}function bpSaves\(\) \{[\s\S]*?^ {2}\}$/m)[0];
 const bpCloud = phone.match(/^ {2}function bpCloud\(\) \{[\s\S]*?^ {2}\}$/m)[0];
 
 test('signed in, Saves lists the cloud in the phone layout\'s order', () => {
-  assert.match(bpSaves, /const inCloud = acc\.signedIn \? bpCloud\(\) : '';/);
+  // The cloud list needs the server too (phone.js bpSaves reads S.server): RecompDeck runs none of
+  // its own yet, so the row and its list stay out until get_state says server is true.
+  assert.match(bpSaves, /const inCloud = S\.server === true && acc\.signedIn \? bpCloud\(\) : '';/);
+  assert.match(bpSaves, /const cloud = S\.server === true && acc\.signedIn/);
   assert.match(bpSaves, /\$\{list\}\$\{known\.length \? inCloud \+ later : none \+ inCloud\}/);
   const phoneOrder = phone.match(/^ {2}function viewSaves\(/m) && /list \+ \(known\.length \? cloud \+ later : none \+ cloud\)/.test(phone);
   assert.ok(phoneOrder);

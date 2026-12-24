@@ -25,7 +25,10 @@ test('Settings > About has a Make Achievements row under Community, and no Disco
   for (const discord of ['', 'https://discord.gg/example']) {
     const settings = { setup_done: true, library_dir: 'C:\\Recomp Library', ui: {} };
     const c = vm.createContext({
-      S: { os: 'windows', arch: 'x64', version: '1.0.0', settings, libs: [], library: {}, owned: {}, roms: [], ids: {}, setTab: 'about', view: 'settings' },
+      // The Community group needs the server (achievements are the server's; app.js pageSettings
+      // reads S.server): RecompDeck runs none of its own yet, so the row draws once a fork server
+      // does. The hidden state without one is in no-server-surfaces.test.cjs.
+      S: { server: true, os: 'windows', arch: 'x64', version: '1.0.0', settings, libs: [], library: {}, owned: {}, roms: [], ids: {}, setTab: 'about', view: 'settings' },
       t: (s) => s, N_: (s) => s, tc: (s) => s, esc: String,
       tf: (s, values) => s.replace(/\{(\w+)\}/g, (_, k) => values[k]),
       tn: (n, one, many) => (n === 1 ? one : many.replace('{n}', n)),
