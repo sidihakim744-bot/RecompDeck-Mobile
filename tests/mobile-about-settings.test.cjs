@@ -12,8 +12,10 @@ const vm = require('node:vm');
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'ui', f), 'utf8');
 const app = read('app.js'), phone = read('phone.js');
 const OUR_REPO = 'https://github.com/sidihakim744-bot/RecompDeck-Mobile';
+const OUR_DOCS = `${OUR_REPO}/blob/main/docs/DEVELOPERS.md`;
 const GPL_CREDIT = 'Based on RecompLauncher by Ruben L. and its contributors, GPL-3.0';
 assert.equal(app.match(/const OUR_REPO = '([^']+)';/)[1], OUR_REPO);
+assert.equal(app.match(/const OUR_DOCS = OUR_REPO \+ '([^']+)';/)[1], '/blob/main/docs/DEVELOPERS.md');
 const fn = (src, name) => src.match(new RegExp(`^function ${name}\\([^]*?^}`, 'm'))[0];
 // Objects made inside the vm carry its realm's prototypes; compare them as plain data.
 const plain = (v) => JSON.parse(JSON.stringify(v));
@@ -52,6 +54,14 @@ test('the About window links this fork\'s repository, credits upstream in plain 
   assert.match(win.html, new RegExp(GPL_CREDIT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   await win.onClick({ dataset: { x: 'repo' } });
   assert.deepEqual(plain(opened), [['open_url', { url: OUR_REPO }]]);
+});
+
+// The fork has no website: the developer guide buttons (the game page's Developer tab and Settings'
+// Developers section) and the Launcher Support issue's SDK links go to the docs in its repository.
+test('the developer guide and SDK links go to the fork\'s repository docs, never upstream', () => {
+  assert.equal((app.match(/data-url="\$\{esc\(OUR_DOCS\)\}"/g) || []).length, 2);
+  assert.match(app, /It writes the file and adds it to your release:', OUR_DOCS, ''/);
+  assert.doesNotMatch(app, /recompstore\.com\/hub|recomplauncher\.com\/sdk/);
 });
 
 // ---------- the phone Settings page, sources page and Steam card, rendered for real ----------

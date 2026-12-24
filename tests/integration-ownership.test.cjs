@@ -25,6 +25,8 @@ function render(entry, core = null, dev = null, installed = false) {
     repoOwner: (a) => (a.repo || '').split('/')[0],
     byDev: (a) => `<span class="bydev">By ${dev ? dev.name : (a.repo || '').split('/')[0]}${dev && dev.verified ? '<svg class="vtick"></svg>' : ''}</span>`,
     isSF: () => false, isLab: () => false, repoHome: (r) => `https://github.com/${r}`, repoIssues: (r) => `https://github.com/${r}/issues`,
+    // The fork's own docs, what the issue's SDK links go to (app.js's OUR_DOCS).
+    OUR_DOCS: 'https://github.com/sidihakim744-bot/RecompDeck-Mobile/blob/main/docs/DEVELOPERS.md',
     a: { id: 'game', name: 'Example Game', repo: 'studio/game', ...entry },
   });
   vm.runInContext(block, ctx);
@@ -230,10 +232,10 @@ test("the verified developer's name gets the tick", () => {
   assert.match(render({}, FOLDER, { name: 'Dev', verified: true }, true), /By Dev<svg class="vtick"/);
 });
 
-test('the issue links the AI agent file and the guide', () => {
+test('the issue links the fork\'s developer docs, and no upstream link', () => {
   const issue = issueOf(render({ support: { sdk: 'none' } }, null, { name: 'Dev', verified: true }));
-  assert.match(issue, /recomplauncher-agent\.md/);
-  assert.match(issue, /recomplauncher\.com\/sdk/);
+  assert.match(issue, /blob\/main\/docs\/DEVELOPERS\.md/);
+  assert.doesNotMatch(issue, /recomplauncher\.com|recompstore\.com/);
 });
 
 test("the issue names each missing feature's part of the file", () => {

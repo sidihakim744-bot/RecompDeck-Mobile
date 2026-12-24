@@ -164,7 +164,8 @@ test('A folder the AppImage cannot replace itself in gets a window, not a bare e
   const opened = [];
   let shown = '';
   const ctx = vm.createContext({
-    S: { launcherUpd: { url: 'https://github.com/o/r/new.AppImage' }, site: 'https://recomplauncher.com' },
+    S: { launcherUpd: { url: 'https://github.com/o/r/new.AppImage' } },
+    OUR_REPO: 'https://github.com/sidihakim744-bot/RecompDeck-Mobile',
     t: (s) => s, tf: (s, v) => s.replace('{folder}', v.folder), esc: (s) => s, fail() {},
     modal: (html, onClick) => { shown = html; onClick({ dataset: { x: 'go' } }, () => {}); },
     invoke: (cmd, args) => { opened.push([cmd, args.url]); return Promise.resolve(); },
@@ -174,6 +175,20 @@ test('A folder the AppImage cannot replace itself in gets a window, not a bare e
   assert.equal(ctx.cantReplace('CANT_REPLACE|/opt/Recomp Deck'), true);
   assert.match(shown, /\/opt\/Recomp Deck/);
   assert.deepEqual(opened, [['open_url', 'https://github.com/o/r/new.AppImage']]);
+});
+
+test('with no update in hand, the can\'t-replace-itself window offers this fork\'s releases page', () => {
+  const opened = [];
+  const ctx = vm.createContext({
+    S: { launcherUpd: null },
+    OUR_REPO: 'https://github.com/sidihakim744-bot/RecompDeck-Mobile',
+    t: (s) => s, tf: (s, v) => s.replace('{folder}', v.folder), esc: (s) => s, fail() {},
+    modal: (html, onClick) => { onClick({ dataset: { x: 'go' } }, () => {}); },
+    invoke: (cmd, args) => { opened.push([cmd, args.url]); return Promise.resolve(); },
+  });
+  vm.runInContext(app.match(/^function cantReplace\([^]*?^}/m)[0], ctx);
+  assert.equal(ctx.cantReplace('CANT_REPLACE|/opt/Recomp Deck'), true);
+  assert.deepEqual(opened, [['open_url', 'https://github.com/sidihakim744-bot/RecompDeck-Mobile/releases']]);
 });
 
 test('A Linux update that did not go in offers to try again', () => {
